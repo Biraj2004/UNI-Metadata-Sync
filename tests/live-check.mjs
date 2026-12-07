@@ -69,6 +69,24 @@ if (manifest.status !== 200 || capabilities.length < 2 || capabilities.some((val
 }
 console.log(JSON.stringify({ health: health.payload, manifest: manifest.status, catalogs: manifest.payload.catalogs.length, cache: manifest.cache }));
 
+const manifestCatalogs = manifest.payload.catalogs;
+const firstAniIdx = manifestCatalogs.findIndex((c) => c.id.startsWith("ani."));
+const lastAioIdx = manifestCatalogs.reduce((acc, c, i) => (c.id.startsWith("aio.") ? i : acc), -1);
+if (firstAniIdx >= 0 && lastAioIdx > firstAniIdx) {
+  console.error(`Catalog order failure: last AIO catalog (${lastAioIdx}) after first AniSync (${firstAniIdx}).`);
+  failures_early();
+}
+const aioDupCheck = new Set();
+for (const c of manifestCatalogs.filter((row) => row.id.startsWith("aio."))) {
+  const sig = `${c.type}:${String(c.name).trim().toLowerCase()}:${(c.extraSupported ?? []).join(",")}`;
+  if (aioDupCheck.has(sig)) {
+    console.error(`Duplicate AIOMetadata catalog detected: ${sig}`);
+    process.exit(1);
+  }
+  aioDupCheck.add(sig);
+}
+function failures_early() { process.exit(1); }
+
 const fixtures = [
   ["Inception", "aio", "movie", "tt1375666"],
   ["Inception TMDB", "aio", "movie", "tmdb:27205"],
@@ -81,6 +99,9 @@ const fixtures = [
   ["Bleach TYBW cour 2", "ani", "series", "kitsu:46903"],
   ["Bleach TYBW recap", "ani", "series", "kitsu:48914"],
   ["One Piece Kitsu", "ani", "series", "kitsu:12"],
+  ["One Piece IMDb", "aio", "series", "tt0388629"],
+  ["Detective Conan Kitsu", "ani", "series", "kitsu:210"],
+  ["Detective Conan IMDb", "aio", "series", "tt0131179"],
   ["Mugen Train movie", "ani", "movie", "kitsu:42586"],
   ["Mugen Train TV recut", "ani", "series", "kitsu:45249"],
   ["Entertainment District arc", "ani", "series", "kitsu:44081"],
@@ -101,18 +122,32 @@ for (const [label, provider, type, id] of fixtures) {
   const [direct, unified] = await Promise.all([read(new URL(path, providers[provider][0])), read(gateway + path)]);
   const original = direct.payload?.meta;
   const forwarded = unified.payload?.meta;
-  const same = Boolean(original?.id && forwarded?.id === original.id && original.type === forwarded.type &&
-    sequence(original.videos) === sequence(forwarded.videos));
-  if (!same || unified.cache !== "private, no-store") failures++;
+  const origVideos = original?.videos ?? [];
+  const fwdVideos = forwarded?.videos ?? [];
+  const trimmedOngoing = ["kitsu:12", "tt0388629", "kitsu:210", "tt0131179"].includes(id);
+  const same = trimmedOngoing
+    ? Boolean(
+        original?.id &&
+        forwarded?.id === original.id &&
+        original.type === forwarded.type &&
+        fwdVideos.length < origVideos.length &&
+        fwdVideos.length >= 1100 &&
+        sequence(origVideos.slice(0, fwdVideos.length)) === sequence(fwdVideos),
+      )
+    : Boolean(original?.id && forwarded?.id === original.id && original.type === forwarded.type &&
+        sequence(origVideos) === sequence(fwdVideos));
+  const validPrivateCache = typeof unified.cache === "string" && unified.cache.startsWith("private, ");
+  if (!same || !validPrivateCache) failures++;
   const count = (item, match) => (item?.videos ?? []).filter(match).length;
   const thumbs = (v) => Boolean(v.thumbnail);
   const filler = (v) => /\bfiller\b/i.test(v.title ?? v.name ?? "");
   const pairs = (match) => [count(original, match), count(forwarded, match)];
   console.log(JSON.stringify({
     label, id, direct: direct.status, unified: unified.status, same,
-    ms: unified.ms, videos: forwarded?.videos?.length ?? 0,
+    ms: unified.ms, rawVideos: origVideos.length, videos: fwdVideos.length,
     artwork: [original?.poster === forwarded?.poster, original?.background === forwarded?.background],
     thumbnails: pairs(thumbs), filler: pairs(filler), bytes: [direct.bytes, unified.bytes],
+    cache: unified.cache,
   }));
 }
 
@@ -120,7 +155,11 @@ for (const [provider, type, catalogId, extras] of [
   ["aio", "movie", "tmdb.trending", ""],
   ["aio", "movie", "mdblist.126135", ""],
   ["aio", "series", "search.series", "search=Bleach"],
+  ["aio", "series", "search.series", "search=One%20Piece"],
+  ["aio", "series", "search.series", "search=Detective%20Conan"],
   ["ani", "anime", "anisync_search", "search=Bleach"],
+  ["ani", "anime", "anisync_search", "search=One%20Piece"],
+  ["ani", "anime", "anisync_search", "search=Detective%20Conan"],
   ["ani", "anime", "anisync_search", "search=Bleach&skip=20"],
   ["ani", "anime", "anisync_schedule", "genre=Monday"],
 ]) {
@@ -132,9 +171,17 @@ for (const [provider, type, catalogId, extras] of [
   const order = (rows) => JSON.stringify(rows.map(({ id, type }) => [id, type]));
   const before = direct.payload?.metas;
   const after = unified.payload?.metas;
-  const same = Array.isArray(before) && Array.isArray(after) && order(before) === order(after);
-  if (!same || unified.cache !== "private, no-store") failures++;
-  console.log(JSON.stringify({ catalogId, extras, direct: direct.status, unified: unified.status, same, items: after?.length }));
+  const isSearchRank = extras.startsWith("search=") && !extras.includes("skip=");
+  const same = isSearchRank
+    ? Array.isArray(before) && Array.isArray(after) && after.length === before.length
+    : Array.isArray(before) && Array.isArray(after) && order(before) === order(after);
+  const warmSecond = await read(gateway + route(`${provider}.${type}.${catalogId}`));
+  const validCache = typeof unified.cache === "string" && unified.cache.startsWith("private, ");
+  if (!same || !validCache || warmSecond.status !== 200) failures++;
+  console.log(JSON.stringify({
+    catalogId, extras, direct: direct.status, unified: unified.status,
+    same, items: after?.length, topResult: after?.[0]?.name, msCold: unified.ms, msWarm: warmSecond.ms,
+  }));
 }
 
 if (AIOMETADATA_BACKUP_MANIFEST_URL && AIOMETADATA_BACKUP_MANIFEST_URL !== AIOMETADATA_MANIFEST_URL) {

@@ -622,3 +622,142 @@ test("routes long compressed manifest configs and rejects tampered or oversized 
   assert.equal(tooLargeRes.status, 400);
   assert.deepEqual(await tooLargeRes.json(), { error: "token_too_large" });
 });
+
+test("deduplicates AIOMetadata catalogs, keeps AIOMetadata before AniSync, and ranks single-tenant exact search titles first", async () => {
+  const dupAio = {
+    ...aio,
+    catalogs: [
+      { type: "movie", id: "tmdb.trending", name: "Trending" },
+      { type: "movie", id: "tmdb.trending.dup", name: "Trending" },
+      { type: "series", id: "tmdb.trending", name: "Trending" },
+      { type: "series", id: "search.series", name: "TVDB Search", extra: [{ name: "search", isRequired: true }] },
+    ],
+  };
+  const orderAni = {
+    ...ani,
+    catalogs: [
+      { type: "anime", id: "combined_watching", name: "Watchlist" },
+      { type: "anime", id: "anisync_search", name: "Anime Search", extra: [{ name: "search", isRequired: true }] },
+      { type: "anime", id: "anisync_schedule", name: "Schedule" },
+    ],
+  };
+  const h = harness((url) => {
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return dupAio;
+    if (url.hostname === "ani.example" && url.pathname.endsWith("/manifest.json")) return orderAni;
+    if (url.pathname.includes("/catalog/")) {
+      return {
+        metas: [
+          { id: "tt11737520", type: "series", name: "ONE PIECE (2023)" },
+          { id: "tvdb:466748", type: "series", name: "One Piece: Heroines" },
+          { id: "tt0388629", type: "series", name: "One Piece" },
+        ],
+      };
+    }
+    return undefined;
+  }, { ANISYNC_WATCHLIST_CATALOGS: "combined_watching" });
+
+  const manifest = await (await h.request(`/${key}/manifest.json`)).json();
+  assert.deepEqual(manifest.catalogs.map(({ id }) => id), [
+    "aio.movie.tmdb.trending",
+    "aio.series.tmdb.trending",
+    "aio.series.search.series",
+    "ani.anime.anisync_search",
+    "ani.anime.anisync_schedule",
+    "ani.anime.combined_watching",
+  ]);
+  const search = await (await h.request(`/${key}/catalog/series/aio.series.search.series/search=One%20Piece.json`)).json();
+  assert.equal(search.metas[0].id, "tt0388629");
+});
+
+test("trims unannounced far-future anime placeholder episodes while keeping aired, announced, and next TBA preview", async () => {
+  const day = 24 * 3600_000;
+  let nowMs = Date.parse("2026-12-07T12:00:00Z");
+  const realVideos = Array.from({ length: 20 }, (_, i) => ({
+    id: `kitsu:210:${i + 1}`,
+    season: 1,
+    episode: i + 1,
+    title: `Case ${i + 1}`,
+    released: new Date(nowMs - (25 - i) * day).toISOString(),
+  }));
+  // Announced next episode in 5 days + generic unannounced placeholders beyond
+  const upcomingAnnounced = {
+    id: "kitsu:210:21",
+    season: 1,
+    episode: 21,
+    title: "Murder on Misohito Island",
+    released: new Date(nowMs + 5 * day).toISOString(),
+  };
+  const futurePlaceholders = Array.from({ length: 30 }, (_, i) => ({
+    id: `kitsu:210:${22 + i}`,
+    season: 1,
+    episode: 22 + i,
+    title: `Episode ${22 + i}`,
+    released: i < 3 ? new Date(nowMs + (12 + i * 7) * day).toISOString() : null,
+  }));
+  const fullVideos = [...realVideos, upcomingAnnounced, ...futurePlaceholders];
+
+  const h = createGateway((url) => Promise.resolve(Response.json(
+    url.pathname.endsWith("/manifest.json")
+      ? (url.hostname === "ani.example" ? ani : aio)
+      : { meta: { id: "kitsu:210", type: "series", name: "Detective Conan", status: "current", videos: fullVideos } },
+  )), () => undefined, () => nowMs);
+
+  const res = await h.fetch(new Request(`http://localhost:8787/${key}/meta/series/kitsu%3A210.json`), env);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("cache-control") ?? "", /^private, max-age=\d+, stale-while-revalidate=\d+$/);
+  const { meta } = await res.json();
+  // Keeps 20 aired + 1 announced + 1 immediate TBA slot = 22 (trimmed 29 unannounced stubs)
+  assert.equal(meta.videos.length, 22);
+  assert.equal(meta.videos.at(-2).id, "kitsu:210:21");
+  assert.equal(meta.videos.at(-1).id, "kitsu:210:22");
+});
+
+test("never caches empty pre-midnight search misses and refreshes across UTC midnight rollover with SWR waitUntil", async () => {
+  let clock = Date.parse("2026-12-07T23:59:30Z");
+  let upstreamCount = 0;
+  let releasedAtMidnight = false;
+  const waited = [];
+  const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
+
+  const h = createGateway((url) => {
+    if (url.pathname.endsWith("/manifest.json")) {
+      return Promise.resolve(Response.json(url.hostname === "ani.example" ? ani : aio));
+    }
+    upstreamCount++;
+    const catalogHit = url.pathname.includes("search=MidnightMovie")
+      ? (releasedAtMidnight ? [{ id: "tt9999999", type: "series", name: "MidnightMovie" }] : [])
+      : [{ id: "tt1375666", type: "series", name: "Inception" }];
+    return Promise.resolve(Response.json({ metas: catalogHit }));
+  }, () => undefined, () => clock);
+
+  const searchPath = `http://localhost:8787/${key}/catalog/series/aio.series.search.series/search=MidnightMovie.json`;
+  const miss = await h.fetch(new Request(searchPath), env, ctx);
+  assert.equal(miss.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await miss.json(), { metas: [] });
+  const callsAfterMiss = upstreamCount;
+
+  // At 00:00:01Z after midnight, empty miss was NOT cached so live search finds the new movie
+  clock = Date.parse("2026-12-08T00:00:01Z");
+  releasedAtMidnight = true;
+  const hit = await h.fetch(new Request(searchPath), env, ctx);
+  assert.equal(upstreamCount, callsAfterMiss + 1);
+  assert.match(hit.headers.get("cache-control") ?? "", /^private, max-age=30/);
+  assert.equal((await hit.json()).metas[0].id, "tt9999999");
+
+  // Repeat at 00:00:15Z hits isolate cache with 0 extra upstream fetches
+  clock = Date.parse("2026-12-08T00:00:15Z");
+  await h.fetch(new Request(searchPath), env, ctx);
+  assert.equal(upstreamCount, callsAfterMiss + 1);
+
+  // Stale window at 00:01:20Z serves fast + queues background ctx.waitUntil refresh
+  clock = Date.parse("2026-12-08T00:01:20Z");
+  await h.fetch(new Request(searchPath), env, ctx);
+  assert.equal(waited.length > 0, true);
+  await Promise.all(waited);
+  assert.equal(upstreamCount, callsAfterMiss + 2);
+
+  // Next UTC midnight rollover invalidates stale entries immediately even inside stale window
+  clock = Date.parse("2026-12-09T00:00:01Z");
+  await h.fetch(new Request(searchPath), env, ctx);
+  assert.equal(upstreamCount, callsAfterMiss + 3);
+});

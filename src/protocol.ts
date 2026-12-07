@@ -79,6 +79,60 @@ function safeArtworkUrl(value: unknown, safe: Safe): string | undefined {
   return undefined;
 }
 
+const placeholderTitlePattern = /^(?:episode|ep\.?)\s*\d+$|^(?:tba|to be announced|tbd|upcoming|untitled)$/i;
+
+function isPlaceholderTitle(value: unknown): boolean {
+  return typeof value !== "string" || !value.trim() || placeholderTitlePattern.test(value.trim());
+}
+
+export function episodeReleaseMs(video: ObjectValue): number | undefined {
+  const raw = typeof video.released === "string" ? video.released : typeof video.firstAired === "string" ? video.firstAired : undefined;
+  if (!raw) return undefined;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+// Trim trailing generic/far-future unannounced episode stubs (e.g. One Piece 1182..1410,
+// Detective Conan 1225..1585) while keeping all aired episodes, near-term announced episodes,
+// and one immediate upcoming/TBA slot.
+export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.now()): ObjectValue[] {
+  if (videos.length < 25) return videos;
+  const airedCutoff = nowMs + 24 * 3600_000;
+  const announcedWindow = nowMs + 30 * 24 * 3600_000;
+  const genericDateCutoff = nowMs + 7 * 24 * 3600_000;
+
+  let realPrefixCount = 0;
+  for (const video of videos) {
+    const title = typeof video.title === "string" ? video.title : video.name;
+    const ms = episodeReleaseMs(video);
+    const hasOverview = (typeof video.overview === "string" && video.overview.trim().length > 0) ||
+      (typeof video.description === "string" && video.description.trim().length > 0);
+    if ((ms !== undefined && ms <= airedCutoff) || !isPlaceholderTitle(title) || hasOverview) {
+      realPrefixCount++;
+    }
+  }
+  if (realPrefixCount < 10) return videos;
+
+  let lastAnchor = videos.length - 1;
+  while (lastAnchor >= 0) {
+    const v = videos[lastAnchor];
+    const title = typeof v.title === "string" ? v.title : v.name;
+    const ms = episodeReleaseMs(v);
+    const hasOverview = (typeof v.overview === "string" && v.overview.trim().length > 0) ||
+      (typeof v.description === "string" && v.description.trim().length > 0);
+    const generic = isPlaceholderTitle(title);
+    const tailPlaceholder = (ms === undefined && generic && !hasOverview) ||
+      (ms !== undefined && ms > genericDateCutoff && generic && !hasOverview) ||
+      (ms !== undefined && ms > announcedWindow);
+    if (!tailPlaceholder) break;
+    lastAnchor--;
+  }
+
+  const tailCount = (videos.length - 1) - lastAnchor;
+  if (lastAnchor < 9 || tailCount < 5) return videos;
+  return videos.slice(0, Math.min(videos.length, lastAnchor + 2));
+}
+
 function number(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
@@ -183,7 +237,7 @@ export function matchesRequestedId(meta: ObjectValue, requestedId: string): bool
   return false;
 }
 
-export function titleEntry(value: unknown, safe: Safe, details: boolean) {
+export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs = Date.now()) {
   const entry = object(value);
   if (!entry || typeof entry.id !== "string" || !titleId(entry.id) || !safe(entry.id) ||
       typeof entry.type !== "string" || !titleTypes.has(entry.type) ||
@@ -227,13 +281,14 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean) {
       videos.add(video.id);
       accepted.push(video);
     }
-    result.videos = accepted;
+    result.videos = pruneUnreleasedPlaceholders(accepted, nowMs);
   }
+  const keptVideoIds = new Set(Array.isArray(result.videos) ? result.videos.map((v) => object(v)?.id) : []);
   const rawHints = object(entry.behaviorHints);
   if (rawHints) {
     const hints: ObjectValue = {};
     const defaultVideoId = rawHints.defaultVideoId;
-    if (typeof defaultVideoId === "string" && (defaultVideoId === entry.id || videos.has(defaultVideoId))) {
+    if (typeof defaultVideoId === "string" && (defaultVideoId === entry.id || keptVideoIds.has(defaultVideoId))) {
       hints.defaultVideoId = defaultVideoId;
     }
     if (typeof rawHints.hasScheduledVideos === "boolean") hints.hasScheduledVideos = rawHints.hasScheduledVideos;

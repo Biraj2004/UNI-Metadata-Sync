@@ -1,4 +1,4 @@
-import { decode, matchesRequestedId, object, privacyFilter, text, titleEntry, titleId } from "./protocol.ts";
+import { decode, episodeReleaseMs, matchesRequestedId, object, privacyFilter, text, titleEntry, titleId } from "./protocol.ts";
 import type { ObjectValue, Safe } from "./protocol.ts";
 import { maxInstallTokenLength, newInstall, normalizePrefs, openInstall, setupBodyLimit, setupKey } from "./install.ts";
 import type { InstallLinks, InstallPrefs } from "./install.ts";
@@ -86,7 +86,11 @@ const allowedExtras = new Set(["search", "skip", "genre", "similar", "calendarVi
 const reservedTlds = /\.(?:local|localhost|internal|home|lan|arpa|localdomain|corp|intranet|private|onion|i2p|test|invalid|example)$/i;
 const ipv4Pattern = /^(?:\d{1,3}\.){3}\d{1,3}$|^0x[0-9a-f]+$|^\d+$/i;
 const responseLimits = { manifest: 256 * 1024, catalog: 512 * 1024, meta: 2 * 1024 * 1024 };
-const capabilityTTL = 60_000;
+const capabilityTTL = 300_000;
+const capabilityFreshTTL = 60_000;
+const maxDataCacheEntries = 96;
+const maxDataCacheBytes = 6 * 1024 * 1024;
+const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
 const emptyMeta = { meta: {} };
 const emptyCatalog = { metas: [] };
 const textEncoder = new TextEncoder();
@@ -314,10 +318,15 @@ function capabilities(payload: ObjectValue, provider: Provider, safe: Safe): Cap
     if (availableTypes.length && availablePrefixes.length) meta.push({ name: "meta", types: availableTypes, idPrefixes: availablePrefixes });
   }
   const catalogs = new Map<string, Catalog>();
+  const seenSignatures = new Set<string>();
   if (payload.resources.some((resource) => resource === "catalog" || object(resource)?.name === "catalog")) {
     for (const raw of payload.catalogs) {
       const row = catalogEntry(raw, provider, safe);
-      if (row && !catalogs.has(row.id)) catalogs.set(row.id, row);
+      if (!row || catalogs.has(row.id)) continue;
+      const sig = `${row.type}:${row.name.trim().toLowerCase()}:${row.extra.map((e) => e.name).join(",")}`;
+      if (provider.name === "aio" && seenSignatures.has(sig)) continue;
+      seenSignatures.add(sig);
+      catalogs.set(row.id, row);
     }
   }
   if (!meta.length && !catalogs.size) throw new UpstreamError("capabilities");
@@ -390,30 +399,42 @@ function refineCatalogMetas(metas: ObjectValue[], searchQuery?: string, hasSkip 
 }
 
 function applyCatalogPrefs(catalogs: Catalog[], prefs?: InstallPrefs): Catalog[] {
-  if (!prefs) return catalogs.slice(0, 150);
-  const disabled = new Set(prefs.disabled ?? []);
-  const enabled = catalogs.filter((row) => !disabled.has(row.id));
-  const orderMap = new Map((prefs.order ?? []).map((id, idx) => [id, idx]));
-  const ordered = orderMap.size
+  const uniqueCatalogs: Catalog[] = [];
+  const seen = new Set<string>();
+  for (const row of catalogs) {
+    const key = `${row.id}:${row.type}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniqueCatalogs.push(row);
+  }
+  const hasCustomOrder = Boolean(prefs?.order?.length);
+  const disabled = new Set(prefs?.disabled ?? []);
+  const enabled = prefs ? uniqueCatalogs.filter((row) => !disabled.has(row.id)) : uniqueCatalogs;
+  const orderMap = new Map((prefs?.order ?? []).map((id, idx) => [id, idx]));
+  const ordered = hasCustomOrder
     ? [...enabled].sort((a, b) => {
         const ai = orderMap.get(a.id) ?? Number.MAX_SAFE_INTEGER;
         const bi = orderMap.get(b.id) ?? Number.MAX_SAFE_INTEGER;
         return ai - bi;
       })
-    : enabled;
+    : [...enabled].sort((a, b) => {
+        // Keep AIOMetadata rows first, then AniSync non-watchlist anime rows, then watchlists.
+        const rank = (row: Catalog) => row.id.startsWith("aio.") ? (row.type === "anime" ? 3 : 0) : row.watchlist ? 2 : 1;
+        return rank(a) - rank(b);
+      });
   return ordered.slice(0, 150).map((row) => {
-    const customName = prefs.labels?.[row.id];
+    const customName = prefs?.labels?.[row.id];
     const { watchlist: _watchlist, ...publicRow } = row;
     return customName ? { ...publicRow, name: customName } : publicRow;
   });
 }
 
-async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Resource) {
+async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Resource, bypassCache = false) {
   const signal = AbortSignal.timeout(resource === "manifest" ? 7_500 : 8_000);
   const response = await fetchUpstream(url, {
     redirect: "manual",
-    cache: "no-store",
-    headers: { accept: "application/json", "cache-control": "no-store" },
+    ...(bypassCache ? { cache: "no-store" as const } : {}),
+    headers: bypassCache ? { accept: "application/json", "cache-control": "no-store" } : { accept: "application/json" },
     signal,
   });
   if (!response.ok) {
@@ -472,8 +493,50 @@ function resourceUrl(provider: Provider, resource: Resource, type: string, id: s
 }
 
 interface CapabilityCache {
+  freshUntil: number;
   expires: number;
   model: Capabilities;
+}
+
+interface DataCacheEntry {
+  body: unknown;
+  header: string;
+  freshUntil: number;
+  staleUntil: number;
+  dayBucket: string;
+  nextReleaseMs?: number;
+  bytes: number;
+}
+
+function utcDayBucket(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+function isDynamicMeta(meta: ObjectValue, nowMs: number): { dynamic: boolean; nextReleaseMs?: number } {
+  const status = typeof meta.status === "string" ? meta.status : "";
+  const yearNum = new Date(nowMs).getUTCFullYear();
+  const relStr = String(meta.year ?? meta.releaseInfo ?? "");
+  const recentYear = relStr.includes(String(yearNum)) || relStr.includes(String(yearNum + 1));
+  let dynamic = /current|returning|continuing|airing|upcoming/i.test(status) || recentYear || /-\s*$/.test(relStr);
+  let nextReleaseMs: number | undefined;
+  if (Array.isArray(meta.videos)) {
+    const recentWindowStart = nowMs - 30 * 24 * 3600_000;
+    const recentWindowEnd = nowMs + 30 * 24 * 3600_000;
+    const firstDated = meta.videos.length >= 25 && episodeReleaseMs(object(meta.videos[0]) ?? {}) !== undefined;
+    const lastUndated = meta.videos.length >= 25 && episodeReleaseMs(object(meta.videos.at(-1)) ?? {}) === undefined;
+    if (firstDated && lastUndated) dynamic = true;
+    for (const raw of meta.videos) {
+      const video = object(raw);
+      if (!video) continue;
+      const ms = episodeReleaseMs(video);
+      if (ms === undefined) continue;
+      if (ms >= recentWindowStart && ms <= recentWindowEnd) dynamic = true;
+      if (ms > nowMs && (nextReleaseMs === undefined || ms < nextReleaseMs)) {
+        nextReleaseMs = ms;
+      }
+    }
+  }
+  return { dynamic, nextReleaseMs };
 }
 
 function installScope(tenant: string, prefs?: InstallPrefs) {
@@ -483,25 +546,83 @@ function installScope(tenant: string, prefs?: InstallPrefs) {
 export function createGateway(
   fetchUpstream: UpstreamFetch = (url, init) => fetch(url, init),
   diagnostic: (event: Diagnostic) => void = (event) => console.warn("unifiedmeta", event),
+  now: () => number = Date.now,
 ) {
   const cache = new Map<string, CapabilityCache>();
+  const dataCache = new Map<string, DataCacheEntry>();
+  const inflight = new Map<string, Promise<unknown>>();
+  let cachedBytes = 0;
 
   function remember(key: string, model: Capabilities) {
     if (cache.size >= 64 && !cache.has(key)) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
     }
-    cache.set(key, { model, expires: Date.now() + capabilityTTL });
+    const ts = now();
+    cache.set(key, { model, freshUntil: ts + capabilityFreshTTL, expires: ts + capabilityTTL });
   }
 
-  async function getCapabilities(provider: Provider, safe: Safe, scope: string) {
+  function storeData(key: string, entry: Omit<DataCacheEntry, "bytes">) {
+    const approxBytes = JSON.stringify(entry.body).length * 2;
+    if (approxBytes > 1_600_000) return;
+    const existing = dataCache.get(key);
+    if (existing) {
+      cachedBytes = Math.max(0, cachedBytes - existing.bytes);
+      dataCache.delete(key);
+    }
+    while ((dataCache.size >= maxDataCacheEntries || cachedBytes + approxBytes > maxDataCacheBytes) && dataCache.size > 0) {
+      const oldestKey = dataCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const evicted = dataCache.get(oldestKey);
+      dataCache.delete(oldestKey);
+      if (evicted) cachedBytes = Math.max(0, cachedBytes - evicted.bytes);
+    }
+    dataCache.set(key, { ...entry, bytes: approxBytes });
+    cachedBytes += approxBytes;
+  }
+
+  function readDataCache(key: string, ts: number): { hit?: DataCacheEntry; stale: boolean } {
+    const entry = dataCache.get(key);
+    if (!entry) return { stale: false };
+    const day = utcDayBucket(ts);
+    if (entry.dayBucket !== day || ts > entry.staleUntil || (entry.nextReleaseMs !== undefined && ts >= entry.nextReleaseMs)) {
+      dataCache.delete(key);
+      cachedBytes = Math.max(0, cachedBytes - entry.bytes);
+      return { stale: false };
+    }
+    // LRU touch
+    dataCache.delete(key);
+    dataCache.set(key, entry);
+    return { hit: entry, stale: ts > entry.freshUntil };
+  }
+
+  function coalesce<T>(flightKey: string, task: () => Promise<T>): Promise<T> {
+    const existing = inflight.get(flightKey) as Promise<T> | undefined;
+    if (existing) return existing;
+    const promise = task().finally(() => {
+      if (inflight.get(flightKey) === promise) inflight.delete(flightKey);
+    });
+    inflight.set(flightKey, promise);
+    return promise;
+  }
+
+  async function getCapabilities(provider: Provider, safe: Safe, scope: string, ctx?: ExecutionContext) {
     const key = scope + ":" + provider.slot;
+    const ts = now();
     const current = cache.get(key);
-    if (current && current.expires > Date.now()) return current.model;
-    try {
+    const refresh = () => coalesce(`cap:${key}`, async () => {
       const model = capabilities(await readUpstream(fetchUpstream, provider.manifest, "manifest"), provider, safe);
       remember(key, model);
       return model;
+    });
+    if (current && current.expires > ts) {
+      if (ts > current.freshUntil && ctx) {
+        ctx.waitUntil(refresh().catch(() => undefined));
+      }
+      return current.model;
+    }
+    try {
+      return await refresh();
     } catch (error) {
       diagnostic({ provider: provider.name, resource: "manifest", reason: error instanceof UpstreamError ? error.reason : "unavailable" });
       return undefined;
@@ -640,7 +761,7 @@ export function createGateway(
     const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta");
     const candidate = object(payload.meta);
     if (candidate && !Object.keys(candidate).length) return emptyMeta;
-    const meta = titleEntry(candidate, safe, true);
+    const meta = titleEntry(candidate, safe, true, now());
     const compatible = meta?.type === type || (type === "anime" && (meta?.type === "series" || meta?.type === "movie"));
     if (!meta || !compatible || !matchesRequestedId(meta, id)) throw new UpstreamError("invalid_payload");
     return { meta };
@@ -655,20 +776,67 @@ export function createGateway(
     safe: Safe,
     searchRank: boolean,
   ) {
+    const bypass = parsedExtras.has("search");
     const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
-    const payload = await readUpstream(fetchUpstream, upstream, "catalog");
+    const payload = await readUpstream(fetchUpstream, upstream, "catalog", bypass);
     if (!Array.isArray(payload.metas)) throw new UpstreamError("invalid_payload");
     const metas: ObjectValue[] = [];
+    const ts = now();
     for (const candidate of payload.metas) {
-      const meta = titleEntry(candidate, safe, false);
+      const meta = titleEntry(candidate, safe, false, ts);
       if (!meta || (type !== "anime" && meta.type !== type)) throw new UpstreamError("invalid_payload");
       metas.push(meta);
     }
     return refineCatalogMetas(metas, parsedExtras.get("search"), parsedExtras.has("skip"), searchRank);
   }
 
+  function cacheMetaResult(cacheKey: string, data: { meta?: ObjectValue } | typeof emptyMeta): string {
+    if (data === emptyMeta || !data.meta) return "private, no-store";
+    const ts = now();
+    const { dynamic, nextReleaseMs } = isDynamicMeta(data.meta, ts);
+    const freshMs = dynamic ? 120_000 : 900_000;
+    const staleMs = dynamic ? 600_000 : 3_600_000;
+    const header = dynamic
+      ? "private, max-age=90, stale-while-revalidate=300"
+      : "private, max-age=600, stale-while-revalidate=1800";
+    storeData(cacheKey, {
+      body: data,
+      header,
+      freshUntil: ts + freshMs,
+      staleUntil: ts + staleMs,
+      dayBucket: utcDayBucket(ts),
+      nextReleaseMs,
+    });
+    return header;
+  }
+
+  function cacheCatalogResult(
+    cacheKey: string,
+    metas: ObjectValue[],
+    upstreamId: string,
+    parsedExtras: Map<string, string>,
+    isWatchlist: boolean,
+  ): string {
+    if (!metas.length || isWatchlist) return "private, no-store";
+    const ts = now();
+    const volatile = parsedExtras.has("search") || liveCatalogPattern.test(upstreamId);
+    const freshMs = volatile ? 45_000 : 180_000;
+    const staleMs = volatile ? 180_000 : 900_000;
+    const header = volatile
+      ? "private, max-age=30, stale-while-revalidate=90"
+      : "private, max-age=120, stale-while-revalidate=600";
+    storeData(cacheKey, {
+      body: { metas },
+      header,
+      freshUntil: ts + freshMs,
+      staleUntil: ts + staleMs,
+      dayBucket: utcDayBucket(ts),
+    });
+    return header;
+  }
+
   return {
-    async fetch(request: Request, env: GatewayEnv) {
+    async fetch(request: Request, env: GatewayEnv, ctx?: ExecutionContext) {
       const url = new URL(request.url);
       if (url.pathname === "/api/health") {
         if (request.method !== "GET" && request.method !== "HEAD") {
@@ -722,14 +890,14 @@ export function createGateway(
         ? installScope(install.tenant, install.prefs)
         : JSON.stringify([key, primary?.manifest.href, anime?.manifest.href, anime?.watchlists]);
       const safe = privacyFilter(protectedValues(key, [primary, backup, anime]));
-      const searchRank = Boolean(install?.prefs?.searchRank);
+      const searchRank = install ? install.prefs?.searchRank !== false : true;
 
       if (segments.length === 1 && segments[0] === "manifest.json") {
-        const models = await Promise.all([primary, anime].map((provider) => provider && getCapabilities(provider, safe, scope)));
+        const models = await Promise.all([primary, anime].map((provider) => provider && getCapabilities(provider, safe, scope, ctx)));
         let catalogs = models.flatMap((model) => model?.catalogs ?? []);
         const meta = models.flatMap((model) => model?.meta ?? []);
         if (!models[0] && primary && backup) {
-          const standby = await getCapabilities(backup, safe, scope);
+          const standby = await getCapabilities(backup, safe, scope, ctx);
           if (standby) {
             const backupMovieCatalogs = standby.catalogs.filter((row) => row.type === "movie");
             catalogs = [...backupMovieCatalogs, ...catalogs];
@@ -779,55 +947,74 @@ export function createGateway(
         diagnostic({ provider: providerName, resource, reason: "configuration" });
         return finishHead(json(empty, 503), request.method);
       }
-      const model = await getCapabilities(provider, safe, scope);
+      const model = await getCapabilities(provider, safe, scope, ctx);
 
       if (resource === "meta") {
         const fallback = backup && providerName === "aio" && type === "movie" && (id.startsWith("tt") || id.startsWith("tmdb:"))
           ? backup : undefined;
-        let failure = new UpstreamError("unavailable", 503);
-        let missed = false;
-        if (model && supportsMeta(model, type, id)) {
-          try {
-            const data = await fetchMeta(provider, type, id, safe);
-            if (data !== emptyMeta || !fallback) return finishHead(json(data), request.method);
-            missed = true;
-          } catch (error) {
-            if (error instanceof UpstreamError) failure = error;
-            diagnostic({ provider: providerName, resource, reason: failure.reason });
-          }
-        } else if (model) {
-          return finishHead(json(empty, 404), request.method);
-        }
-        if (fallback) {
-          const standby = await getCapabilities(fallback, safe, scope);
-          if (standby && supportsMeta(standby, type, id)) {
+        const metaCacheKey = `meta:${scope}:${providerName}:${type}:${id}`;
+        const runMeta = async () => coalesce(metaCacheKey, async () => {
+          let failure = new UpstreamError("unavailable", 503);
+          let missed = false;
+          if (model && supportsMeta(model, type, id)) {
             try {
-              const data = await fetchMeta(fallback, type, id, safe);
-              if (data !== emptyMeta) {
-                const fallbackMeta = object(data.meta);
-                if (!fallbackMeta) throw new UpstreamError("invalid_payload");
-                if ("videos" in fallbackMeta && (!Array.isArray(fallbackMeta.videos) ||
-                    fallbackMeta.videos.length > 1 ||
-                    fallbackMeta.videos.some((video) => {
-                      const vid = object(video)?.id;
-                      return typeof vid !== "string" || (vid !== id && vid !== fallbackMeta.id);
-                    }))) {
-                  throw new UpstreamError("invalid_payload");
-                }
-                return finishHead(json(data), request.method);
+              const data = await fetchMeta(provider, type, id, safe);
+              if (data !== emptyMeta || !fallback) {
+                const header = cacheMetaResult(metaCacheKey, data);
+                return { body: data, status: 200, header };
               }
-            } catch {
-              diagnostic({ provider: fallback.name, resource, reason: "unavailable" });
+              missed = true;
+            } catch (error) {
+              if (error instanceof UpstreamError) failure = error;
+              diagnostic({ provider: providerName, resource, reason: failure.reason });
+            }
+          } else if (model) {
+            return { body: empty, status: 404, header: "private, no-store" };
+          }
+          if (fallback) {
+            const standby = await getCapabilities(fallback, safe, scope, ctx);
+            if (standby && supportsMeta(standby, type, id)) {
+              try {
+                const data = await fetchMeta(fallback, type, id, safe);
+                if (data !== emptyMeta) {
+                  const fallbackMeta = object(data.meta);
+                  if (!fallbackMeta) throw new UpstreamError("invalid_payload");
+                  if ("videos" in fallbackMeta && (!Array.isArray(fallbackMeta.videos) ||
+                      fallbackMeta.videos.length > 1 ||
+                      fallbackMeta.videos.some((video) => {
+                        const vid = object(video)?.id;
+                        return typeof vid !== "string" || (vid !== id && vid !== fallbackMeta.id);
+                      }))) {
+                    throw new UpstreamError("invalid_payload");
+                  }
+                  const header = cacheMetaResult(metaCacheKey, data);
+                  return { body: data, status: 200, header };
+                }
+              } catch {
+                diagnostic({ provider: fallback.name, resource, reason: "unavailable" });
+              }
             }
           }
+          return {
+            body: empty,
+            status: missed ? 200 : failure.status,
+            header: "private, no-store",
+            retryAfter: failure.retryAfter,
+          };
+        });
+
+        const cached = readDataCache(metaCacheKey, now());
+        if (cached.hit) {
+          if (cached.stale && ctx) ctx.waitUntil(runMeta().catch(() => undefined));
+          return finishHead(json(cached.hit.body, 200, { "cache-control": cached.hit.header }), request.method);
         }
-        return finishHead(
-          json(empty, missed ? 200 : failure.status, failure.retryAfter ? { "retry-after": failure.retryAfter } : {}),
-          request.method,
-        );
+        const resolved = await runMeta();
+        const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
+        if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
+        return finishHead(json(resolved.body, resolved.status, extraHeaders), request.method);
       }
 
-      const activeModel = model ?? (providerName === "aio" && type === "movie" && backup ? await getCapabilities(backup, safe, scope) : undefined);
+      const activeModel = model ?? (providerName === "aio" && type === "movie" && backup ? await getCapabilities(backup, safe, scope, ctx) : undefined);
       if (!activeModel) return finishHead(json(empty, 503), request.method);
       const row = activeModel.catalogs.find((entry) => entry.id === id && entry.type === type);
       if (!row) return finishHead(json(empty, 404), request.method);
@@ -836,37 +1023,55 @@ export function createGateway(
       const parsedExtras = parseExtras(extra, row.extra);
       if (!parsedExtras) return finishHead(json(empty, 400), request.method);
 
-      let failure = new UpstreamError("unavailable", 503);
-      if (model) {
-        const primaryRow = model.catalogs.find((entry) => entry.id === id && entry.type === type);
-        if (primaryRow) {
-          try {
-            const metas = await fetchCatalogPage(provider, type, primaryRow.upstreamId, extra, parsedExtras, safe, searchRank);
-            return finishHead(json({ metas }), request.method);
-          } catch (error) {
-            if (error instanceof UpstreamError) failure = error;
-            diagnostic({ provider: providerName, resource, reason: failure.reason });
+      const catalogCacheKey = `cat:${scope}:${providerName}:${type}:${id}:${extra}:${Number(searchRank)}`;
+      const isWatchlist = Boolean(row.watchlist);
+      const runCatalog = async () => coalesce(catalogCacheKey, async () => {
+        let failure = new UpstreamError("unavailable", 503);
+        if (model) {
+          const primaryRow = model.catalogs.find((entry) => entry.id === id && entry.type === type);
+          if (primaryRow) {
+            try {
+              const metas = await fetchCatalogPage(provider, type, primaryRow.upstreamId, extra, parsedExtras, safe, searchRank);
+              const header = cacheCatalogResult(catalogCacheKey, metas, primaryRow.upstreamId, parsedExtras, isWatchlist);
+              return { body: { metas }, status: 200, header };
+            } catch (error) {
+              if (error instanceof UpstreamError) failure = error;
+              diagnostic({ provider: providerName, resource, reason: failure.reason });
+            }
           }
         }
-      }
 
-      if (backup && providerName === "aio" && type === "movie") {
-        const standby = await getCapabilities(backup, safe, scope);
-        const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === "movie");
-        if (backupRow && parseExtras(extra, backupRow.extra)) {
-          try {
-            const metas = await fetchCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, searchRank);
-            return finishHead(json({ metas }), request.method);
-          } catch (error) {
-            const backupFailure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
-            diagnostic({ provider: backup.name, resource, reason: backupFailure.reason });
+        if (backup && providerName === "aio" && type === "movie") {
+          const standby = await getCapabilities(backup, safe, scope, ctx);
+          const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === "movie");
+          if (backupRow && parseExtras(extra, backupRow.extra)) {
+            try {
+              const metas = await fetchCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, searchRank);
+              const header = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false);
+              return { body: { metas }, status: 200, header };
+            } catch (error) {
+              const backupFailure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
+              diagnostic({ provider: backup.name, resource, reason: backupFailure.reason });
+            }
           }
         }
+        return {
+          body: empty,
+          status: failure.status,
+          header: "private, no-store",
+          retryAfter: failure.retryAfter,
+        };
+      });
+
+      const cached = !isWatchlist ? readDataCache(catalogCacheKey, now()) : { stale: false };
+      if (cached.hit) {
+        if (cached.stale && ctx) ctx.waitUntil(runCatalog().catch(() => undefined));
+        return finishHead(json(cached.hit.body, 200, { "cache-control": cached.hit.header }), request.method);
       }
-      return finishHead(
-        json(empty, failure.status, failure.retryAfter ? { "retry-after": failure.retryAfter } : {}),
-        request.method,
-      );
+      const resolved = await runCatalog();
+      const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
+      if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
+      return finishHead(json(resolved.body, resolved.status, extraHeaders), request.method);
     },
   } satisfies ExportedHandler<GatewayEnv>;
 }
