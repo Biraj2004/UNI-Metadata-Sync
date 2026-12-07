@@ -766,3 +766,52 @@ test("never caches empty pre-midnight search misses and refreshes across UTC mid
   await h.fetch(new Request(searchPath), env, ctx);
   assert.equal(upstreamCount, callsAfterMiss + 3);
 });
+
+test("uses AIOMETADATA_BACKUP_ORIGIN for cross-host single-tenant movie failover while locking series", async () => {
+  const movie = { id: "tt1375666", type: "movie", name: "Inception" };
+  const aioMovieManifest = {
+    ...aio,
+    catalogs: [{ type: "movie", id: "search.movie", name: "Movies", extra: [{ name: "search", isRequired: true }] }, ...aio.catalogs],
+  };
+  const backupCalls = [];
+  const h = createGateway((url) => {
+    if (url.hostname === "backup-aio.example") {
+      backupCalls.push(url.pathname);
+      if (url.pathname.endsWith("/manifest.json")) return Promise.resolve(Response.json(aioMovieManifest));
+      if (url.pathname.includes("/meta/movie/tt1375666.json")) return Promise.resolve(Response.json({ meta: movie }));
+      if (url.pathname.includes("/catalog/movie/")) return Promise.resolve(Response.json({ metas: [movie] }));
+    }
+    if (url.hostname === "aio.example") return Promise.resolve(new Response(null, { status: 503 }));
+    return Promise.resolve(Response.json(ani));
+  }, () => undefined);
+
+  const singleTenantEnv = {
+    ...env,
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup-aio.example/stremio/backup-profile/manifest.json",
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup-aio.example",
+  };
+
+  // Primary fails completely while AniSync delivers anime -> manifest injects Backup movie catalogs + meta prefixes
+  const manifestRes = await h.fetch(new Request(`http://localhost:8787/${key}/manifest.json`), singleTenantEnv);
+  assert.equal(manifestRes.status, 200);
+  const manifestJson = await manifestRes.json();
+  assert.equal(manifestJson.catalogs[0].id, "aio.movie.search.movie");
+  assert.equal(manifestJson.catalogs.some((c) => c.id === "ani.anime.anisync_search"), true);
+  assert.equal(manifestJson.meta, undefined);
+
+  // Movie meta & movie catalog recover from backup-aio.example; series meta refuses backup mixing
+  const movieMetaRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt1375666.json`), singleTenantEnv);
+  assert.equal(movieMetaRes.status, 200);
+  assert.deepEqual(await movieMetaRes.json(), { meta: movie });
+
+  const seriesMetaRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/series/tt0434665.json`), singleTenantEnv);
+  assert.equal(seriesMetaRes.status, 503);
+  assert.equal(backupCalls.some((p) => p.includes("/meta/series/")), false);
+
+  // Mismatched backup origin is strictly rejected
+  const blockedRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt1375666.json`), {
+    ...singleTenantEnv,
+    AIOMETADATA_BACKUP_ORIGIN: "https://different-host.example",
+  });
+  assert.equal(blockedRes.status, 503);
+});

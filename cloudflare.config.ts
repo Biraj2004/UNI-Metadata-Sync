@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => ({
         AIOMETADATA_BACKUP_MANIFEST_URL: bindings.secret(),
         ANISYNC_MANIFEST_URL: bindings.secret(),
         AIOMETADATA_ORIGIN: bindings.secret(),
+        AIOMETADATA_BACKUP_ORIGIN: bindings.secret(),
         ANISYNC_ORIGIN: bindings.secret(),
         ANISYNC_WATCHLIST_CATALOGS: bindings.text(""),
       }),

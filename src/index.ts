@@ -9,6 +9,7 @@ export interface GatewayEnv {
   AIOMETADATA_BACKUP_MANIFEST_URL?: string;
   ANISYNC_MANIFEST_URL?: string;
   AIOMETADATA_ORIGIN?: string;
+  AIOMETADATA_BACKUP_ORIGIN?: string;
   ANISYNC_ORIGIN?: string;
   ANISYNC_WATCHLIST_CATALOGS?: string;
   PUBLIC_SETUP_KEY?: string;
@@ -212,9 +213,11 @@ function configuredProvider(name: ProviderName, env: GatewayEnv): Provider | und
 }
 
 function configuredBackupProvider(env: GatewayEnv): Provider | undefined {
-  return providerFor("aio", env.AIOMETADATA_BACKUP_MANIFEST_URL, env.AIOMETADATA_ORIGIN, {
+  const backupOrigin = env.AIOMETADATA_BACKUP_ORIGIN?.trim();
+  const allowed = backupOrigin || env.AIOMETADATA_ORIGIN;
+  return providerFor("aio", env.AIOMETADATA_BACKUP_MANIFEST_URL, allowed, {
     slot: "backup",
-    strictAllowlist: false,
+    strictAllowlist: Boolean(backupOrigin),
   });
 }
 
@@ -888,7 +891,7 @@ export function createGateway(
           };
       const scope = install
         ? installScope(install.tenant, install.prefs)
-        : JSON.stringify([key, primary?.manifest.href, anime?.manifest.href, anime?.watchlists]);
+        : JSON.stringify([key, primary?.manifest.href, backup?.manifest.href, anime?.manifest.href, anime?.watchlists]);
       const safe = privacyFilter(protectedValues(key, [primary, backup, anime]));
       const searchRank = install ? install.prefs?.searchRank !== false : true;
 
