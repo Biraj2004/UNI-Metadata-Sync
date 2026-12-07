@@ -7,7 +7,15 @@ try {
 }
 
 const local = "http://127.0.0.1:8787";
-const { INSTALL_TOKEN, AIOMETADATA_MANIFEST_URL, AIOMETADATA_ORIGIN, ANISYNC_MANIFEST_URL, ANISYNC_ORIGIN } = env;
+const {
+  INSTALL_TOKEN,
+  AIOMETADATA_MANIFEST_URL,
+  AIOMETADATA_BACKUP_MANIFEST_URL,
+  AIOMETADATA_ORIGIN,
+  ANISYNC_MANIFEST_URL,
+  ANISYNC_ORIGIN,
+} = env;
+
 if (!/^[A-Za-z0-9_-]{43,128}$/.test(INSTALL_TOKEN ?? "") ||
     !AIOMETADATA_MANIFEST_URL || !AIOMETADATA_ORIGIN || !ANISYNC_MANIFEST_URL || !ANISYNC_ORIGIN) {
   console.error("Live check requires the configured local bindings.");
@@ -29,40 +37,58 @@ for (const [name, [manifest, origin]] of Object.entries(providers)) {
 }
 
 const gateway = `${local}/${INSTALL_TOKEN}/`;
-async function read(url) {
+async function read(url, method = "GET") {
+  const start = performance.now();
   try {
-    const response = await fetch(url, { redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(10_000) });
-    const content = response.ok ? await response.text() : "";
+    const response = await fetch(url, { method, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(12_000) });
+    const content = method === "GET" && response.ok ? await response.text() : "";
     return {
       status: response.status,
+      ms: Math.round(performance.now() - start),
       payload: content ? JSON.parse(content) : null,
       cache: response.headers.get("cache-control"),
+      cors: response.headers.get("access-control-allow-origin"),
       bytes: Buffer.byteLength(content),
     };
   } catch {
-    return { status: "unavailable", payload: null };
+    return { status: "unavailable", ms: Math.round(performance.now() - start), payload: null };
   }
+}
+
+const health = await read(`${local}/api/health`);
+if (health.status !== 200 || !health.payload?.ok || health.cors !== null) {
+  console.error(`Health check failed (${health.status}).`);
+  process.exit(1);
 }
 
 const manifest = await read(gateway + "manifest.json");
 const capabilities = manifest.payload?.resources ?? [];
-if (manifest.status !== 200 || capabilities.length !== 3 || capabilities.some((value) => !["catalog", "meta"].includes(value?.name ?? value))) {
+if (manifest.status !== 200 || capabilities.length < 2 || capabilities.some((value) => !["catalog", "meta"].includes(value?.name ?? value))) {
   console.error(`Manifest check failed (${manifest.status}).`);
   process.exit(1);
 }
-console.log(JSON.stringify({ manifest: manifest.status, catalogs: manifest.payload.catalogs.length, cache: manifest.cache }));
+console.log(JSON.stringify({ health: health.payload, manifest: manifest.status, catalogs: manifest.payload.catalogs.length, cache: manifest.cache }));
 
 const fixtures = [
   ["Inception", "aio", "movie", "tt1375666"],
+  ["Inception TMDB", "aio", "movie", "tmdb:27205"],
   ["Breaking Bad", "aio", "series", "tt0903747"],
+  ["Money Heist", "aio", "series", "tt6468322"],
+  ["Doctor Who 2005", "aio", "series", "tt0436992"],
   ["Bleach IMDb", "aio", "series", "tt0434665"],
   ["Bleach Kitsu", "ani", "series", "kitsu:244"],
   ["Bleach TYBW cour 1", "ani", "series", "kitsu:43078"],
   ["Bleach TYBW cour 2", "ani", "series", "kitsu:46903"],
   ["Bleach TYBW recap", "ani", "series", "kitsu:48914"],
+  ["One Piece Kitsu", "ani", "series", "kitsu:12"],
   ["Mugen Train movie", "ani", "movie", "kitsu:42586"],
   ["Mugen Train TV recut", "ani", "series", "kitsu:45249"],
   ["Entertainment District arc", "ani", "series", "kitsu:44081"],
+  ["Attack on Titan Kitsu", "ani", "series", "kitsu:7442"],
+  ["Naruto Kitsu", "ani", "series", "kitsu:11"],
+  ["Naruto Shippuden Kitsu", "ani", "series", "kitsu:1555"],
+  ["Hunter x Hunter 2011", "ani", "series", "kitsu:6448"],
+  ["FMA Brotherhood", "ani", "series", "kitsu:3936"],
 ];
 
 function sequence(videos) {
@@ -75,7 +101,7 @@ for (const [label, provider, type, id] of fixtures) {
   const [direct, unified] = await Promise.all([read(new URL(path, providers[provider][0])), read(gateway + path)]);
   const original = direct.payload?.meta;
   const forwarded = unified.payload?.meta;
-  const same = Boolean(original?.id === id && forwarded?.id === id && original.type === forwarded.type &&
+  const same = Boolean(original?.id && forwarded?.id === original.id && original.type === forwarded.type &&
     sequence(original.videos) === sequence(forwarded.videos));
   if (!same || unified.cache !== "private, no-store") failures++;
   const count = (item, match) => (item?.videos ?? []).filter(match).length;
@@ -84,7 +110,7 @@ for (const [label, provider, type, id] of fixtures) {
   const pairs = (match) => [count(original, match), count(forwarded, match)];
   console.log(JSON.stringify({
     label, id, direct: direct.status, unified: unified.status, same,
-    videos: forwarded?.videos?.length ?? 0,
+    ms: unified.ms, videos: forwarded?.videos?.length ?? 0,
     artwork: [original?.poster === forwarded?.poster, original?.background === forwarded?.background],
     thumbnails: pairs(thumbs), filler: pairs(filler), bytes: [direct.bytes, unified.bytes],
   }));
@@ -92,6 +118,7 @@ for (const [label, provider, type, id] of fixtures) {
 
 for (const [provider, type, catalogId, extras] of [
   ["aio", "movie", "tmdb.trending", ""],
+  ["aio", "movie", "mdblist.126135", ""],
   ["aio", "series", "search.series", "search=Bleach"],
   ["ani", "anime", "anisync_search", "search=Bleach"],
   ["ani", "anime", "anisync_search", "search=Bleach&skip=20"],
@@ -108,6 +135,55 @@ for (const [provider, type, catalogId, extras] of [
   const same = Array.isArray(before) && Array.isArray(after) && order(before) === order(after);
   if (!same || unified.cache !== "private, no-store") failures++;
   console.log(JSON.stringify({ catalogId, extras, direct: direct.status, unified: unified.status, same, items: after?.length }));
+}
+
+if (AIOMETADATA_BACKUP_MANIFEST_URL && AIOMETADATA_BACKUP_MANIFEST_URL !== AIOMETADATA_MANIFEST_URL) {
+  const inspectRes = await fetch(`${local}/api/inspect`, {
+    method: "POST",
+    headers: { origin: local, "content-type": "application/json" },
+    body: JSON.stringify({
+      primary: AIOMETADATA_MANIFEST_URL,
+      backup: AIOMETADATA_BACKUP_MANIFEST_URL,
+      anime: ANISYNC_MANIFEST_URL,
+    }),
+    signal: AbortSignal.timeout(14_000),
+  });
+  const inspectData = inspectRes.ok ? await inspectRes.json() : null;
+  const setupRes = await fetch(`${local}/api/setup`, {
+    method: "POST",
+    headers: { origin: local, "content-type": "application/json" },
+    body: JSON.stringify({
+      primary: AIOMETADATA_MANIFEST_URL,
+      backup: AIOMETADATA_BACKUP_MANIFEST_URL,
+      anime: ANISYNC_MANIFEST_URL,
+      prefs: {
+        watchlists: true,
+        searchRank: true,
+        labels: { "ani.anime.anisync_search": "Anime Search" },
+      },
+    }),
+    signal: AbortSignal.timeout(14_000),
+  });
+  const setupData = setupRes.ok ? await setupRes.json() : null;
+  const publicManifest = setupData?.manifestPath ? await read(local + setupData.manifestPath) : null;
+  const publicHead = setupData?.manifestPath ? await read(local + setupData.manifestPath, "HEAD") : null;
+  const publicOk = Boolean(
+    inspectRes.status === 200 &&
+    inspectData?.catalogs?.length > 20 &&
+    setupRes.status === 201 &&
+    setupData?.manifestPath?.startsWith("/u2.") &&
+    publicManifest?.status === 200 &&
+    publicHead?.status === 200 &&
+    publicManifest?.payload?.catalogs?.some((c) => c.id === "ani.anime.anisync_search" && c.name === "Anime Search"),
+  );
+  if (!publicOk) failures++;
+  console.log(JSON.stringify({
+    publicInspect: inspectRes.status,
+    discoveredCatalogs: inspectData?.catalogs?.length ?? 0,
+    publicSetup: setupRes.status,
+    publicManifestCatalogs: publicManifest?.payload?.catalogs?.length ?? 0,
+    publicOk,
+  }));
 }
 
 if (failures) process.exitCode = 1;

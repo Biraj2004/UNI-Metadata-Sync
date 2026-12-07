@@ -72,6 +72,23 @@ test("authenticates before any upstream request", async () => {
   assert.equal(h.calls.length, 0);
 });
 
+test("supports OPTIONS CORS preflight, HEAD requests, and /api/health", async () => {
+  const h = publicHarness();
+  const health = await h.request("/api/health");
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get("access-control-allow-origin"), null);
+  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.1.0" });
+
+  const preflight = await h.request(`/${key}/manifest.json`, { method: "OPTIONS" });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
+  assert.match(preflight.headers.get("access-control-allow-methods") ?? "", /HEAD/);
+
+  const head = await h.request(`/${key}/manifest.json`, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), "");
+});
+
 test("publishes only implemented resources and known catalogs", async () => {
   const h = harness();
   const response = await h.request(`/${key}/manifest.json`);
@@ -85,6 +102,34 @@ test("publishes only implemented resources and known catalogs", async () => {
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   assert.equal(h.calls.length, 2);
   assert.equal(JSON.stringify(m).includes(profile), false);
+});
+
+test("discovers custom AIOMetadata catalogs and compressed config URLs while excluding internal pseudo-lists", async () => {
+  const customAio = {
+    ...aio,
+    catalogs: [
+      ...aio.catalogs,
+      { type: "movie", id: "mdblist.126135", name: "Latest India" },
+      { type: "movie", id: "streaming.nfx_movie", name: "Netflix" },
+      { type: "movie", id: "aiom.similar", name: "More Like This", extra: [{ name: "similar", isRequired: true }] },
+      { type: "movie", id: "aiom.error.missing", name: "Broken internal" },
+      { type: "series", id: "upnext_trakt", name: "Up Next" },
+      { type: "anime", id: "mal.top_movies_anime", name: "MAL Top Anime Movies" },
+    ],
+  };
+  const h = harness((url) => url.hostname === "aio.example" ? customAio : undefined, {
+    AIOMETADATA_MANIFEST_URL: `https://aio.example/stremio/${profile}/compressedCfg99/manifest.json`,
+  });
+  const response = await h.request(`/${key}/manifest.json`);
+  assert.equal(response.status, 200);
+  const { catalogs } = await response.json();
+  assert.deepEqual(catalogs.map(({ id }) => id), [
+    "aio.series.search.series",
+    "aio.movie.mdblist.126135",
+    "aio.movie.streaming.nfx_movie",
+    "aio.movie.aiom.similar",
+    "ani.anime.anisync_search",
+  ]);
 });
 
 test("preserves search escaping, offset, order and mixed anime card types", async () => {
@@ -112,6 +157,43 @@ test("routes both Bleach identities independently and retains exact videos", asy
   assert.deepEqual(h.calls.slice(2).map(({ url }) => url.hostname), ["ani.example", "aio.example"]);
 });
 
+test("accepts verified tmdb-to-imdb cross-ID meta and projects safe Nuvio/Stremio fields", async () => {
+  const h = harness((url) => url.pathname.includes("/meta/movie/tmdb%3A27205.json") ? {
+    meta: {
+      id: "tt1375666",
+      type: "movie",
+      name: "Inception",
+      imdb_id: "tt1375666",
+      _tmdbId: 27205,
+      _rawPosterUrl: `https://aio.example/stremio/${profile}/raw.jpg`,
+      poster: "https://cdn.example/inception.jpg",
+      landscapePoster: "https://cdn.example/inception-wide.jpg",
+      certificationLocal: "PG-13",
+      writers: ["Christopher Nolan"],
+      trailers: [{ source: "Yo9XZ8", type: "Trailer" }],
+      links: [
+        { name: "Sci-Fi", category: "Genres", url: "stremio:///discover/..." },
+        { name: "Secret", category: "Other", url: `https://aio.example/stremio/${profile}/leak` },
+      ],
+      app_extras: {
+        certification: "PG-13",
+        cast: [{ name: "Leonardo DiCaprio", character: "Cobb", photo: "https://cdn.example/leo.jpg" }],
+      },
+    },
+  } : undefined);
+  const response = await h.request(`/${key}/meta/movie/tmdb%3A27205.json`);
+  assert.equal(response.status, 200);
+  const { meta } = await response.json();
+  assert.equal(meta.id, "tt1375666");
+  assert.equal(meta.landscapePoster, "https://cdn.example/inception-wide.jpg");
+  assert.equal(meta.certificationLocal, "PG-13");
+  assert.deepEqual(meta.writers, ["Christopher Nolan"]);
+  assert.deepEqual(meta.trailers, [{ source: "Yo9XZ8", type: "Trailer" }]);
+  assert.equal(meta.links.length, 1);
+  assert.equal(meta.app_extras.cast[0].photo, "https://cdn.example/leo.jpg");
+  assert.equal(JSON.stringify(meta).includes(profile), false);
+});
+
 test("preserves catalog offset for an empty page", async () => {
   const h = harness((url) => url.pathname.includes("/catalog/") ? { metas: [] } : undefined);
   const result = await h.request(`/${key}/catalog/series/aio.series.search.series/search=Bleach&skip=40.json`);
@@ -136,10 +218,12 @@ test("distinguishes malformed metadata, ambiguous empty meta and upstream rate l
   }
 });
 
-test("sanitizes private artwork and embedded playback data", async () => {
+test("sanitizes private artwork, extracts safe decorator fallback, and strips embedded playback data", async () => {
   const h = harness((url) => url.pathname.includes("/meta/") ? {
     meta: {
-      ...native, poster: `https://ani.example/${profile}/poster/test.jpg?badge=new`,
+      ...native,
+      poster: `https://ani.example/${profile}/poster/test.jpg?url=${encodeURIComponent("https://cdn.example/safe-original.jpg")}`,
+      logo: `https://ani.example/${profile}/logo/test.png`,
       description: `Link https://ani.example/${profile}/manifest.json`,
       background: "https://cdn.example/back.jpg",
       behaviorHints: { defaultVideoId: native.videos[0].id },
@@ -148,7 +232,8 @@ test("sanitizes private artwork and embedded playback data", async () => {
   } : undefined);
   const result = await h.request(`/${key}/meta/series/kitsu:244.json`);
   const payload = await result.json();
-  assert.equal(payload.meta.poster, undefined);
+  assert.equal(payload.meta.poster, "https://cdn.example/safe-original.jpg");
+  assert.equal(payload.meta.logo, undefined);
   assert.equal(payload.meta.description, undefined);
   assert.equal(payload.meta.videos[0].streams, undefined);
   assert.equal(payload.meta.background, "https://cdn.example/back.jpg");
@@ -219,4 +304,241 @@ test("caps bytes while reading a success without a content length", async () => 
   assert.equal(response.status, 502);
   assert.equal(cancelled, true);
   assert.deepEqual(h.diagnostics, [{ provider: "aio", resource: "catalog", reason: "oversize" }]);
+});
+
+const publicInput = {
+  primary: "https://aio.example/stremio/primary-profile/manifest.json",
+  backup: "https://aio.example/stremio/backup-profile/manifest.json",
+  anime: "https://ani.example/anime-profile/manifest.json",
+};
+
+function publicHarness(respond, overrides = {}) {
+  return harness(respond, {
+    PUBLIC_SETUP_KEY: "a".repeat(64),
+    PUBLIC_AIO_ORIGINS: "https://aio.example",
+    PUBLIC_ANI_ORIGINS: "https://ani.example",
+    PUBLIC_SETUP_LIMIT: { limit: async () => ({ success: true }) },
+    ...overrides,
+  });
+}
+
+function setup(h, values = publicInput, origin = "http://localhost:8787") {
+  return h.request("/api/setup", {
+    method: "POST",
+    headers: { origin, "content-type": "application/json" },
+    body: JSON.stringify(values),
+  });
+}
+
+test("creates a private v2 installation after verifying three configured manifests", async () => {
+  const h = publicHarness();
+  const result = await setup(h);
+  assert.equal(result.status, 201);
+  assert.equal(result.headers.get("cache-control"), "private, no-store");
+  assert.equal(result.headers.get("access-control-allow-origin"), null);
+  const { manifestPath } = await result.json();
+  assert.match(manifestPath, /^\/u2\.[\w-]+\/manifest\.json$/);
+  for (const url of Object.values(publicInput)) {
+    assert.equal(manifestPath.includes(new URL(url).pathname.split("/").at(-2)), false);
+  }
+  assert.equal(h.calls.length, 3);
+  const manifest = await h.request(manifestPath);
+  assert.equal(manifest.status, 200);
+  assert.equal(h.calls.length, 3);
+  assert.deepEqual((await manifest.json()).catalogs.map(({ id }) => id), ["aio.series.search.series", "ani.anime.anisync_search"]);
+  const invalid = manifestPath.replace(/u2\.([A-Za-z0-9_-])/, (_, c) => "u2." + (c === "A" ? "B" : "A"));
+  assert.notEqual(invalid, manifestPath);
+  assert.equal((await h.request(invalid)).status, 404);
+});
+
+test("supports /api/inspect and encrypts custom catalog visibility, order, labels, and search prefs", async () => {
+  const aioWithMovies = {
+    ...aio,
+    catalogs: [
+      { type: "movie", id: "tmdb.trending", name: "TMDB Trending" },
+      ...aio.catalogs,
+    ],
+  };
+  const h = publicHarness((url) => url.hostname === "aio.example" ? aioWithMovies : undefined);
+  const inspected = await h.request("/api/inspect", {
+    method: "POST",
+    headers: { origin: "http://localhost:8787", "content-type": "application/json" },
+    body: JSON.stringify(publicInput),
+  });
+  assert.equal(inspected.status, 200);
+  const inspectBody = await inspected.json();
+  assert.equal(inspectBody.providers.primary.version, "4.2.3");
+  assert.ok(inspectBody.catalogs.some((c) => c.id === "ani.anime.combined_watching" && c.watchlist === true));
+  assert.equal(JSON.stringify(inspectBody).includes("primary-profile"), false);
+
+  const created = await setup(h, {
+    ...publicInput,
+    prefs: {
+      watchlists: true,
+      searchRank: true,
+      disabled: ["aio.series.search.series"],
+      order: ["ani.anime.combined_watching", "aio.movie.tmdb.trending"],
+      labels: { "ani.anime.combined_watching": "My AniList Queue" },
+    },
+  });
+  assert.equal(created.status, 201);
+  const { manifestPath } = await created.json();
+  const m = await (await h.request(manifestPath)).json();
+  assert.deepEqual(m.catalogs.map(({ id, name }) => [id, name]), [
+    ["ani.anime.combined_watching", "My AniList Queue"],
+    ["aio.movie.tmdb.trending", "TMDB Trending"],
+    ["ani.anime.anisync_search", "Anime search"],
+  ]);
+});
+
+test("supports open public BYO origins while blocking SSRF targets and loopback recursion", async () => {
+  const openAio = {
+    ...aio,
+    catalogs: [{ type: "movie", id: "search.movie", name: "Movie Search", extra: [{ name: "search", isRequired: true }] }],
+  };
+  const h = publicHarness((url) => {
+    if (url.hostname === "public-aio.org") return openAio;
+    if (url.hostname === "backup-aio.net") return openAio;
+    if (url.hostname === "anisync.org") return ani;
+    return undefined;
+  }, {
+    PUBLIC_AIO_ORIGINS: "",
+    PUBLIC_ANI_ORIGINS: "",
+  });
+
+  const validOpen = await setup(h, {
+    primary: "https://public-aio.org/stremio/user-profile-1/compressed123/manifest.json",
+    backup: "https://backup-aio.net/stremio/user-profile-2/manifest.json",
+    anime: "https://anisync.org/anime-user-99/manifest.json",
+  });
+  assert.equal(validOpen.status, 201);
+
+  for (const badUrl of [
+    "https://127.0.0.1/stremio/profile123/manifest.json",
+    "https://169.254.169.254/stremio/profile123/manifest.json",
+    "https://localhost/stremio/profile123/manifest.json",
+    "https://aio.internal/stremio/profile123/manifest.json",
+    "https://public-aio.org:8443/stremio/profile123/manifest.json",
+    "https://public-aio.org/stremio/profile123/../secret/manifest.json",
+    "http://public-aio.org/stremio/profile123/manifest.json",
+  ]) {
+    const res = await setup(h, {
+      primary: badUrl,
+      backup: "https://backup-aio.net/stremio/user-profile-2/manifest.json",
+      anime: "https://anisync.org/anime-user-99/manifest.json",
+    });
+    assert.equal(res.status, 400, badUrl);
+  }
+});
+
+test("ranks exact title matches first on page 1 when searchRank is enabled and leaves skip offsets untouched", async () => {
+  const items = [
+    { id: "kitsu:11785", type: "series", name: "Onigiri" },
+    { id: "kitsu:45249", type: "series", name: "Demon Slayer: Mugen Train Arc" },
+    { id: "kitsu:41370", type: "series", name: "Demon Slayer" },
+  ];
+  const h = publicHarness((url) => url.pathname.includes("/catalog/") ? { metas: [...items, items[2]] } : undefined);
+  const { manifestPath } = await (await setup(h, { ...publicInput, prefs: { searchRank: true } })).json();
+  const page1 = await (await h.request(manifestPath.replace("manifest.json", "catalog/anime/ani.anime.anisync_search/search=Demon%20Slayer.json"))).json();
+  assert.deepEqual(page1.metas.map(({ id }) => id), ["kitsu:41370", "kitsu:45249", "kitsu:11785"]);
+
+  const page2 = await (await h.request(manifestPath.replace("manifest.json", "catalog/anime/ani.anime.anisync_search/search=Demon%20Slayer&skip=20.json"))).json();
+  assert.deepEqual(page2.metas.map(({ id }) => id), ["kitsu:11785", "kitsu:45249", "kitsu:41370"]);
+});
+
+test("rejects duplicate normalized backup links and unapproved hosts before fetching", async () => {
+  const h = publicHarness();
+  const duplicate = await setup(h, { ...publicInput, backup: publicInput.primary.replace("aio.example", "AIO.EXAMPLE:443") });
+  assert.equal(duplicate.status, 400);
+  assert.equal((await duplicate.json()).field, "backup");
+  const unapproved = await setup(h, { ...publicInput, anime: "https://unapproved.example/anime-profile/manifest.json" });
+  assert.equal(unapproved.status, 400);
+  assert.equal((await unapproved.json()).field, "anime");
+  assert.equal(h.calls.length, 0);
+});
+
+test("rejects setup-only manifests and identifies the field without echoing a URL", async () => {
+  const h = publicHarness((url) => url.hostname === "ani.example" ? {
+    ...ani, catalogs: [], resources: ["subtitles"], behaviorHints: { configurationRequired: true },
+  } : undefined);
+  const result = await setup(h);
+  assert.equal(result.status, 422);
+  const body = await result.json();
+  assert.equal(body.field, "anime");
+  assert.equal(body.error, "manifest_needs_configuration");
+  assert.equal(JSON.stringify(body).includes("anime-profile"), false);
+});
+
+test("blocks cross-origin setup and rate-limited setup before fetching", async () => {
+  const h = publicHarness(undefined, { PUBLIC_SETUP_LIMIT: { limit: async () => ({ success: false }) } });
+  assert.equal((await setup(h, publicInput, "https://other.example")).status, 403);
+  assert.equal((await setup(h)).status, 429);
+  assert.equal(h.calls.length, 0);
+});
+
+test("recovers an exact IMDb movie and movie catalog from backup when primary fails", async () => {
+  const movie = { id: "tt1375666", type: "movie", name: "Inception" };
+  const aioWithMovies = {
+    ...aio,
+    catalogs: [
+      { type: "movie", id: "search.movie", name: "Movies", extra: [{ name: "search", isRequired: true }] },
+      ...aio.catalogs,
+    ],
+  };
+  const h = publicHarness((url) => {
+    if (url.pathname.endsWith("/manifest.json")) return url.hostname === "aio.example" ? aioWithMovies : ani;
+    if (url.pathname.includes("primary-profile")) return new Response(null, { status: 503 });
+    if (url.pathname.includes("/catalog/")) return { metas: [movie] };
+    return { meta: movie };
+  });
+  const { manifestPath } = await (await setup(h)).json();
+  const response = await h.request(manifestPath.replace("manifest.json", "meta/movie/tt1375666.json"));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { meta: movie });
+  assert.deepEqual(h.calls.slice(3).map(({ url }) => url.pathname), [
+    "/stremio/primary-profile/meta/movie/tt1375666.json",
+    "/stremio/backup-profile/meta/movie/tt1375666.json",
+  ]);
+
+  const catalogRes = await h.request(manifestPath.replace("manifest.json", "catalog/movie/aio.movie.search.movie/search=Inception.json"));
+  assert.equal(catalogRes.status, 200);
+  assert.deepEqual(await catalogRes.json(), { metas: [movie] });
+});
+
+test("never substitutes unverified episode numbering or a different movie", async () => {
+  const h = publicHarness((url) => {
+    if (!url.pathname.includes("/meta/")) return;
+    if (url.pathname.includes("primary-profile")) return new Response(null, { status: 503 });
+    return { meta: { id: "tt0000001", type: "movie", name: "Wrong title" } };
+  });
+  const { manifestPath } = await (await setup(h)).json();
+  const series = await h.request(manifestPath.replace("manifest.json", "meta/series/tt0434665.json"));
+  assert.equal(series.status, 503);
+  assert.equal(h.calls.filter(({ url }) => url.pathname.includes("backup-profile/meta/")).length, 0);
+  const movie = await h.request(manifestPath.replace("manifest.json", "meta/movie/tt1375666.json"));
+  assert.equal(movie.status, 503);
+  assert.deepEqual(await movie.json(), { meta: {} });
+});
+
+test("processes a 1,410-episode anime payload quickly while preserving all exact video IDs", async () => {
+  const videos = Array.from({ length: 1410 }, (_, idx) => ({
+    id: `kitsu:12:${idx + 1}`,
+    season: 1,
+    episode: idx + 1,
+    title: idx === 50 ? "[Filler] Episode 51" : `Episode ${idx + 1}`,
+    thumbnail: `https://cdn.example/op/${idx + 1}.jpg`,
+  }));
+  const h = harness((url) => url.pathname.includes("/meta/") ? {
+    meta: { id: "kitsu:12", type: "series", name: "One Piece", videos },
+  } : undefined);
+  await h.request(`/${key}/manifest.json`);
+  const start = performance.now();
+  const res = await h.request(`/${key}/meta/series/kitsu%3A12.json`);
+  const elapsed = performance.now() - start;
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.videos.length, 1410);
+  assert.equal(meta.videos[50].title, "[Filler] Episode 51");
+  assert.equal(meta.videos.at(-1).id, "kitsu:12:1410");
+  assert.ok(elapsed < 100, `Unexpectedly slow projection: ${elapsed.toFixed(2)}ms`);
 });
