@@ -4,7 +4,8 @@ UnifiedMeta runs as one strict TypeScript Worker plus Static Assets on Cloudflar
 
 | Route | Behavior |
 |---|---|
-| `GET /` | Static Tailwind v4 setup page where public users verify three pre-configured manifests (with live `/api/health` readiness pill, live per-field host/duplicate/format validation pills, automatic gateway charm summary, external `target="_blank" rel="noopener noreferrer"` links, and responsive `44px` footer/credits touch targets), optionally opt into AniSync watchlists, inspect upstream credits, and mint one encrypted `u2.` install URL (`public/` brand, PWA, OG, and CSP headers included). |
+| `GET /` | Static Tailwind v4 setup page where public users verify three pre-configured manifests (with live `/api/health` readiness pill, live per-field host/duplicate/format validation pills, automatic gateway charm summary, 10 real-issue FAQs, JSON-LD `@graph` SEO/AEO schema, canonical/OG tags, external `target="_blank" rel="noopener noreferrer"` links, and responsive `44px` touch targets across `320px–1440px`), optionally opt into AniSync watchlists, inspect upstream credits, and mint one encrypted `u2.` install URL (`public/` brand, PWA, OG, and CSP headers included). |
+| `GET /robots.txt`, `/sitemap.xml`, `/llms.txt` | Crawl directives (`Disallow: /api/`, `/u1.`, `/u2.`), canonical XML sitemap, and structured AEO/GEO Markdown reference (`/llms.txt`) for search engines and answer engines. |
 | `GET /api/health` | Same-origin readiness endpoint reporting `version: "0.2.0"` and whether `PUBLIC_SETUP_KEY` is configured (`private, no-store`, zero secrets). |
 | `POST /api/inspect` | Same-origin, rate-limited manifest capability inspection endpoint returning sanitized provider versions and discovered catalog metadata. |
 | `POST /api/setup` | Same-origin, rate-limited verification and sealing of three manifests plus optional watchlist opt-in into an HKDF-SHA-256 + AES-256-GCM `u2.` install path. |
