@@ -1,0 +1,17 @@
+# Generate a 64-character hex key with:
+# node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+PUBLIC_SETUP_KEY=
+
+# Optional comma-separated HTTPS origin allowlists for locked-down deployments.
+# Leave unset or "*" for open public bring-your-own manifest setup.
+PUBLIC_AIO_ORIGINS=*
+PUBLIC_ANI_ORIGINS=*
+
+# Optional development-only private single-tenant gateway bindings
+# INSTALL_TOKEN=
+# AIOMETADATA_MANIFEST_URL=
+# AIOMETADATA_BACKUP_MANIFEST_URL=
+# ANISYNC_MANIFEST_URL=
+# AIOMETADATA_ORIGIN=
+# ANISYNC_ORIGIN=
+# ANISYNC_WATCHLIST_CATALOGS=

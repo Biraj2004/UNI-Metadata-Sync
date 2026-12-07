@@ -1,29 +1,26 @@
 # Local testing
 
-Use Node 24.22 or another release listed in `package.json`. Run the commands in the primary repository.
+Use Node.js 22.23+ or 24.22+. Run all commands from the primary `UNI-Metadata-Sync` repository.
 
 ```powershell
 npm ci
+copy .dev.vars.example .dev.vars   # fill in PUBLIC_SETUP_KEY (and optional live-test bindings)
 npm run typecheck
 npm run lint
 npm test
 npm run build
+npx cf deploy --dry-run
 npm run dev
 ```
 
-The Worker listens on [127.0.0.1:8787](http://127.0.0.1:8787/). Supply the five local bindings listed in [configuration inputs](../config/README.md) through the ignored `.dev.vars` file before startup. Use the manifest form `http://127.0.0.1:8787/<INSTALL_TOKEN>/manifest.json`. The path contains the bearer credential. Keep it out of logs, screenshots and shared browser sessions. The unauthenticated root intentionally returns HTTP 404.
+The Worker and Tailwind v4 setup website listen on [127.0.0.1:8787](http://127.0.0.1:8787/).
 
-Run `npm run test:live` in a second terminal. It uses the configured origins and the local Worker, comparing ordered catalog IDs and types, exact video IDs and numbering, artwork URL equality, thumbnail and filler counts and response sizes. The output contains public title identifiers rather than configured URLs or full private responses. Results can vary when upstream catalogs or artwork change.
+- Public setup page: open `http://127.0.0.1:8787/` in a browser and bring three already-configured links (`Primary AIOMetadata`, a different `Backup AIOMetadata`, and `AniSync`).
+- Keep `.dev.vars`, private manifest URLs, and generated `/u2..../manifest.json` URLs out of logs, screenshots, commits, and shared browser sessions.
+- Run `npm run test:live` in a second terminal while `npm run dev` is running to verify `/api/health`, single-tenant parity across 19 title fixtures and 6 catalogs, and `/api/inspect` + `/api/setup` (`u2.` custom install round-trip).
 
-## Nuvio Web Enhanced
+## Nuvio Web Enhanced & Stremio checks
 
-Run `npm run dev` from the NuvioWebEnhanced checkout, using its existing Next.js dependencies and local configuration. This check reused the existing server at [localhost:3000](http://localhost:3000/) after verifying that it was running this checkout. Use a separate browser profile and choose **Continue without account**. Open [local settings](http://localhost:3000/settings?localTesting=true), choose **Addons**, and install the local manifest through the normal URL field. The guest session stores its addon configuration locally.
-
-Search for Bleach and open the Anime result for Kitsu and the Series addon result for IMDb. Confirm the requests go to the local Worker. Repeat with a regular movie, Breaking Bad, the two TYBW cours and Mugen Train movie/TV entries. Inspect each returned `meta.id` and `videos[].id` separately from season selectors, episode labels and artwork. The client exposes TMDB enrichment preferences through its own configuration, so record the settings used for each comparison.
-
-## Stremio manual check
-
-1. Start the Worker with the configured local bindings and use a disposable addon configuration where possible. In the Stremio desktop client, paste the private manifest URL in the Add-ons search field and install UnifiedMeta. Stremio Web can depend on its origin, browser policy and transport support for local HTTP. Record the platform and any installation refusal.
-2. Use UnifiedMeta's Discover and Search catalogs. Check the movie catalog, the TV genre or paginated rows, and a mixed Anime search page. Check the original Bleach title from the Kitsu and IMDb search rows, the TYBW entries, and the Mugen Train film and TV recut.
-3. Compare the observed metadata requests, title IDs, ordered video IDs and season/episode numbers with `npm run test:live`. Compare art, filler labels and specials in the UI. Record the metadata provider that supplied the details if Cinemeta competes for the same ID. Test the normal baseline and any separately authorized changes in an isolated profile.
-4. Remove the test installation from the isolated profile when finished and retain the existing configured addons. No playback test is required for Phase 1 metadata delivery.
+1. For `NuvioWebEnhanced` on [localhost:3000](http://localhost:3000/), use an isolated guest browser profile (**Continue without account**), open **Settings → Addons**, and install the generated UnifiedMeta manifest URL.
+2. Check movies (`Inception` via `tt1375666` and `tmdb:27205`), regular TV (`Breaking Bad`, `Money Heist`), native anime (`Bleach` `kitsu:244` with filler labels, `One Piece` `kitsu:12`, `TYBW` cours, `Mugen Train` movie vs. TV recut), and custom discovery/watchlist rows.
+3. For Stremio Desktop or Web (`stremio://` button works on HTTPS deployments), test in an isolated profile or disable existing addons temporarily rather than deleting them so rollback takes one click.

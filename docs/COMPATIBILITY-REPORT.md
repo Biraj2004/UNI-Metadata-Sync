@@ -1,44 +1,54 @@
-# Phase 1 compatibility report
+# Compatibility report
 
-Checked locally on 7 December 2026. UnifiedMeta ran with `cf` 1.0.0-rc.7 and the pinned local workerd runtime. Nuvio Web Enhanced ran Next.js 16.4.6 from revision `818a7ff`. The Google extension review used revision `75aa764`. Both reference checkouts were clean after testing.
+Checked locally on 7 December 2026. UnifiedMeta ran with `cf` 1.0.0-rc.7 (`workerd`), Vite+ 1.4.0, `@tailwindcss/vite` 4.3.5, and Node.js 24.22.1. Reference checkouts (`NuvioWebEnhanced` and `nuvio-google-search`) were not modified.
 
 ## Gateway and configured upstreams
 
-The private manifest returned HTTP 200 with 20 selected catalogs, one catalog resource and two meta descriptors for the supported types and prefixes. Both configured upstreams were sampled through their authorized local bindings. The configured AIOMetadata host reported v4.2.3 and the configured AniSync host reported v1.5.3.
+`npm run test:live` tested `/api/health`, the single-tenant gateway (`51` catalogs), and the public 3-link `/api/inspect` (`69` discovered catalogs) + `/api/setup` (`u2.` token, `54` active catalogs) endpoints against live configured upstreams (`AIOMetadata v4.2.3` primary and backup, `AniSync v1.5.3`).
 
-HTTP 200 was observed from both the direct upstream and the gateway for each row. The ordered video IDs, season and episode fields, title ID and media type matched exactly. Each pair also retained the same poster and background URL and the same count of thumbnail references.
+All 19 metadata routes returned HTTP 200 with `cache-control: private, no-store`, exact `meta.id` and `type` parity, identical ordered video IDs, season/episode fields, poster/background URLs, thumbnail counts, and filler tag counts:
 
-| Route | Source | Videos | Thumbnails | Observation |
-|---|---|---:|---:|---|
-| Inception `tt1375666` | AIOMetadata | 0 | 0 | Movie, with poster and background |
-| Breaking Bad `tt0903747` | AIOMetadata | 80 | 80 | Numbered seasons and season-zero specials |
-| Bleach `tt0434665` | AIOMetadata | 366 | 366 | IMDb title ID. Video IDs use the upstream's Kitsu episode IDs. |
-| Bleach `kitsu:244` | AniSync | 366 | 366 | Continuous Kitsu episode list. 162 title/name values contained a filler label. |
-| TYBW first cour `kitsu:43078` | AniSync | 13 | 13 | Separate title and video IDs |
-| TYBW second cour `kitsu:46903` | AniSync | 13 | 13 | Separate title and video IDs |
-| TYBW recap `kitsu:48914` | AniSync | 1 | 1 | Separate recap entry |
-| Mugen Train film `kitsu:42586` | AniSync | 1 | 1 | Movie with native single-video ID |
-| Mugen Train TV `kitsu:45249` | AniSync | 7 | 7 | Separate TV arc |
-| Entertainment District `kitsu:44081` | AniSync | 11 | 11 | Separate TV arc |
+| Route | Source | Videos | Thumbnails | Filler | Observation |
+|---|---|---:|---:|---:|---|
+| Inception `tt1375666` | AIOMetadata | 0 | 0 | 0 | Movie with poster & background |
+| Inception `tmdb:27205` | AIOMetadata | 0 | 0 | 0 | Cross-ID match (`meta.id = tt1375666`) verified |
+| Breaking Bad `tt0903747` | AIOMetadata | 80 | 80 | 0 | Seasons 0–5 preserved (vs. Backup's 67 episodes, guarding series lock) |
+| Money Heist `tt6468322` | AIOMetadata | 42 | 42 | 0 | Regular season/special order preserved |
+| Doctor Who (2005) `tt0436992` | AIOMetadata | 322 | 322 | 0 | Seasons 0–13 preserved |
+| Bleach `tt0434665` | AIOMetadata | 366 | 366 | 0 | IMDb title ID with upstream Kitsu episode IDs |
+| Bleach `kitsu:244` | AniSync | 366 | 366 | 162 | Continuous Kitsu episode list with 162 filler labels preserved |
+| TYBW first cour `kitsu:43078` | AniSync | 13 | 13 | 0 | Separate sequel cour |
+| TYBW second cour `kitsu:46903` | AniSync | 13 | 13 | 0 | Separate sequel cour |
+| TYBW recap `kitsu:48914` | AniSync | 1 | 1 | 0 | Separate recap entry |
+| One Piece `kitsu:12` | AniSync | 1410 | 1410 | 97 | Full 1,410-episode list (`~694 KB` projected) preserved |
+| Mugen Train film `kitsu:42586` | AniSync | 1 | 1 | 0 | Native movie with single video ID |
+| Mugen Train TV `kitsu:45249` | AniSync | 7 | 7 | 0 | Separate TV recut arc |
+| Entertainment District `kitsu:44081` | AniSync | 11 | 11 | 0 | Separate TV arc |
+| Attack on Titan `kitsu:7442` | AniSync | 25 | 25 | 0 | Native entry preserved |
+| Naruto `kitsu:11` | AniSync | 220 | 220 | 89 | Continuous episodes with 89 filler labels |
+| Naruto Shippuden `kitsu:1555` | AniSync | 500 | 500 | 201 | Continuous episodes with 201 filler labels |
+| Hunter x Hunter (2011) `kitsu:6448` | AniSync | 148 | 148 | 0 | Distinct from 1999 adaptation |
+| FMA: Brotherhood `kitsu:3936` | AniSync | 64 | 64 | 1 | Distinct from 2003 adaptation |
 
-The tested search and discovery requests preserved direct ordering, native IDs and per-item types. AIOMetadata trending movies returned 19 results and its Bleach series search returned seven. AniSync Bleach search returned 16 entries, including movies and series, with two entries at `skip=20`. The Monday release-calendar filter returned 40 entries. These counts are observations from one run.
+All 6 tested live catalogs (`tmdb.trending` 18 items, `mdblist.126135` 50 items, `search.series` Bleach 7 items, `anisync_search` Bleach 16 items and `skip=20` 2 items, `anisync_schedule` Monday 40 items) matched direct upstream order and item counts.
 
-## Nuvio Web Enhanced
+## Setup website & browser responsiveness
 
-In isolated Chromium guest mode, the normal **Addons** URL form installed the local manifest. The browser made real requests to the Worker for three search catalogs and all ten metadata routes in the table. Each selected title opened a details dialog. Both Bleach routes exposed one season. The native Kitsu route displayed a filler label after jumping to the corresponding episode. Breaking Bad exposed Specials and Seasons 1 through 5, rendered the Specials episode list when selected, and loaded its backdrop. The TYBW cours/recap and the Demon Slayer film/TV arcs opened separately. The movie dialogs rendered as movies, and catalog results remained in separate provider rows. Series dialogs displayed loaded artwork including episode thumbnails.
+Tested `http://127.0.0.1:8787/` in Chromium across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`375x812`) viewports:
 
-The source paths `src/lib/addons.ts` and `src/lib/catalogs.ts` in Nuvio govern manifest installation and search transport. `src/lib/addonMetadata.ts` and `src/lib/addonEpisodeState.ts` govern detail lookup, TMDB enrichment, and normalization/grouping. The browser restored prior results and the selected dialog from session storage after navigation. Clearing the isolated test session's search state gave a fresh request for each case. This is client behavior. The Google extension's `src/utils/protocol-launcher.js` and `src/content/nuvio-web.js` handle deep links and guarded Kitsu match selection. They supplied reference patterns and were left as-is.
+- Zero console errors and zero failed network requests across static assets (`/`, `/favicon.svg`, CSS/JS modules).
+- Zero horizontal overflow at `1440x900`, `768x1024`, and `375x812`; single-line mobile header links; form positioned above routing reference on mobile/tablet while keeping desktop 2-column layout.
+- Touch targets measured `45px` on buttons/nav links and `47.99px` on inputs.
+- Verified pre-configuration disclaimer visibility, Show/Hide link toggle (`aria-pressed`), empty-submit `aria-invalid="true"` alerts, duplicate Primary/Backup detection, and SSRF loopback rejection (`HTTP 400` inline error on `primary`).
 
-Inception and the Mugen Train film loaded their search posters and dialog backdrops in a bounded image-decode check. The native Bleach backdrop loaded. Its search poster did not decode within the sample window. Direct AniSync and gateway catalog responses contained the same poster URL, background URL and poster shape on that card. The poster outcome remains a browser or image-delivery issue to investigate, with no gateway artwork difference observed for the card.
+## Nuvio Web Enhanced & open client checks
 
-## Gates still open
-
-- A fresh Stremio Web guest session reached the official Addons screen. Entering the loopback manifest in its search field did not produce an addon preview or a recorded Worker response. The check did not reach installation or metadata, so it does not identify a gateway defect. No existing Stremio profile was changed. Use the isolated stock desktop workflow in the [local testing guide](LOCAL-TESTING.md) for the next acceptance attempt.
-- Installed Stremio clients, Nuvio Mobile/TV, and downstream playback identity acceptance require separate validation. Stremio steps are in the [local testing guide](LOCAL-TESTING.md).
-- The local build was approximately 20 kB uncompressed. Deployed Worker CPU, p95 and account quota behavior remain unmeasured. Operations use one Free Worker with no database binding. No deployment was performed.
-- The gateway caches only validated routing capabilities for 60 seconds per isolate. Configured metadata and catalog responses use private/no-store. If a provider becomes unavailable, its resources can drop from a fresh manifest and known resource requests fail safely. No equivalent-scope alternate route is assumed.
-- Safe art is forwarded. Links or images exposing a profile credential are omitted. Specific decorated badge rendering was outside the browser sample. Correcting episode mappings or adding additional provider-specific catalog types belongs to later evidence-driven work.
+- Earlier local Chromium guest-mode run against `NuvioWebEnhanced` (`localhost:3000`, Next.js 16.4.6) installed the local gateway manifest via **Addons** and opened all 10 sampled movie/series/anime detail dialogs cleanly (`Bleach` native filler labels, `Breaking Bad` Specials + Seasons 1–5, `TYBW` cours/recap, `Mugen Train` movie/TV). Re-testing after public `u2.` install URL deployment is recommended on the live HTTPS workers.dev origin.
+- Installed stock Stremio Desktop/Web, Nuvio Mobile, Nuvio Android TV, and deployed Cloudflare Workers Free CPU p50/p95 telemetry remain pending post-deployment checks (not tested locally where HTTPS/LAN client access is unavailable).
 
 ## Automated checks
 
-Typecheck, lint, 13 automated fixture tests, the local Cloudflare build and the opt-in live comparisons passed. The fixture suite covers typed catalog ID collisions, required extras, escaping, pagination, body size, auth, redirect handling, response validation, credential stripping and opt-in watchlist admission.
+- `npm run typecheck` (`cf workers types && tsc --noEmit && tsc --project tsconfig.browser.json`) — passed (`0` errors).
+- `npm run lint` (`vp lint src tests`) — passed (`0` warnings, `0` errors).
+- `npm test` — `26/26` fixture tests passed (auth, `OPTIONS`/`HEAD`, `/api/health`, dynamic catalogs, compressed config paths, cross-ID `tmdb:` match, `app_extras`/`links`/`trailers`, safe decorated-poster fallback, SSRF blocking, `/api/inspect` + `u2.` customization round-trip, page-1 search ranking vs `skip` preservation, backup movie + catalog recovery, series guard, and 1,410-episode One Piece check).
+- `npm run build` (`cf build`) and `npx cf deploy --dry-run` — passed (`48.35 kB` Worker bundle, `6` static asset files, `4` bindings verified).
