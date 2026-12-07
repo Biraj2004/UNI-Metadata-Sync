@@ -194,6 +194,25 @@ function safeTrailers(value: unknown, safe: Safe) {
   return trailers.length ? trailers : undefined;
 }
 
+function safeAppPeople(value: unknown, safe: Safe): ObjectValue[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const people: ObjectValue[] = [];
+  for (const raw of value) {
+    if (people.length >= 25) break;
+    const person = object(raw);
+    if (!person || !text(person.name, safe) || !person.name.trim()) continue;
+    const item: ObjectValue = { name: person.name };
+    if (text(person.character, safe) && person.character.length <= 160) item.character = person.character;
+    const photo = safeArtworkUrl(person.photo, safe);
+    if (photo) item.photo = photo;
+    const profilePath = safeArtworkUrl(person.profile_path, safe);
+    if (profilePath) item.profile_path = profilePath;
+    if (number(person.tmdbId) && Number.isInteger(person.tmdbId) && person.tmdbId > 0) item.tmdbId = person.tmdbId;
+    people.push(item);
+  }
+  return people.length ? people : undefined;
+}
+
 function safeAppExtras(value: unknown, safe: Safe) {
   const extras = object(value);
   if (!extras) return undefined;
@@ -201,21 +220,9 @@ function safeAppExtras(value: unknown, safe: Safe) {
   for (const key of ["certification", "certificationLocal"] as const) {
     if (text(extras[key], safe) && extras[key].length <= 32) output[key] = extras[key];
   }
-  if (Array.isArray(extras.cast)) {
-    const cast: ObjectValue[] = [];
-    for (const raw of extras.cast) {
-      if (cast.length >= 25) break;
-      const person = object(raw);
-      if (!person || !text(person.name, safe) || !person.name.trim()) continue;
-      const item: ObjectValue = { name: person.name };
-      if (text(person.character, safe) && person.character.length <= 160) item.character = person.character;
-      const photo = safeArtworkUrl(person.photo, safe);
-      if (photo) item.photo = photo;
-      const profilePath = safeArtworkUrl(person.profile_path, safe);
-      if (profilePath) item.profile_path = profilePath;
-      cast.push(item);
-    }
-    if (cast.length) output.cast = cast;
+  for (const key of ["cast", "directors", "writers"] as const) {
+    const people = safeAppPeople(extras[key], safe);
+    if (people) output[key] = people;
   }
   return Object.keys(output).length ? output : undefined;
 }
@@ -272,6 +279,9 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
     ];
     for (const [key, value] of promoted) {
       if (knownIds[key] === undefined && value !== undefined) knownIds[key] = value;
+    }
+    if (result.imdb_id === undefined && typeof knownIds.imdb === "string" && /^tt[0-9]{1,12}$/.test(knownIds.imdb)) {
+      result.imdb_id = knownIds.imdb;
     }
   }
   if (Object.keys(knownIds).length) result.ids = knownIds;

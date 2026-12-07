@@ -16,3 +16,7 @@ PUBLIC_ANI_ORIGINS=*
 # AIOMETADATA_BACKUP_ORIGIN=
 # ANISYNC_ORIGIN=
 # ANISYNC_WATCHLIST_CATALOGS=
+
+# Optional enrichment API keys (recommended for full Nuvio Mobile/TV/Desktop Kitsu metadata)
+# TMDB_API_KEY=
+# MDBLIST_API_KEY=

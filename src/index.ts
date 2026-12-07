@@ -2,6 +2,7 @@ import { decode, episodeReleaseMs, matchesRequestedId, object, privacyFilter, te
 import type { ObjectValue, Safe } from "./protocol.ts";
 import { maxInstallTokenLength, newInstall, normalizePrefs, openInstall, setupBodyLimit, setupKey } from "./install.ts";
 import type { InstallLinks, InstallPrefs } from "./install.ts";
+import { createMetaEnricher } from "./enrichment.ts";
 
 export interface GatewayEnv {
   INSTALL_TOKEN?: string;
@@ -15,6 +16,8 @@ export interface GatewayEnv {
   PUBLIC_SETUP_KEY?: string;
   PUBLIC_AIO_ORIGINS?: string;
   PUBLIC_ANI_ORIGINS?: string;
+  TMDB_API_KEY?: string;
+  MDBLIST_API_KEY?: string;
   PUBLIC_SETUP_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   PUBLIC_INSTALL_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
 }
@@ -237,13 +240,18 @@ function publicProviders(links: InstallLinks, env: GatewayEnv, prefs?: InstallPr
   };
 }
 
-function protectedValues(token: string, sources: (Provider | undefined)[]) {
-  return [token, ...sources.flatMap((source) => {
-    const parts = source?.manifest.pathname.split("/").filter(Boolean) ?? [];
-    if (parts.length < 2) return [];
-    const values = parts.slice(source?.name === "aio" ? 1 : 0, -1).filter((part) => part.length >= 6);
-    return values;
-  })];
+function protectedValues(token: string, sources: (Provider | undefined)[], env?: GatewayEnv) {
+  return [
+    token,
+    env?.TMDB_API_KEY?.trim() ?? "",
+    env?.MDBLIST_API_KEY?.trim() ?? "",
+    ...sources.flatMap((source) => {
+      const parts = source?.manifest.pathname.split("/").filter(Boolean) ?? [];
+      if (parts.length < 2) return [];
+      const values = parts.slice(source?.name === "aio" ? 1 : 0, -1).filter((part) => part.length >= 6);
+      return values;
+    }),
+  ];
 }
 
 function supportsMeta(model: Capabilities, type: string, id: string) {
@@ -584,6 +592,7 @@ export function createGateway(
   const dataCache = new Map<string, DataCacheEntry>();
   const inflight = new Map<string, Promise<unknown>>();
   const primaryCooldown = new Map<string, number>();
+  const enrichMeta = createMetaEnricher(fetchUpstream, now);
   let cachedBytes = 0;
 
   function isPrimaryCoolingDown(scope: string): boolean {
@@ -828,11 +837,18 @@ export function createGateway(
     }, 201, {}, true);
   }
 
-  async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe) {
+  async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe, env: GatewayEnv) {
     const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta");
     const candidate = object(payload.meta);
     if (candidate && !Object.keys(candidate).length) return emptyMeta;
-    const meta = titleEntry(candidate, safe, true, now());
+    const rawCompatible = candidate &&
+      (candidate.type === type || (type === "anime" && (candidate.type === "series" || candidate.type === "movie")));
+    if (!candidate || !rawCompatible || !matchesRequestedId(candidate, id)) throw new UpstreamError("invalid_payload");
+    const enriched = await enrichMeta(candidate, {
+      tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
+      mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
+    });
+    const meta = titleEntry(enriched, safe, true, now());
     const compatible = meta?.type === type || (type === "anime" && (meta?.type === "series" || meta?.type === "movie"));
     if (!meta || !compatible || !matchesRequestedId(meta, id)) throw new UpstreamError("invalid_payload");
     return { meta };
@@ -975,7 +991,7 @@ export function createGateway(
       const scope = install
         ? installScope(install.tenant, install.prefs)
         : JSON.stringify([key, primary?.manifest.href, backup?.manifest.href, anime?.manifest.href, anime?.watchlists]);
-      const safe = privacyFilter(protectedValues(key, [primary, backup, anime]));
+      const safe = privacyFilter(protectedValues(key, [primary, backup, anime], env));
 
       if (segments.length === 1 && segments[0] === "manifest.json") {
         const models = await Promise.all([primary, anime].map((provider) => provider && getCapabilities(provider, safe, scope, ctx)));
@@ -1046,7 +1062,7 @@ export function createGateway(
           const skipPrimaryForCooldown = Boolean(fallback && isPrimaryCoolingDown(scope));
           if (!skipPrimaryForCooldown && model && supportsMeta(model, type, id)) {
             try {
-              const data = await fetchMeta(provider, type, id, safe);
+              const data = await fetchMeta(provider, type, id, safe, env);
               if (data !== emptyMeta || !fallback) {
                 clearPrimaryCooldown(scope);
                 const header = cacheMetaResult(metaCacheKey, data);
@@ -1065,7 +1081,7 @@ export function createGateway(
             const standby = await getCapabilities(fallback, safe, scope, ctx);
             if (standby && supportsMeta(standby, type, id)) {
               try {
-                const data = await fetchMeta(fallback, type, id, safe);
+                const data = await fetchMeta(fallback, type, id, safe, env);
                 if (data !== emptyMeta) {
                   const fallbackMeta = object(data.meta);
                   if (!fallbackMeta) throw new UpstreamError("invalid_payload");

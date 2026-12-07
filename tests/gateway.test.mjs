@@ -963,3 +963,129 @@ test("reports AIOMetadata setup parity cleanly without leaking URLs and hardens 
   assert.equal(mismatchBody.summary.aioParity.missingCatalogs, 1);
   assert.deepEqual(mismatchBody.summary.aioParity.missingMoviePrefixes, ["tt", "tvdb:"]);
 });
+
+test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while blocking split-cour mismatches and key leaks", async () => {
+  const sampleTmdbKey = "tmdb-secret-value-xyz";
+  const sampleMdbKey = "mdblist-secret-value-xyz";
+  const tybw = {
+    id: "kitsu:43078",
+    type: "series",
+    name: "BLEACH: Thousand-Year Blood War",
+    poster: "https://media.kitsu.app/tybw-poster.jpg",
+    background: "https://media.kitsu.app/tybw-bg.jpg",
+    logo: "https://media.kitsu.app/tybw-logo.png",
+    releaseInfo: "2022",
+    videos: [{ id: "kitsu:43078:1", season: 1, episode: 1, title: "The Blood Warfare", released: "2022-10-10T00:00:00Z" }],
+  };
+  const h = harness((url) => {
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A244")) {
+      return { meta: { ...native, releaseInfo: "2004-2012" } };
+    }
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A43078")) return { meta: tybw };
+    if (url.hostname === "aio.example" && url.pathname.includes("tt0434665")) {
+      return {
+        meta: {
+          ...imdb,
+          _tmdbId: "30984",
+          app_extras: { certification: "PG" },
+        },
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/244/mappings") {
+      return {
+        data: [
+          { attributes: { externalSite: "myanimelist/anime", externalId: "269" } },
+          { attributes: { externalSite: "thetvdb/series", externalId: "74796" } },
+          { attributes: { externalSite: "anilist/anime", externalId: "269" } },
+        ],
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/43078/mappings") {
+      return {
+        data: [
+          { attributes: { externalSite: "myanimelist/anime", externalId: "41467" } },
+          { attributes: { externalSite: "anilist/anime", externalId: "116674" } },
+        ],
+      };
+    }
+    if (url.hostname === "api.mdblist.com" && url.pathname === "/mal/show/269") {
+      return { ids: { imdb: "tt0434665", tmdb: 30984, tvdb: 74796 } };
+    }
+    if (url.hostname === "api.mdblist.com" && url.pathname === "/mal/show/41467") {
+      return { ids: { imdb: "tt0434665", tmdb: 30984, tvdb: 74796 } };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/30984") {
+      return {
+        id: 30984,
+        first_air_date: "2004-10-05",
+        episode_run_time: [24],
+        status: "Ended",
+        origin_country: ["JP"],
+        original_language: "ja",
+        vote_average: 8.4,
+        external_ids: { imdb_id: "tt0434665", tvdb_id: 74796 },
+        content_ratings: { results: [{ iso_3166_1: "US", rating: "TV-MA" }] },
+        videos: { results: [{ site: "YouTube", type: "Trailer", official: true, key: "oZ67d9XSjFs" }] },
+        credits: {
+          cast: [{ id: 81856, name: "Masakazu Morita", character: "Ichigo Kurosaki (voice)", profile_path: "/morita.jpg" }],
+          crew: [{ id: 1001, name: "Noriyuki Abe", job: "Director" }, { id: 1002, name: "Masashi Sogo", department: "Writing", job: "Series Composition" }],
+        },
+      };
+    }
+    return undefined;
+  }, {
+    TMDB_API_KEY: sampleTmdbKey,
+    MDBLIST_API_KEY: sampleMdbKey,
+  });
+
+  // 1. Kitsu 244 (Bleach 2004) gets verified IMDb/TMDB cross-IDs + fallback Nuvio metadata while keeping Kitsu artwork & fillers
+  const kitsuRes = await h.request(`/${key}/meta/series/kitsu%3A244.json`);
+  assert.equal(kitsuRes.status, 200);
+  const kitsuText = await kitsuRes.text();
+  assert.equal(kitsuText.includes(sampleTmdbKey), false);
+  assert.equal(kitsuText.includes(sampleMdbKey), false);
+  const kitsuMeta = JSON.parse(kitsuText).meta;
+  assert.equal(kitsuMeta.id, "kitsu:244");
+  assert.equal(kitsuMeta.imdb_id, "tt0434665");
+  assert.equal(kitsuMeta.tmdbId, 30984);
+  assert.equal(kitsuMeta.malId, 269);
+  assert.equal(kitsuMeta.ids.imdb, "tt0434665");
+  assert.equal(kitsuMeta.ids.tmdb, 30984);
+  assert.equal(kitsuMeta.poster, native.poster);
+  assert.equal(kitsuMeta.background, native.background);
+  assert.equal(kitsuMeta.runtime, "24min");
+  assert.equal(kitsuMeta.status, "Ended");
+  assert.equal(kitsuMeta.country, "JP");
+  assert.equal(kitsuMeta.language, "ja");
+  assert.equal(kitsuMeta.app_extras.certification, "TV-MA");
+  assert.equal(kitsuMeta.app_extras.cast[0].name, "Masakazu Morita");
+  assert.equal(kitsuMeta.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/morita.jpg");
+  assert.deepEqual(kitsuMeta.writer, ["Masashi Sogo"]);
+  assert.deepEqual(kitsuMeta.trailers, [{ source: "oZ67d9XSjFs", type: "Trailer" }]);
+  assert.equal(kitsuMeta.videos[0].id, "kitsu:244:64");
+  assert.equal(kitsuMeta.videos[0].title, "[Filler] Example label");
+
+  // 2. Kitsu 43078 (TYBW 2022) blocks parent tt0434665 / tmdb:30984 collision
+  const tybwRes = await h.request(`/${key}/meta/series/kitsu%3A43078.json`);
+  assert.equal(tybwRes.status, 200);
+  const tybwMeta = (await tybwRes.json()).meta;
+  assert.equal(tybwMeta.id, "kitsu:43078");
+  assert.equal(tybwMeta.imdb_id, undefined);
+  assert.equal(tybwMeta.tmdbId, undefined);
+  assert.equal(tybwMeta.malId, 41467);
+  assert.equal(tybwMeta.ids.kitsu, 43078);
+  assert.equal(tybwMeta.ids.anilist, 116674);
+  assert.equal(tybwMeta.poster, tybw.poster);
+
+  // 3. Case 1 AIOMetadata (tt0434665) enriches missing voice-cast photos, country, language & trailers while preserving PG cert
+  const imdbRes = await h.request(`/${key}/meta/series/tt0434665.json`);
+  assert.equal(imdbRes.status, 200);
+  const imdbMeta = (await imdbRes.json()).meta;
+  assert.equal(imdbMeta.id, "tt0434665");
+  assert.equal(imdbMeta.app_extras.certification, "PG");
+  assert.equal(imdbMeta.app_extras.cast[0].name, "Masakazu Morita");
+  assert.equal(imdbMeta.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/morita.jpg");
+  assert.equal(imdbMeta.country, "JP");
+  assert.equal(imdbMeta.language, "ja");
+  assert.deepEqual(imdbMeta.trailers, [{ source: "oZ67d9XSjFs", type: "Trailer" }]);
+});

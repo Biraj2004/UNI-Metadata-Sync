@@ -169,6 +169,8 @@ UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, 
 | `PUBLIC_ANI_ORIGINS` | Production / Dev | Text (optional) | Comma-separated HTTPS origin allowlist for AniSync; leave empty or `*` for open public BYO setup. |
 | `PUBLIC_SETUP_LIMIT` | Production / Dev | Rate Limit | `12` requests / `60s` per client IP protecting `/api/inspect` and `/api/setup`. |
 | `PUBLIC_INSTALL_LIMIT` | Production / Dev | Rate Limit | `240` requests / `60s` per tenant protecting `/u2.*` / `/u1.*` install traffic. |
+| `TMDB_API_KEY` | Production / Dev | Secret (optional) | Enables verified TMDB detail/credit/trailer fallback enrichment and `kitsu:*` TMDB cross-ID resolution for Nuvio Mobile, TV, Desktop, and Web. |
+| `MDBLIST_API_KEY` | Production / Dev | Secret (optional) | Enables verified `imdb_id`/`tvdbId`/`malId` bridge lookup for Kitsu anime titles (with start-year / Episode-1 split-cour collision guard) so MDBList ratings and TMDB client modules fire on official Nuvio clients. |
 | `INSTALL_TOKEN` | Local Dev only | Secret (optional) | Revocable random URL-safe token (`43–128` chars) for single-tenant local checks. |
 | `AIOMETADATA_MANIFEST_URL` | Local Dev only | Secret (optional) | Primary configured AIOMetadata manifest URL for single-tenant `npm run test:live`. |
 | `AIOMETADATA_BACKUP_MANIFEST_URL` | Local Dev only | Secret (optional) | Different Backup AIOMetadata manifest URL for failover testing. |

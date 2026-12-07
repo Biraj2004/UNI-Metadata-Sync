@@ -15,9 +15,9 @@ export default defineConfig(({ mode }) => ({
       PUBLIC_ANI_ORIGINS: bindings.text(""),
       PUBLIC_SETUP_LIMIT: bindings.rateLimit({ namespace: "24087", simple: { period: 60, limit: 12 } }),
       PUBLIC_INSTALL_LIMIT: bindings.rateLimit({ namespace: "24088", simple: { period: 60, limit: 240 } }),
-      // Manage production PUBLIC_SETUP_KEY in Cloudflare Dashboard Variables & Secrets or via
-      // `cf workers secrets update` (`keepSecrets: true` preserves it without blocking initial Git deploys;
-      // GatewayEnv fails closed until configured).
+      // Manage production PUBLIC_SETUP_KEY, TMDB_API_KEY, and MDBLIST_API_KEY in Cloudflare Dashboard
+      // Variables & Secrets or via `cf workers secrets update` (`keepSecrets: true` preserves them without
+      // blocking initial Git deploys; GatewayEnv fails closed until configured).
       ...(mode === "development" && {
         PUBLIC_SETUP_KEY: bindings.secret(),
         INSTALL_TOKEN: bindings.secret(),
@@ -28,6 +28,8 @@ export default defineConfig(({ mode }) => ({
         AIOMETADATA_BACKUP_ORIGIN: bindings.secret(),
         ANISYNC_ORIGIN: bindings.secret(),
         ANISYNC_WATCHLIST_CATALOGS: bindings.text(""),
+        TMDB_API_KEY: bindings.secret(),
+        MDBLIST_API_KEY: bindings.secret(),
       }),
     },
   },

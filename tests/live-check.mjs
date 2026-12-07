@@ -152,12 +152,23 @@ for (const [label, provider, type, id] of fixtures) {
         sequence(origVideos) === sequence(fwdVideos));
   const validPrivateCache = typeof unified.cache === "string" && unified.cache.startsWith("private, ");
   if (!same || !validPrivateCache) failures++;
+  if (id === "kitsu:244" || id === "kitsu:12") {
+    const hasExpectedCrossId = typeof forwarded?.imdb_id === "string" && forwarded.imdb_id.startsWith("tt") &&
+      typeof forwarded?.tmdbId === "number" && forwarded.tmdbId > 0 &&
+      Boolean(forwarded?.runtime) && Array.isArray(forwarded?.app_extras?.cast) && forwarded.app_extras.cast.length > 0;
+    if (!hasExpectedCrossId) failures++;
+  }
+  if (id === "kitsu:43078" && (forwarded?.imdb_id !== undefined || forwarded?.tmdbId !== undefined)) {
+    failures++;
+  }
   const count = (item, match) => (item?.videos ?? []).filter(match).length;
   const thumbs = (v) => Boolean(v.thumbnail);
   const filler = (v) => /\bfiller\b/i.test(v.title ?? v.name ?? "");
   const pairs = (match) => [count(original, match), count(forwarded, match)];
   console.log(JSON.stringify({
     label, id, direct: direct.status, unified: unified.status, same,
+    imdb_id: forwarded?.imdb_id ?? null, tmdbId: forwarded?.tmdbId ?? null,
+    castCount: forwarded?.app_extras?.cast?.length ?? 0, trailers: forwarded?.trailers?.length ?? 0,
     ms: unified.ms, rawVideos: origVideos.length, videos: fwdVideos.length,
     artwork: [original?.poster === forwarded?.poster, original?.background === forwarded?.background],
     thumbnails: pairs(thumbs), filler: pairs(filler), bytes: [direct.bytes, unified.bytes],
