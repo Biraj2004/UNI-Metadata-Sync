@@ -62,7 +62,7 @@ UnifiedMeta is live on Cloudflare Workers Free:
 
 | Surface | URL | Purpose |
 |---|---|---|
-| Public Setup Website | [`https://uni-metadata-sync.newkid.workers.dev/`](https://uni-metadata-sync.newkid.workers.dev/) | Configure, inspect, reorder, and seal your 3 addon manifests |
+| Public Setup Website | [`https://uni-metadata-sync.newkid.workers.dev/`](https://uni-metadata-sync.newkid.workers.dev/) | Verify and seal your 3 already-configured addon manifests into one `u2.` URL |
 | Health Readiness | [`https://uni-metadata-sync.newkid.workers.dev/api/health`](https://uni-metadata-sync.newkid.workers.dev/api/health) | Verifies `PUBLIC_SETUP_KEY` readiness without exposing secrets |
 | Sealed Addon Manifest | `https://uni-metadata-sync.newkid.workers.dev/u2.<sealed>/manifest.json` | Generated encrypted installation link for Stremio & Nuvio |
 
@@ -76,7 +76,7 @@ Installing AIOMetadata and AniSync side-by-side often produces duplicate discove
 
 - **Preserves native anime structure & cleans unannounced filler bloat:** Keeps Kitsu anime owned by AniSync—preserving continuous episode numbering (such as Bleach 366, Detective Conan, and One Piece), inline `[Filler]` / `[Mixed]` labels, weekly schedules, seasonal showcases, and distinct arc/cour/movie identities (TYBW cours, Demon Slayer arcs, Mugen Train film vs. TV recut)—while automatically pruning hundreds of trailing unannounced placeholder entries (for example keeping One Piece aired episodes + 1 upcoming TBA preview instead of `1,410` stubs, and Detective Conan aired + near-term announced episodes instead of `1,585` stubs).
 - **Backup movie failover without series drift:** When Primary AIOMetadata fails or hits rate limits, Backup AIOMetadata recovers exact verified IMDb/TMDB `movie` metadata and matching `movie` discovery/search catalogs—while locking `series` metadata to Primary so differing episode rosters never mix silently.
-- **Ordered catalogs, zero duplicates & page-1 exact search ranking:** Deduplicates duplicate same-type AIOMetadata rows, orders AIOMetadata discovery/search first followed by AniSync anime search/discovery/watchlists, supports `/stremio/:uuid/:compressed/manifest.json` URLs, lets you toggle/reorder/rename rows, and promotes exact title matches (such as canonical One Piece 1999 and Detective Conan) to #1 on page 1.
+- **Ordered catalogs, zero duplicates, segregated Anime search & #1 exact ranking:** Deduplicates duplicate same-type AIOMetadata rows, always orders your configured **AIOMetadata catalogs first -> AniSync anime catalogs second -> opt-in watchlists third** without manual catalog customization, segregates AniSync search cleanly into **Anime Movies** and **Anime Series** (from one coalesced upstream call), supports `/stremio/:uuid/:compressed/manifest.json` URLs, and promotes exact title matches (such as canonical `One Piece`, `Detective Conan`, and `Demon Slayer`) to #1 on page 1.
 - **Fast tenant-isolated SWR caching & midnight release freshness:** Coalesces concurrent bursts cleanly within Cloudflare Workers Free, caches per-tenant responses in bounded isolate RAM with `stale-while-revalidate` (`ctx.waitUntil`) and per-client `private` cache headers to eliminate catalog loading stalls, and never caches empty misses (`private, no-store`) while invalidating across UTC day rollovers and upcoming episode air times so midnight drops appear promptly.
 - **Stateless encryption & strict security:** Validates upstream manifests against SSRF, private IPv4/IPv6 ranges, custom ports, open redirects (`redirect: "manual"`), and loopback recursion. Strips embedded playback `streams` fields and profile-bearing artwork URLs (extracting safe fallback artwork when available), and seals your links and preferences inside the URL using **HKDF-SHA-256 + AES-256-GCM** with zero database, strict CSP, and disabled telemetry.
 
@@ -88,11 +88,10 @@ Installing AIOMetadata and AniSync side-by-side often produces duplicate discove
   [ AniSync Manifest    ] ──▶ Native Kitsu Anime, Episodes, Fillers, Schedules, Opt-in Watchlists
              │
              ▼
-     POST /api/inspect   (validates manifests & previews customizable catalogs)
-     POST /api/setup     (seals links + preferences into HKDF-SHA-256 / AES-256-GCM token)
+     POST /api/setup     (validates 3 manifests & seals links + watchlist opt-in with HKDF-SHA-256 / AES-256-GCM)
              │
              ▼
-  /u2.<sealed>/manifest.json  ──▶ One clean Stremio & Nuvio addon (Zero stored URLs)
+  /u2.<sealed>/manifest.json  ──▶ One clean Stremio & Nuvio addon (AIO first -> AniSync second; Anime Movies & Series search)
 ```
 
 ### Explicitly Out of Scope

@@ -12,8 +12,8 @@ Last updated: 7 December 2026
 
 ## 2. How Setup Links (`u2.`) Work
 
-1. **Inspection (`POST /api/inspect`):** When you test your pre-configured **Primary AIOMetadata**, **Backup AIOMetadata**, and **AniSync** links on the setup page, the Worker transiently fetches those manifests in memory to validate their structure and return sanitized catalog names/types so you can customize order and labels. Nothing is written to disk or persisted after the HTTP response completes.
-2. **Encrypted Sealing (`POST /api/setup`):** When you generate an install URL, UnifiedMeta compresses your preferences and seals your three upstream manifest links inside the URL path itself (`/u2.<sealed>/manifest.json`) using **HKDF-SHA-256** key derivation and **AES-256-GCM** authenticated encryption keyed by the operator's server secret (`PUBLIC_SETUP_KEY`).
+1. **Validation (`POST /api/inspect` / `POST /api/setup`):** When you submit your pre-configured **Primary AIOMetadata**, **Backup AIOMetadata**, and **AniSync** links, the Worker transiently fetches those manifests in memory solely to verify their structure and supported capabilities. Nothing is written to disk or persisted after the HTTP response completes.
+2. **Encrypted Sealing (`POST /api/setup`):** When you generate an install URL, UnifiedMeta compresses your optional watchlist setting and seals your three upstream manifest links inside the URL path itself (`/u2.<sealed>/manifest.json`) using **HKDF-SHA-256** key derivation and **AES-256-GCM** authenticated encryption keyed by the operator's server secret (`PUBLIC_SETUP_KEY`).
 3. **Ephemeral Gateway Processing:** On addon requests (`manifest.json`, `catalog`, `meta`), the Worker decrypts the token in isolate memory solely to route that request to your upstream manifests.
 4. **No Shared CDN Cache:** `/api/*`, `/manifest.json`, watchlists, empty misses, and errors always return `Cache-Control: private, no-store`. Non-watchlist discovery catalogs and non-empty metadata responses return client-scoped `Cache-Control: private, max-age=..., stale-while-revalidate=...` headers alongside an isolate-local, strictly tenant-scoped LRU+SWR cache (never stored in Cloudflare's shared CDN across users), with automatic invalidation across UTC midnight or upcoming episode air dates.
 
@@ -27,12 +27,12 @@ Last updated: 7 December 2026
 UnifiedMeta forwards catalog and metadata queries only to the **upstream AIOMetadata and AniSync servers whose manifest links you supplied**:
 
 - Your upstream manifest hosts receive the discovery, search, and metadata route requests needed to answer your client.
-- If you explicitly opt in to an upstream AniSync watchlist catalog during customization, that catalog is requested from the AniSync instance you configured.
+- If you explicitly opt in to forwarding upstream AniSync watchlists during setup, those catalogs are requested from the AniSync instance you configured.
 - The privacy policies, retention practices, and logging behaviors of those upstream providers are governed strictly by their respective operators.
 
 ## 5. Revocation & Key Control
 
-- **Replace preferences anytime:** Generate a new UnifiedMeta link to supersede older customization choices cleanly in your client.
+- **Replace install links anytime:** Generate a new UnifiedMeta link to supersede older setup choices or rotated upstream manifest links cleanly in your client.
 - **Global invalidation (self-hosters / operators):** Rotating the `PUBLIC_SETUP_KEY` Worker secret immediately invalidates all previously issued `u1.` and `u2.` install URLs.
 
 ## 6. Contact
