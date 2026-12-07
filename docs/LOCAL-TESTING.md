@@ -15,9 +15,10 @@ npm run dev
 
 The Worker and Tailwind v4 setup website listen on [127.0.0.1:8787](http://127.0.0.1:8787/).
 
-- Public setup page: open `http://127.0.0.1:8787/` in a browser and bring three already-configured links (`Primary AIOMetadata`, a different `Backup AIOMetadata`, and `AniSync`).
+- Public setup page: open `http://127.0.0.1:8787/` in a browser and bring three already-configured links (`Primary AIOMetadata`, a different `Backup AIOMetadata`, and `AniSync`), verifying `/brand-mark.svg`, `/favicon.svg`, `/site.webmanifest`, `#credits`, and footer policy links render without CSP/console errors.
 - Keep `.dev.vars`, private manifest URLs, and generated `/u2..../manifest.json` URLs out of logs, screenshots, commits, and shared browser sessions.
 - Run `npm run test:live` in a second terminal while `npm run dev` is running to verify `/api/health`, single-tenant parity across 19 title fixtures and 6 catalogs, and `/api/inspect` + `/api/setup` (`u2.` custom install round-trip).
+- After running `npx cf deploy`, verify `GET https://<your-worker>.workers.dev/api/health` and update the **Hosted Instance** section in [`README.md`](../README.md).
 
 ## Nuvio Web Enhanced & Stremio checks
 

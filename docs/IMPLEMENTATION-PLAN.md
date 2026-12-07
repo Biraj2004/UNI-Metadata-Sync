@@ -26,12 +26,13 @@ Implemented one strict TypeScript Cloudflare Worker (`src/index.ts`, `src/protoc
 
 - Added `OPTIONS` preflight CORS and `HEAD` support for Stremio/Nuvio transports.
 - Verified local `cf dev` Worker parity across 19 live metadata routes (including 1,410-episode One Piece, 366-episode Bleach, TYBW cours, Mugen Train movie/TV, Breaking Bad, Money Heist, Doctor Who, Naruto, HxH, FMA) and 6 live catalog routes, plus Chromium viewport verification (`375x812`, `768x1024`, `1440x900`).
-- Bundled Worker size measured 48.35 kB uncompressed (`13.33 kB` gzip); 1,410-episode fixture projection measured 15.89 ms in Node test runner. Production deployed CPU p50/p95 and physical Stremio/Nuvio Mobile/TV runs remain documented for post-deploy verification.
+- Bundled Worker size measured 48.56 kB uncompressed (`13.44 kB` gzip); 1,410-episode fixture projection measured 17.00 ms in Node test runner. Production deployed CPU p50/p95 and physical Stremio/Nuvio Mobile/TV runs remain documented for post-deploy verification.
 
 ## Phase 5 — public configuration UI and Cloudflare deploy readiness (complete)
 
 - Built a responsive Tailwind CSS v4 (`@tailwindcss/vite`) public setup application (`index.html`, `src/setup-page.css`, `src/setup-page.ts`) with strict CSP (`public/_headers`), prominent pre-configuration disclaimer, explanation of resolved flaws, HKDF-SHA-256 + AES-256-GCM (`u2.`) stateless token encryption (`src/install.ts`), `/api/health`, `/api/inspect`, and `/api/setup`.
-- Verified `npm run typecheck`, `npm run lint`, `npm test` (26/26), `npm run build`, `npm run test:live`, and `npx cf deploy --dry-run`. Ready for user-executed `npx cf deploy` + `PUBLIC_SETUP_KEY` secret upload.
+- Added geometric brand masters and variants (`assets/brand/`), served PWA/favicon/OpenGraph/addon visuals (`public/`), Stremio manifest `logo`/`background` artwork, `#credits` & `CREDITS.md`, maintainer attribution (`Biraj Sarkar` / `Biraj2004`), and GNU AGPL-3.0 governance/policy texts (`LICENSE`, `PRIVACY.md`, `TERMS.md`, `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`).
+- Verified `npm run typecheck`, `npm run lint`, `npm test` (26/26), `npm run build`, `npm run test:live`, Chromium viewport checks, and `npx cf deploy --dry-run`. Ready for user-executed `npx cf deploy` + `PUBLIC_SETUP_KEY` secret upload and updating the hosted link section in [`README.md`](../README.md).
 
 ## Out of scope across all phases
 

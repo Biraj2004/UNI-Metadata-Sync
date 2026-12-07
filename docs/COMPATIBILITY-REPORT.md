@@ -36,9 +36,10 @@ All 6 tested live catalogs (`tmdb.trending` 18 items, `mdblist.126135` 50 items,
 
 Tested `http://127.0.0.1:8787/` in Chromium across Desktop (`1440x900`), Tablet (`768x1024`), and Mobile (`375x812`) viewports:
 
-- Zero console errors and zero failed network requests across static assets (`/`, `/favicon.svg`, CSS/JS modules).
-- Zero horizontal overflow at `1440x900`, `768x1024`, and `375x812`; single-line mobile header links; form positioned above routing reference on mobile/tablet while keeping desktop 2-column layout.
-- Touch targets measured `45px` on buttons/nav links and `47.99px` on inputs.
+- Zero console/CSP errors and zero failed network requests across static assets (`/`, `/brand-mark.svg`, `/favicon.svg`, `/site.webmanifest`, CSS/JS modules).
+- Zero horizontal overflow at `1440x900`, `768x1024`, and `375x812`; single-line mobile header links (`Why`, `How it works`, `Credits`); form positioned above routing reference on mobile/tablet while keeping desktop 2-column layout.
+- Verified `#credits` section (`AIOMetadata`, `AniSync`, `Stremio & Nuvio`, `ID Research & Stack`), flush dark-pine Creator & Maintainer card (`Biraj Sarkar` / `@Biraj2004`, top `1994.71 px`, bottom `2456.30 px`), and colophon footer (`AGPL-3.0`, `Privacy`, `Terms`, `Security`, `Credits`).
+- Touch targets measured `45px` on buttons/nav links/Maintainer CTA links and `48px` on inputs.
 - Verified pre-configuration disclaimer visibility, Show/Hide link toggle (`aria-pressed`), empty-submit `aria-invalid="true"` alerts, duplicate Primary/Backup detection, and SSRF loopback rejection (`HTTP 400` inline error on `primary`).
 
 ## Nuvio Web Enhanced & open client checks
@@ -50,5 +51,5 @@ Tested `http://127.0.0.1:8787/` in Chromium across Desktop (`1440x900`), Tablet 
 
 - `npm run typecheck` (`cf workers types && tsc --noEmit && tsc --project tsconfig.browser.json`) — passed (`0` errors).
 - `npm run lint` (`vp lint src tests`) — passed (`0` warnings, `0` errors).
-- `npm test` — `26/26` fixture tests passed (auth, `OPTIONS`/`HEAD`, `/api/health`, dynamic catalogs, compressed config paths, cross-ID `tmdb:` match, `app_extras`/`links`/`trailers`, safe decorated-poster fallback, SSRF blocking, `/api/inspect` + `u2.` customization round-trip, page-1 search ranking vs `skip` preservation, backup movie + catalog recovery, series guard, and 1,410-episode One Piece check).
-- `npm run build` (`cf build`) and `npx cf deploy --dry-run` — passed (`48.35 kB` Worker bundle, `6` static asset files, `4` bindings verified).
+- `npm test` — `26/26` fixture tests passed (auth, `OPTIONS`/`HEAD`, `/api/health`, manifest `logo`/`background` branding URLs, dynamic catalogs, compressed config paths, cross-ID `tmdb:` match, `app_extras`/`links`/`trailers`, safe decorated-poster fallback, SSRF blocking, `/api/inspect` + `u2.` customization round-trip, page-1 search ranking vs `skip` preservation, backup movie + catalog recovery, series guard, and 1,410-episode One Piece check).
+- `npm run build` (`cf build`) and `npx cf deploy --dry-run` — passed (`48.56 kB` Worker bundle / `13.44 kB` gzip, `19` static asset files, `4` bindings verified).

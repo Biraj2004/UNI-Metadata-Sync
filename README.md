@@ -1,92 +1,193 @@
-<p>
-  <img src="assets/brand/unifiedmeta-symbol.svg" width="56" height="56" alt="UnifiedMeta mark" />
+<div align="center">
+
+  <a href="https://github.com/Biraj2004/UNI-Metadata-Sync">
+    <img src="assets/brand/unifiedmeta-symbol.svg" alt="UnifiedMeta logo" width="96" height="96" />
+  </a>
+
+  <h1>UnifiedMeta</h1>
+
+  <p>
+    <strong>Stateless Stremio &amp; Nuvio Metadata Gateway</strong><br />
+    Unify pre-configured Primary AIOMetadata, distinct Backup AIOMetadata, and AniSync manifests into one encrypted installation URL.
+  </p>
+
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-176357?style=flat-square" alt="License: GNU AGPL-3.0" /></a>
+    <img src="https://img.shields.io/badge/Runtime-Cloudflare%20Workers%20Free-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="Cloudflare Workers Free" />
+    <img src="https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript Strict" />
+    <img src="https://img.shields.io/badge/Tailwind%20CSS-v4-06B6D4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind CSS v4" />
+    <img src="https://img.shields.io/badge/Encryption-HKDF--SHA256%20%2B%20AES--256--GCM-17373a?style=flat-square" alt="HKDF-SHA-256 + AES-256-GCM" />
+    <img src="https://img.shields.io/badge/Clients-Stremio%20%7C%20Nuvio-152c2e?style=flat-square" alt="Stremio and Nuvio Compatible" />
+    <a href=".github/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Biraj2004/UNI-Metadata-Sync/ci.yml?branch=main&style=flat-square&label=CI" alt="CI Status" /></a>
+  </p>
+
+  <p>
+    <a href="#hosted-instance">Hosted Link</a> &middot;
+    <a href="#why-unifiedmeta">Why UnifiedMeta</a> &middot;
+    <a href="#how-it-works">How It Works</a> &middot;
+    <a href="#deploying-to-cloudflare-workers-free">Deploy</a> &middot;
+    <a href="CREDITS.md">Credits</a> &middot;
+    <a href="PRIVACY.md">Privacy</a> &middot;
+    <a href="TERMS.md">Terms</a> &middot;
+    <a href="LICENSE">AGPL-3.0</a>
+  </p>
+
+  <p>
+    <sub>
+      Tags:
+      <code>stremio</code> &middot;
+      <code>stremio-addon</code> &middot;
+      <code>nuvio</code> &middot;
+      <code>aiometadata</code> &middot;
+      <code>anisync</code> &middot;
+      <code>anime-metadata</code> &middot;
+      <code>cloudflare-workers</code> &middot;
+      <code>tailwindcss-v4</code> &middot;
+      <code>typescript</code> &middot;
+      <code>aes-256-gcm</code> &middot;
+      <code>metadata-gateway</code> &middot;
+      <code>agpl-3-0</code>
+    </sub>
+  </p>
+
+</div>
+
+---
+
+> **Important Pre-Configuration Notice:** UnifiedMeta **does not configure** AIOMetadata or AniSync manifests for you, supply third-party metadata API keys, or configure upstream providers. Configure your **Primary AIOMetadata**, a **different Backup AIOMetadata**, and **AniSync** instances on their own dashboards first, then bring their generated `manifest.json` links to UnifiedMeta.
+
+## Hosted Instance
+
+UnifiedMeta is build-verified and Cloudflare Workers Free deploy-ready. Once deployed (`npx cf deploy`), update the hosted link below with your active `*.workers.dev` or custom domain URL:
+
+| Surface | Path / Status | Purpose |
+|---|---|---|
+| Public Setup Website | `https://<your-worker>.workers.dev/` *(pending deployment)* | Configure, inspect, reorder, and seal your 3 addon manifests |
+| Health Readiness | `GET https://<your-worker>.workers.dev/api/health` | Verifies `PUBLIC_SETUP_KEY` readiness without exposing secrets |
+| Sealed Addon Manifest | `https://<your-worker>.workers.dev/u2.<sealed>/manifest.json` | Generated encrypted installation link for Stremio & Nuvio |
+
+> Deploy instructions live under [Deploying to Cloudflare Workers Free](#deploying-to-cloudflare-workers-free). After deploying, replace `<your-worker>.workers.dev` here and commit the updated URL if publishing a shared instance.
+
+---
+
+## Why UnifiedMeta
+
+Installing AIOMetadata and AniSync side-by-side often produces duplicate discovery rows, Cinemeta/IMDb vs. Kitsu ID collisions, flattened anime seasons, lost filler tags, and risky silent series merges:
+
+- **Preserves native anime structure:** Keeps Kitsu anime owned by AniSync—preserving continuous episode numbering (such as Bleach 366 episodes and One Piece 1,410 episodes), inline `[Filler]` / `[Mixed]` labels, weekly schedules, seasonal showcases, and distinct arc/cour/movie identities (TYBW cours, Demon Slayer arcs, Mugen Train film vs. TV recut).
+- **Backup movie failover without series drift:** When Primary AIOMetadata fails or hits rate limits, Backup AIOMetadata recovers exact verified IMDb/TMDB `movie` metadata and matching `movie` discovery/search catalogs—while locking `series` metadata to Primary so differing episode rosters never mix silently.
+- **Dynamic catalog discovery & customization:** Automatically discovers configured MDBList, streaming service, schedule, and opt-in AniSync watchlist rows, avoids duplicating AIOMetadata anime rows by default, supports `/stremio/:uuid/:compressed/manifest.json` URLs, and provides custom visibility, ordering, display labels, and page-1 exact-title search ranking.
+- **Stateless encryption & strict security:** Validates upstream manifests against SSRF, private IPv4/IPv6 ranges, custom ports, open redirects (`redirect: "manual"`), and loopback recursion. Strips embedded playback `streams` fields and profile-bearing artwork URLs (extracting safe fallback artwork when available), and seals your links and preferences inside the URL using **HKDF-SHA-256 + AES-256-GCM** with zero database, strict CSP, and `Cache-Control: private, no-store`.
+
+## How It Works
+
+```text
+  [ Primary AIOMetadata ] ──▶ Movies (TMDB), TV Series (TVDB), Catalogs
+  [ Backup AIOMetadata  ] ──▶ Distinct Movie & Movie-Catalog Failover (Series Locked)
+  [ AniSync Manifest    ] ──▶ Native Kitsu Anime, Episodes, Fillers, Schedules, Opt-in Watchlists
+             │
+             ▼
+     POST /api/inspect   (validates manifests & previews customizable catalogs)
+     POST /api/setup     (seals links + preferences into HKDF-SHA-256 / AES-256-GCM token)
+             │
+             ▼
+  /u2.<sealed>/manifest.json  ──▶ One clean Stremio & Nuvio addon (Zero stored URLs)
+```
+
+### Explicitly Out of Scope
+
+UnifiedMeta never implements or stores watch progress/history, continue watching, tracker OAuth/write-back, playback or stream aggregation, custom image generation/compositing, or an independent bulk metadata database. Existing clients and your installed stream/tracker addons retain those responsibilities.
+
+---
+
+## Brand & Visual Identity
+
+<p align="center">
+  <img src="assets/brand/brand-kit-board.png" alt="UnifiedMeta Brand Identity Board" width="880" />
 </p>
 
-# UnifiedMeta
+- Vector brand masters, dark-surface cuts, black/white/mono variants, and the brand board live in [`assets/brand/`](assets/brand/).
+- Served web assets—header emblem, dark-tile `favicon.svg`/`favicon.ico`, PWA icons (`icon-192.png`, `icon-512.png`, `maskable-512.png`, `apple-touch-icon.png`), `site.webmanifest`, OpenGraph/Twitter social images (`og-image.png`, `twitter-image.png`), and the Stremio/Nuvio addon backdrop (`addon-background.png`)—live in [`public/`](public/) and are published on every generated addon `manifest.json`.
 
-Stateless, Cloudflare Free-ready metadata gateway and public setup website for Stremio and Nuvio—created and maintained by **[Biraj Sarkar](https://iambiraj.vercel.app)** ([`@Biraj2004`](https://github.com/Biraj2004)). Combines three pre-configured manifests—**Primary AIOMetadata**, a **different Backup AIOMetadata**, and **AniSync**—into one encrypted installation URL.
+---
 
-> **Important:** UnifiedMeta **does not configure** AIOMetadata or AniSync manifests for you. Configure your upstream providers, catalogs, API keys, and trackers on each addon's own website first, then paste the installation links they generate into UnifiedMeta.
+## Local Development
 
-## Why UnifiedMeta instead of separate addons?
-
-Installing AIOMetadata and AniSync side-by-side creates catalog duplication, ID collisions, flattened anime seasons, lost filler labels, and unguarded fallback behavior:
-
-- **Preserves native anime structure:** Keeps Kitsu anime owned by AniSync—continuous numbering (e.g. Bleach 366 episodes, One Piece 1,410 episodes), inline filler/mixed labels, seasonal showcases, weekly calendars, and distinct sequel/arc/movie entries (TYBW cours, Demon Slayer arcs, Mugen Train film vs. TV recut).
-- **Backup movie failover without series drift:** When Primary AIOMetadata is unavailable or rate-limited, Backup AIOMetadata automatically recovers exact IMDb/TMDb movies and matching movie discovery/search catalogs—while locking series metadata to Primary so differing episode rosters never mix silently.
-- **Full catalog discovery & customization:** Dynamically preserves your configured MDBList, streaming service, schedule, and opt-in AniSync watchlist catalogs, avoids duplicating AIOMetadata's anime rows by default, and supports custom visibility, ordering, display labels, and page-1 exact-title search ranking.
-- **Privacy & stateless encryption:** Validates manifests against SSRF, private IPs, and open redirects, strips embedded playback fields and profile-bearing artwork URLs (extracting safe fallback artwork when available), and seals your links and preferences inside the URL using **HKDF-SHA-256 + AES-256-GCM** with zero database and `private, no-store` responses.
-
-## What it does not do
-
-No watch progress/history, tracker OAuth/write-back, media playback, stream aggregation, custom image rendering, or standalone metadata database. Stremio, Nuvio, and your stream/tracker addons keep those responsibilities.
-
-## Local development
-
-Prerequisites: Node.js 22.23+ or 24.22+.
+Prerequisites: Node.js `22.23+` or `24.22+`.
 
 ```powershell
 npm ci
-cp .dev.vars.example .dev.vars   # fill in PUBLIC_SETUP_KEY (and optional live-test bindings)
+copy .dev.vars.example .dev.vars   # add PUBLIC_SETUP_KEY and optional live-test manifest URLs
 npm run typecheck
 npm run lint
 npm test
 npm run build
-npm run dev                      # serves setup UI & Worker on http://127.0.0.1:8787/
+npm run dev                        # serves Tailwind v4 setup UI & Worker on http://127.0.0.1:8787/
 ```
 
-With configured local bindings in `.dev.vars` and `npm run dev` running, verify live upstream parity and the 3-link public setup API in a second terminal:
+With local manifest bindings in ignored `.dev.vars` and `npm run dev` running in terminal 1, run the live parity and setup smoke test suite in terminal 2:
 
 ```powershell
 npm run test:live
 ```
 
+See [Local Testing Guide](docs/LOCAL-TESTING.md) and [Configuration Inputs](config/README.md) for all environment bindings and isolated client testing instructions.
+
+---
+
 ## Deploying to Cloudflare Workers Free
 
-UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, Web Crypto, and built-in rate-limiting bindings (no KV, D1, R2, Paid plan, or external servers required).
+UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, Web Crypto, and built-in rate-limiting bindings (no KV, D1, R2, Paid plan, or external compute required).
 
-1. Authenticate with Cloudflare CLI (`npx cf auth login`) or use your Cloudflare account token.
+1. Authenticate Cloudflare CLI (`npx cf auth login`) or provide your Cloudflare account API token.
 2. Generate a 64-character hex encryption key (`PUBLIC_SETUP_KEY`):
-   ```bash
+   ```powershell
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    ```
-3. Verify the build and Worker bindings locally:
-   ```bash
+3. Verify the production build and Worker bindings locally:
+   ```powershell
+   npm run typecheck
+   npm run lint
+   npm test
    npm run build
    npx cf deploy --dry-run
    ```
-4. Deploy and upload `PUBLIC_SETUP_KEY`:
-   ```bash
+4. Deploy and upload the `PUBLIC_SETUP_KEY` secret:
+   ```powershell
    npx cf deploy
    npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta
    ```
-   *(Or deploy with a dedicated production secrets JSON/env file containing `PUBLIC_SETUP_KEY` via `npx cf deploy --secrets-file .prod.vars`.)*
+   *(Or deploy alongside an ignored secrets file containing `PUBLIC_SETUP_KEY` via `npx cf deploy --secrets-file .prod.vars`.)*
+5. Confirm `GET https://<your-worker>.workers.dev/api/health` returns `{"ok":true,"setupReady":true,...}` and update the [Hosted Instance](#hosted-instance) section above.
 
-## Brand Assets
+---
 
-- Primary vector symbol, small-size favicon cut, black/white/mono marks, and brand showcase live in [`assets/brand/`](assets/brand/) (see [`brand-kit-board.png`](assets/brand/brand-kit-board.png)).
-- Web PWA icons, dark-tile `favicon.svg`/`favicon.ico`, OpenGraph/Twitter social images (`og-image.png`, `twitter-image.png`), and the Stremio/Nuvio addon banner (`addon-background.png`) are served from [`public/`](public/) and exposed directly in the generated addon `manifest.json`.
+## Governance, Legal & Project Docs
 
-## Credits & Upstream Attribution
+### Policies & Licensing
 
-UnifiedMeta depends on and honors the independent open-source addons, protocols, and research projects listed in full in [CREDITS.md](CREDITS.md):
+- [GNU AGPL-3.0 License](LICENSE) (`AGPL-3.0-or-later`)
+- [Privacy Policy](PRIVACY.md) — zero database, encrypted `u2.` tokens, artwork redaction, and upstream boundaries
+- [Terms of Use & Disclaimer](TERMS.md) — BYO manifest obligations, metadata-only scope, and AGPL-3.0 disclaimers
+- [Security Policy](SECURITY.md) — cryptographic design, SSRF/CSP protections, and vulnerability disclosure
+- [Contributing Guidelines](CONTRIBUTING.md) — scope boundaries, hygiene checks, and Conventional Commits
+- [Code of Conduct](CODE_OF_CONDUCT.md) — Contributor Covenant v2.1
+- [Credits & Upstream Attribution](CREDITS.md) — full acknowledgments to AIOMetadata, AniSync, Stremio, Nuvio, and data sources
 
-- **AIOMetadata** — [cedya77/aiometadata](https://github.com/cedya77/aiometadata) (v4.2.3 upstream), [FromDerik/AIOMetadata](https://github.com/FromDerik/AIOMetadata), and [ElfHosted docs](https://docs.elfhosted.com/app/aiometadata/)
-- **AniSync** — [atharvkharbade/anisync-addon](https://github.com/atharvkharbade/anisync-addon)
-- **Protocol & Clients** — [Stremio Addon SDK](https://github.com/Stremio/stremio-addon-sdk), [stremio-core](https://github.com/Stremio/stremio-core), [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile), and [NuvioTV](https://github.com/NuvioMedia/NuvioTV)
-- **ID Mapping References & Stack** — [Fribb/anime-lists](https://github.com/Fribb/anime-lists), [Anime-Lists/anime-lists](https://github.com/Anime-Lists/anime-lists), [anime-offline-database](https://github.com/manami-project/anime-offline-database), [AniZip](https://api.ani.zip), Cloudflare Workers, Tailwind CSS v4, and Vite+
+### Engineering & Architecture Documentation
 
-## Maintainer
+- [Architecture & Contracts](docs/ARCHITECTURE.md)
+- [Implementation Plan (Phases 0–5)](docs/IMPLEMENTATION-PLAN.md)
+- [Phase 0 Research](docs/RESEARCH.md)
+- [Compatibility Report](docs/COMPATIBILITY-REPORT.md)
+- [Local Testing Guide](docs/LOCAL-TESTING.md)
+- [Configuration Inputs](config/README.md)
+- [Current Handoff](docs/HANDOFF.md)
 
-Built and maintained by **Biraj Sarkar** ([iambiraj.vercel.app](https://iambiraj.vercel.app) · [GitHub `@Biraj2004`](https://github.com/Biraj2004) · [X `@birajdev2004`](https://x.com/birajdev2004)).
+---
 
-## Documents
+## Credits & Maintainer
 
-- [Architecture and contracts](docs/ARCHITECTURE.md)
-- [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
-- [Phase 0 research](docs/RESEARCH.md)
-- [Local testing guide](docs/LOCAL-TESTING.md)
-- [Compatibility report](docs/COMPATIBILITY-REPORT.md)
-- [Current handoff](docs/HANDOFF.md)
-- [Credits and attribution](CREDITS.md)
-- [Configuration inputs](config/README.md)
+UnifiedMeta routes strictly through independent upstream community addons without claiming ownership of upstream catalogs or artwork. Full upstream credits are documented in [CREDITS.md](CREDITS.md), including **AIOMetadata** ([`cedya77/aiometadata`](https://github.com/cedya77/aiometadata), [`FromDerik/AIOMetadata`](https://github.com/FromDerik/AIOMetadata), ElfHosted), **AniSync** ([`atharvkharbade/anisync-addon`](https://github.com/atharvkharbade/anisync-addon)), **Stremio** ([`stremio-addon-sdk`](https://github.com/Stremio/stremio-addon-sdk), [`stremio-core`](https://github.com/Stremio/stremio-core)), **Nuvio** ([`NuvioMobile`](https://github.com/NuvioMedia/NuvioMobile), [`NuvioTV`](https://github.com/NuvioMedia/NuvioTV)), and ID mapping references (`Fribb/anime-lists`, `Anime-Lists/anime-lists`, `manami-project/anime-offline-database`, `AniZip`).
+
+Created and maintained by **Biraj Sarkar** ([iambiraj.vercel.app](https://iambiraj.vercel.app) &middot; [GitHub `@Biraj2004`](https://github.com/Biraj2004) &middot; [X `@birajdev2004`](https://x.com/birajdev2004)).
