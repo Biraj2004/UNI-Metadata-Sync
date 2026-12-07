@@ -1,0 +1,40 @@
+# Privacy Policy
+
+Last updated: 7 December 2026
+
+**UnifiedMeta** is built as a **stateless, zero-database metadata gateway** for Stremio and Nuvio. This policy explains what data passes through UnifiedMeta when you use a hosted instance or run your own deployment, how it is protected, and where third-party responsibilities begin.
+
+## 1. No Database, Accounts, Cookies, or Analytics
+
+- UnifiedMeta does **not** store user accounts, manifest URLs, install histories, catalog preferences, or watch history in any database, KV store, R2 bucket, or external service.
+- The setup interface uses **no cookies**, **no analytics scripts**, **no fingerprinting**, and sets `Referrer-Policy: no-referrer`.
+- Gateway builds disable Worker telemetry observability (`observability: { enabled: false }`) so request paths carrying encrypted `u2.` tokens are not exported to logs or analytics by the application configuration.
+
+## 2. How Setup Links (`u2.`) Work
+
+1. **Inspection (`POST /api/inspect`):** When you test your pre-configured **Primary AIOMetadata**, **Backup AIOMetadata**, and **AniSync** links on the setup page, the Worker transiently fetches those manifests in memory to validate their structure and return sanitized catalog names/types so you can customize order and labels. Nothing is written to disk or persisted after the HTTP response completes.
+2. **Encrypted Sealing (`POST /api/setup`):** When you generate an install URL, UnifiedMeta compresses your preferences and seals your three upstream manifest links inside the URL path itself (`/u2.<sealed>/manifest.json`) using **HKDF-SHA-256** key derivation and **AES-256-GCM** authenticated encryption keyed by the operator's server secret (`PUBLIC_SETUP_KEY`).
+3. **Ephemeral Gateway Processing:** On addon requests (`manifest.json`, `catalog`, `meta`), the Worker decrypts the token in isolate memory solely to route that request to your upstream manifests.
+4. **No Shared Cache:** Every API and addon response returns `Cache-Control: private, no-store` so configured catalogs and metadata are never placed in Cloudflare's shared CDN cache. An isolate-local 60-second in-memory capability map only avoids refetching unchanged manifest descriptors during burst navigation and is never exposed externally or shared across isolates.
+
+## 3. Artwork & Payload Sanitization
+
+- UnifiedMeta strips embedded playback `streams` fields and removes internal debug/raw artwork fields.
+- If an upstream item returns an artwork URL containing embedded configuration or profile tokens, UnifiedMeta either omits it or extracts a verified safe `url=` / `fallback=` image URL from that same upstream item so clients do not expose private profile paths in image requests.
+
+## 4. Third-Party Upstream Services
+
+UnifiedMeta forwards catalog and metadata queries only to the **upstream AIOMetadata and AniSync servers whose manifest links you supplied**:
+
+- Your upstream manifest hosts receive the discovery, search, and metadata route requests needed to answer your client.
+- If you explicitly opt in to an upstream AniSync watchlist catalog during customization, that catalog is requested from the AniSync instance you configured.
+- The privacy policies, retention practices, and logging behaviors of those upstream providers are governed strictly by their respective operators.
+
+## 5. Revocation & Key Control
+
+- **Replace preferences anytime:** Generate a new UnifiedMeta link to supersede older customization choices cleanly in your client.
+- **Global invalidation (self-hosters / operators):** Rotating the `PUBLIC_SETUP_KEY` Worker secret immediately invalidates all previously issued `u1.` and `u2.` install URLs.
+
+## 6. Contact
+
+For privacy or data-handling questions regarding this project repository, contact the maintainer **Biraj Sarkar** (`birajsarkar67@gmail.com` or via [github.com/Biraj2004/UNI-Metadata-Sync](https://github.com/Biraj2004/UNI-Metadata-Sync)).

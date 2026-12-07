@@ -1,0 +1,38 @@
+# Security Policy
+
+## Supported Versions
+
+| Version / Branch | Security Support |
+|---|---|
+| `main` (`0.1.x`) | Active security fixes |
+
+## Security Model Overview
+
+UnifiedMeta treats upstream configured manifest links as sensitive bearer credentials and applies defense-in-depth at every boundary:
+
+- **Authenticated Encryption (`u2.` tokens):** Sealed install URLs use **HKDF-SHA-256** (`info: "unifiedmeta-v2"`) key derivation and **AES-256-GCM** with `PUBLIC_SETUP_KEY` (`src/install.ts`).
+- **Single-Tenant Timing-Safe Auth:** Single-tenant fallback verifies `INSTALL_TOKEN` with SHA-256 + `crypto.subtle.timingSafeEqual`.
+- **SSRF & Redirect Defense:** Rejects non-HTTPS URLs, custom ports, query parameters, path traversal, self-origin loops, IPv4/IPv6 literals, localhost, private/reserved TLDs (`.local`, `.internal`, `.localhost`), and fails closed on HTTP redirects (`redirect: "manual"`).
+- **Same-Origin Setup Guards & Rate Limits:** `/api/inspect` and `/api/setup` enforce same-origin checks (`Origin` / `Sec-Fetch-Site`), strict JSON size caps, and Cloudflare rate limits (`PUBLIC_SETUP_LIMIT`, `PUBLIC_INSTALL_LIMIT`).
+- **Response & Artwork Hygiene:** All dynamic/gateway responses set `Cache-Control: private, no-store` and strip embedded `streams`, internal artwork fields, and credential-bearing poster URLs.
+- **Strict Content Security Policy:** [`public/_headers`](public/_headers) locks down scripts, styles, images, manifests, connects (`'self'`), framing (`frame-ancestors 'none'`), and referrer leakage (`Referrer-Policy: no-referrer`).
+
+## Reporting a Vulnerability
+
+Please report security issues responsibly—**do not open a public GitHub issue with live exploit details, secret tokens, or real private manifest URLs.**
+
+- **Preferred:** Open a private report via [GitHub Security Advisories](https://github.com/Biraj2004/UNI-Metadata-Sync/security/advisories/new).
+- **Direct contact:** Email **Biraj Sarkar** at `birajsarkar67@gmail.com` with subject `[UnifiedMeta Security]`.
+
+Please include affected files/routes, reproduction steps using synthetic `.example` URLs only, and potential impact. Maintainer target acknowledgement is within 72 hours.
+
+## Rotating Keys After Exposure
+
+If a `PUBLIC_SETUP_KEY` or `INSTALL_TOKEN` secret is ever exposed:
+
+1. Generate a new 64-character hex secret:
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+2. Update the Worker secret immediately (`npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta`), which revokes every previously minted `u1.` and `u2.` install URL.
+3. Have users re-generate fresh install URLs from the setup page.
