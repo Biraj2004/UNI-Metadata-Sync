@@ -29,6 +29,8 @@ In isolated Chromium guest mode, the normal **Addons** URL form installed the lo
 
 The source paths `src/lib/addons.ts` and `src/lib/catalogs.ts` in Nuvio govern manifest installation and search transport. `src/lib/addonMetadata.ts` and `src/lib/addonEpisodeState.ts` govern detail lookup, TMDB enrichment, and normalization/grouping. The browser restored prior results and the selected dialog from session storage after navigation. Clearing the isolated test session's search state gave a fresh request for each case. This is client behavior. The Google extension's `src/utils/protocol-launcher.js` and `src/content/nuvio-web.js` handle deep links and guarded Kitsu match selection. They supplied reference patterns and were left as-is.
 
+Inception and the Mugen Train film loaded their search posters and dialog backdrops in a bounded image-decode check. The native Bleach backdrop loaded. Its search poster did not decode within the sample window. Direct AniSync and gateway catalog responses contained the same poster URL, background URL and poster shape on that card. The poster outcome remains a browser or image-delivery issue to investigate, with no gateway artwork difference observed for the card.
+
 ## Gates still open
 
 - Installed Stremio clients, Nuvio Mobile/TV, and downstream playback identity acceptance require separate validation. Stremio steps are in the [local testing guide](LOCAL-TESTING.md).
