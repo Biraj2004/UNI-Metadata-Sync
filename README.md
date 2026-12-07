@@ -108,7 +108,7 @@ UnifiedMeta never implements or stores watch progress/history, continue watching
 </p>
 
 - Vector brand masters, dark-surface cuts, black/white/mono variants, and the brand board live in [`assets/brand/`](assets/brand/).
-- Served web assets—header emblem, dark-tile `favicon.svg`/`favicon.ico`, PWA icons (`icon-192.png`, `icon-512.png`, `maskable-512.png`, `apple-touch-icon.png`), `site.webmanifest`, OpenGraph/Twitter social images (`og-image.png`, `twitter-image.png`), and the Stremio/Nuvio addon backdrop (`addon-background.png`)—live in [`public/`](public/) and are published on every generated addon `manifest.json`.
+- Served web assets—header emblem, dark-tile `favicon.svg`/`favicon.ico`, PWA icons (`icon-192.png`, `icon-512.png`, `maskable-512.png`, `apple-touch-icon.png`), `site.webmanifest`, OpenGraph/Twitter social card (`og-image.png`), and the Stremio/Nuvio addon backdrop (`addon-background.png`)—live in [`public/`](public/) and are published on every generated addon `manifest.json`.
 
 ---
 
