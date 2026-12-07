@@ -14,6 +14,6 @@ Updated 7 December 2026.
 ## Git and deployment readiness
 
 - Consolidated onto `main` only (no feature branches remaining).
-- CI workflow at [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), `.dev.vars.example`, and Cloudflare Free deployment instructions in [`README.md`](../README.md) and [`config/README.md`](../config/README.md).
+- CI workflow at [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), `.dev.vars.example`, [`cloudflare.config.ts`](../cloudflare.config.ts), and Cloudflare Free deployment & binding instructions in [`README.md`](../README.md).
 - Deployed live on Cloudflare Workers Free at `https://uni-metadata-sync.newkid.workers.dev/` (`GET /` `200` with strict CSP, `GET /api/health` `200` returning `{"ok":true,"setupReady":true,"version":"0.1.0"}`, and `POST /api/inspect` SSRF/rate-limit checks returning `400` on loopback inputs).
 - **Next user step:** Mint your encrypted `u2.` install URL on `https://uni-metadata-sync.newkid.workers.dev/` with your pre-configured manifests and verify it on physical Stremio Desktop/Web and Nuvio Mobile/TV clients (recording Worker CPU/p95 metrics after real traffic).

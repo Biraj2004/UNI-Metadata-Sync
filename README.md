@@ -132,7 +132,7 @@ With local manifest bindings in ignored `.dev.vars` and `npm run dev` running in
 npm run test:live
 ```
 
-See [Local Testing Guide](docs/LOCAL-TESTING.md) and [Configuration Inputs](config/README.md) for all environment bindings and isolated client testing instructions.
+See [Local Testing Guide](docs/LOCAL-TESTING.md), [`.dev.vars.example`](.dev.vars.example), and [Environment Bindings](#environment-bindings) for all environment variables and isolated client testing instructions.
 
 ---
 
@@ -159,7 +159,25 @@ UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, 
    npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta --type secret_text
    ```
    *(If setting the secret before initial deploy, pass `--secrets-file .prod.vars`. `cf deploy` sets `keepSecrets: true` so existing Dashboard secrets persist across subsequent Git deployments.)*
-5. Confirm `GET https://<your-worker>.workers.dev/api/health` returns `{"ok":true,"setupReady":true,...}` and update the [Hosted Instance](#hosted-instance) section above.
+5. Confirm `GET https://<your-worker>.workers.dev/api/health` returns `{"ok":true,"setupReady":true,...}` and record your hosted URL.
+
+### Environment Bindings
+
+| Binding | Scope | Type | Description |
+|---|---|---|---|
+| `PUBLIC_SETUP_KEY` | Production / Dev | Secret (required for setup UI) | 64-character hex key used with HKDF-SHA-256 + AES-256-GCM to seal `u2.` tokens. Set in Cloudflare Dashboard **Variables & Secrets** (`keepSecrets: true`). |
+| `PUBLIC_AIO_ORIGINS` | Production / Dev | Text (optional) | Comma-separated HTTPS origin allowlist for AIOMetadata; leave empty or `*` for open public BYO setup. |
+| `PUBLIC_ANI_ORIGINS` | Production / Dev | Text (optional) | Comma-separated HTTPS origin allowlist for AniSync; leave empty or `*` for open public BYO setup. |
+| `PUBLIC_SETUP_LIMIT` | Production / Dev | Rate Limit | `12` requests / `60s` per client IP protecting `/api/inspect` and `/api/setup`. |
+| `PUBLIC_INSTALL_LIMIT` | Production / Dev | Rate Limit | `240` requests / `60s` per tenant protecting `/u2.*` / `/u1.*` install traffic. |
+| `INSTALL_TOKEN` | Local Dev only | Secret (optional) | Revocable random URL-safe token (`43–128` chars) for single-tenant local checks. |
+| `AIOMETADATA_MANIFEST_URL` | Local Dev only | Secret (optional) | Primary configured AIOMetadata manifest URL for single-tenant `npm run test:live`. |
+| `AIOMETADATA_BACKUP_MANIFEST_URL` | Local Dev only | Secret (optional) | Different Backup AIOMetadata manifest URL for failover testing. |
+| `ANISYNC_MANIFEST_URL` | Local Dev only | Secret (optional) | Configured AniSync manifest URL for single-tenant `npm run test:live`. |
+| `AIOMETADATA_ORIGIN` | Local Dev only | Secret (optional) | Exact HTTPS origin for `AIOMETADATA_MANIFEST_URL`. |
+| `AIOMETADATA_BACKUP_ORIGIN` | Local Dev only | Secret (optional) | Exact HTTPS origin for `AIOMETADATA_BACKUP_MANIFEST_URL` when hosted on a different domain. |
+| `ANISYNC_ORIGIN` | Local Dev only | Secret (optional) | Exact HTTPS origin for `ANISYNC_MANIFEST_URL`. |
+| `ANISYNC_WATCHLIST_CATALOGS` | Local Dev only | Text (optional) | Comma-separated opt-in AniSync watchlist catalog IDs for single-tenant mode. |
 
 ---
 
@@ -182,7 +200,7 @@ UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, 
 - [Phase 0 Research](docs/RESEARCH.md)
 - [Compatibility Report](docs/COMPATIBILITY-REPORT.md)
 - [Local Testing Guide](docs/LOCAL-TESTING.md)
-- [Configuration Inputs](config/README.md)
+- [Environment Bindings](#environment-bindings)
 - [Current Handoff](docs/HANDOFF.md)
 
 ---
