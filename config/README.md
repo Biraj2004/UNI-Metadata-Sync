@@ -21,6 +21,7 @@ Copy `.dev.vars.example` to the ignored `.dev.vars` file for local `npm run dev`
 | `AIOMETADATA_MANIFEST_URL` | Authorized HTTPS configured primary AIOMetadata link ending in `/stremio/<profile>/manifest.json`. |
 | `AIOMETADATA_BACKUP_MANIFEST_URL` | Optional different configured AIOMetadata link for backup failover tests. |
 | `AIOMETADATA_ORIGIN` | Exact allowed HTTPS origin for `AIOMETADATA_MANIFEST_URL`. |
+| `AIOMETADATA_BACKUP_ORIGIN` | Optional exact allowed HTTPS origin for `AIOMETADATA_BACKUP_MANIFEST_URL` when hosted on a different domain. |
 | `ANISYNC_MANIFEST_URL` | Authorized HTTPS configured AniSync link ending in `/<profile>/manifest.json`. |
 | `ANISYNC_ORIGIN` | Exact allowed HTTPS origin for `ANISYNC_MANIFEST_URL`. |
 | `ANISYNC_WATCHLIST_CATALOGS` | Optional comma-separated watchlist catalog IDs enabled in single-tenant mode. |
