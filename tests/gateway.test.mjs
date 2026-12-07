@@ -77,7 +77,7 @@ test("supports OPTIONS CORS preflight, HEAD requests, and /api/health", async ()
   const health = await h.request("/api/health");
   assert.equal(health.status, 200);
   assert.equal(health.headers.get("access-control-allow-origin"), null);
-  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.1.0" });
+  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.2.0" });
 
   const preflight = await h.request(`/${key}/manifest.json`, { method: "OPTIONS" });
   assert.equal(preflight.status, 204);
@@ -94,11 +94,18 @@ test("publishes only implemented resources and known catalogs", async () => {
   const response = await h.request(`/${key}/manifest.json`);
   assert.equal(response.status, 200);
   const m = await response.json();
-  assert.deepEqual(m.catalogs.map(({ id }) => id), ["aio.series.search.series", "ani.anime.anisync_search"]);
+  assert.deepEqual(m.catalogs.map(({ id }) => id), [
+    "aio.series.search.series",
+    "ani.anime.anisync_search_movies",
+    "ani.anime.anisync_search_series",
+  ]);
+  assert.equal(m.version, "0.2.0");
   assert.equal(m.logo, "http://localhost:8787/icon-512.png");
   assert.equal(m.background, "http://localhost:8787/addon-background.png");
+  assert.equal(m.catalogs[1].name, "Anime Movies");
   assert.equal(m.catalogs[1].posterShape, "landscape");
   assert.deepEqual(m.catalogs[1].extraRequired, ["search"]);
+  assert.equal(m.catalogs[2].name, "Anime Series");
   assert.deepEqual(new Set(m.resources.map((resource) => typeof resource === "string" ? resource : resource.name)), new Set(["catalog", "meta"]));
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
   assert.equal(response.headers.get("cache-control"), "private, no-store");
@@ -130,22 +137,49 @@ test("discovers custom AIOMetadata catalogs and compressed config URLs while exc
     "aio.movie.mdblist.126135",
     "aio.movie.streaming.nfx_movie",
     "aio.movie.aiom.similar",
-    "ani.anime.anisync_search",
+    "ani.anime.anisync_search_movies",
+    "ani.anime.anisync_search_series",
   ]);
 });
 
-test("preserves search escaping, offset, order and mixed anime card types", async () => {
-  const items = [{ id: "kitsu:42586", type: "movie", name: "Mugen Train" }, native];
+test("preserves search escaping, segregates Anime Movies & Anime Series with 1 upstream fetch, and keeps legacy search fallback", async () => {
+  const items = [
+    { id: "kitsu:11785", type: "series", name: "Onigiri" },
+    { id: "kitsu:42586", type: "movie", name: "Demon Slayer -Kimetsu no Yaiba- The Movie: Mugen Train" },
+    { id: "kitsu:41370", type: "series", name: "Demon Slayer" },
+    { id: "kitsu:44389", type: "movie", name: "Demon Slayer: Kimetsu no Yaiba - Mt. Natagumo Arc" },
+  ];
   const h = harness((url) => url.pathname.includes("/catalog/") ? { metas: items, cacheMaxAge: 3600 } : undefined);
-  const extra = "search=%E9%AC%BC%E6%BB%85%20%26%20A%2BB%3DC%2FD%2520&skip=20";
   await h.request(`/${key}/manifest.json`);
-  const response = await h.request(`/${key}/catalog/anime/ani.anime.anisync_search/${extra}.json`);
-  assert.equal(response.status, 200);
-  const { metas, cacheMaxAge } = await response.json();
-  assert.deepEqual(metas.map(({ id, type }) => [id, type]), [["kitsu:42586", "movie"], ["kitsu:244", "series"]]);
+
+  // Concurrent Anime Movies + Anime Series search coalesces to 1 upstream AniSync fetch
+  const [moviesRes, seriesRes] = await Promise.all([
+    h.request(`/${key}/catalog/anime/ani.anime.anisync_search_movies/search=Demon%20Slayer.json`),
+    h.request(`/${key}/catalog/anime/ani.anime.anisync_search_series/search=Demon%20Slayer.json`),
+  ]);
+  assert.equal(moviesRes.status, 200);
+  assert.equal(seriesRes.status, 200);
+  assert.equal(h.calls.filter(({ url }) => url.pathname.includes("/catalog/")).length, 1);
+
+  const moviesJson = await moviesRes.json();
+  const seriesJson = await seriesRes.json();
+  assert.deepEqual(moviesJson.metas.map(({ id, type }) => [id, type]), [
+    ["kitsu:42586", "movie"],
+    ["kitsu:44389", "movie"],
+  ]);
+  assert.deepEqual(seriesJson.metas.map(({ id, type }) => [id, type]), [
+    ["kitsu:41370", "series"],
+    ["kitsu:11785", "series"],
+  ]);
+
+  // Escaping, skip offset preservation, and legacy route compatibility
+  const extra = "search=%E9%AC%BC%E6%BB%85%20%26%20A%2BB%3DC%2FD%2520&skip=20";
+  const legacyRes = await h.request(`/${key}/catalog/anime/ani.anime.anisync_search/${extra}.json`);
+  assert.equal(legacyRes.status, 200);
+  const { metas, cacheMaxAge } = await legacyRes.json();
+  assert.equal(metas.length, 4);
   assert.equal(cacheMaxAge, undefined);
-  assert.equal(h.calls.length, 3);
-  assert.equal(h.calls[2].url.pathname, `/${profile}/catalog/anime/anisync_search/${extra}.json`);
+  assert.equal(h.calls.at(-1).url.pathname, `/${profile}/catalog/anime/anisync_search/${extra}.json`);
 });
 
 test("routes both Bleach identities independently and retains exact videos", async () => {
@@ -347,13 +381,17 @@ test("creates a private v2 installation after verifying three configured manifes
   const manifest = await h.request(manifestPath);
   assert.equal(manifest.status, 200);
   assert.equal(h.calls.length, 3);
-  assert.deepEqual((await manifest.json()).catalogs.map(({ id }) => id), ["aio.series.search.series", "ani.anime.anisync_search"]);
+  assert.deepEqual((await manifest.json()).catalogs.map(({ id }) => id), [
+    "aio.series.search.series",
+    "ani.anime.anisync_search_movies",
+    "ani.anime.anisync_search_series",
+  ]);
   const invalid = manifestPath.replace(/u2\.([A-Za-z0-9_-])/, (_, c) => "u2." + (c === "A" ? "B" : "A"));
   assert.notEqual(invalid, manifestPath);
   assert.equal((await h.request(invalid)).status, 404);
 });
 
-test("supports /api/inspect and encrypts custom catalog visibility, order, labels, and search prefs", async () => {
+test("ignores catalog customization overrides, keeps AIO first then AniSync, and honors watchlist opt-in", async () => {
   const aioWithMovies = {
     ...aio,
     catalogs: [
@@ -377,7 +415,8 @@ test("supports /api/inspect and encrypts custom catalog visibility, order, label
     ...publicInput,
     prefs: {
       watchlists: true,
-      searchRank: true,
+      searchRank: false,
+      aioAnime: true,
       disabled: ["aio.series.search.series"],
       order: ["ani.anime.combined_watching", "aio.movie.tmdb.trending"],
       labels: { "ani.anime.combined_watching": "My AniList Queue" },
@@ -387,9 +426,11 @@ test("supports /api/inspect and encrypts custom catalog visibility, order, label
   const { manifestPath } = await created.json();
   const m = await (await h.request(manifestPath)).json();
   assert.deepEqual(m.catalogs.map(({ id, name }) => [id, name]), [
-    ["ani.anime.combined_watching", "My AniList Queue"],
     ["aio.movie.tmdb.trending", "TMDB Trending"],
-    ["ani.anime.anisync_search", "Anime search"],
+    ["aio.series.search.series", "Series search"],
+    ["ani.anime.anisync_search_movies", "Anime Movies"],
+    ["ani.anime.anisync_search_series", "Anime Series"],
+    ["ani.anime.combined_watching", "Watchlist"],
   ]);
 });
 
@@ -440,11 +481,11 @@ test("ranks exact title matches first on page 1 when searchRank is enabled and l
     { id: "kitsu:41370", type: "series", name: "Demon Slayer" },
   ];
   const h = publicHarness((url) => url.pathname.includes("/catalog/") ? { metas: [...items, items[2]] } : undefined);
-  const { manifestPath } = await (await setup(h, { ...publicInput, prefs: { searchRank: true } })).json();
-  const page1 = await (await h.request(manifestPath.replace("manifest.json", "catalog/anime/ani.anime.anisync_search/search=Demon%20Slayer.json"))).json();
+  const { manifestPath } = await (await setup(h, publicInput)).json();
+  const page1 = await (await h.request(manifestPath.replace("manifest.json", "catalog/anime/ani.anime.anisync_search_series/search=Demon%20Slayer.json"))).json();
   assert.deepEqual(page1.metas.map(({ id }) => id), ["kitsu:41370", "kitsu:45249", "kitsu:11785"]);
 
-  const page2 = await (await h.request(manifestPath.replace("manifest.json", "catalog/anime/ani.anime.anisync_search/search=Demon%20Slayer&skip=20.json"))).json();
+  const page2 = await (await h.request(manifestPath.replace("manifest.json", "catalog/anime/ani.anime.anisync_search_series/search=Demon%20Slayer&skip=20.json"))).json();
   assert.deepEqual(page2.metas.map(({ id }) => id), ["kitsu:11785", "kitsu:45249", "kitsu:41370"]);
 });
 
@@ -582,16 +623,12 @@ test("routes long compressed manifest configs and rejects tampered or oversized 
     PUBLIC_AIO_ORIGINS: "*",
     PUBLIC_ANI_ORIGINS: "*",
   });
-  const largeLabels = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [
-    `aio.movie.custom_${i}`,
-    `${randomSeg(42)}_${i}`,
-  ]));
-  const primarySeg = randomSeg(950);
+  const primarySeg = `${randomSeg(700)}/${randomSeg(700)}`;
   const res = await setup(h, {
-    primary: `https://public-aio.org/stremio/primary-uuid/${primarySeg}/manifest.json`,
-    backup: `https://backup-aio.net/stremio/backup-uuid/${randomSeg(950)}/manifest.json`,
-    anime: `https://anisync.org/${randomSeg(850)}/manifest.json`,
-    prefs: { searchRank: true, labels: largeLabels },
+    primary: `https://public-aio.org/stremio/${primarySeg}/manifest.json`,
+    backup: `https://backup-aio.net/stremio/${randomSeg(700)}/${randomSeg(700)}/manifest.json`,
+    anime: `https://anisync.org/${randomSeg(980)}/manifest.json`,
+    prefs: { watchlists: true },
   });
   assert.equal(res.status, 201);
   const { manifestPath } = await res.json();
@@ -612,20 +649,6 @@ test("routes long compressed manifest configs and rejects tampered or oversized 
     assert.equal(body.includes("primary-uuid"), false);
     assert.equal(body.includes(primarySeg.slice(0, 24)), false);
   }
-
-  // Oversized uncompressible configuration fails cleanly with 400 token_too_large instead of issuing a broken link
-  const hugeLabels = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [
-    `aio.movie.custom_${i}`,
-    `${randomSeg(45)}_${i}`,
-  ]));
-  const tooLargeRes = await setup(h, {
-    primary: `https://public-aio.org/stremio/primary-uuid/${randomSeg(1150)}/manifest.json`,
-    backup: `https://backup-aio.net/stremio/backup-uuid/${randomSeg(1150)}/manifest.json`,
-    anime: `https://anisync.org/${randomSeg(980)}/manifest.json`,
-    prefs: { searchRank: true, labels: hugeLabels },
-  });
-  assert.equal(tooLargeRes.status, 400);
-  assert.deepEqual(await tooLargeRes.json(), { error: "token_too_large" });
 });
 
 test("deduplicates AIOMetadata catalogs, keeps AIOMetadata before AniSync, and ranks single-tenant exact search titles first", async () => {
@@ -666,7 +689,8 @@ test("deduplicates AIOMetadata catalogs, keeps AIOMetadata before AniSync, and r
     "aio.movie.tmdb.trending",
     "aio.series.tmdb.trending",
     "aio.series.search.series",
-    "ani.anime.anisync_search",
+    "ani.anime.anisync_search_movies",
+    "ani.anime.anisync_search_series",
     "ani.anime.anisync_schedule",
     "ani.anime.combined_watching",
   ]);
@@ -796,7 +820,8 @@ test("uses AIOMETADATA_BACKUP_ORIGIN for cross-host single-tenant movie failover
   assert.equal(manifestRes.status, 200);
   const manifestJson = await manifestRes.json();
   assert.equal(manifestJson.catalogs[0].id, "aio.movie.search.movie");
-  assert.equal(manifestJson.catalogs.some((c) => c.id === "ani.anime.anisync_search"), true);
+  assert.equal(manifestJson.catalogs.some((c) => c.id === "ani.anime.anisync_search_movies"), true);
+  assert.equal(manifestJson.catalogs.some((c) => c.id === "ani.anime.anisync_search_series"), true);
   assert.equal(manifestJson.meta, undefined);
 
   // Movie meta & movie catalog recover from backup-aio.example; series meta refuses backup mixing

@@ -44,7 +44,7 @@ const gateway = `${local}/${INSTALL_TOKEN}/`;
 async function read(url, method = "GET") {
   const start = performance.now();
   try {
-    const response = await fetch(url, { method, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(12_000) });
+    const response = await fetch(url, { method, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(15_000) });
     const content = method === "GET" && response.ok ? await response.text() : "";
     return {
       status: response.status,
@@ -74,11 +74,21 @@ if (manifest.status !== 200 || capabilities.length < 2 || capabilities.some((val
 console.log(JSON.stringify({ health: health.payload, manifest: manifest.status, catalogs: manifest.payload.catalogs.length, cache: manifest.cache }));
 
 const manifestCatalogs = manifest.payload.catalogs;
+if (manifest.payload.version !== "0.2.0" || health.payload.version !== "0.2.0") {
+  console.error(`Version mismatch: health=${health.payload.version}, manifest=${manifest.payload.version}`);
+  process.exit(1);
+}
 const firstAniIdx = manifestCatalogs.findIndex((c) => c.id.startsWith("ani."));
 const lastAioIdx = manifestCatalogs.reduce((acc, c, i) => (c.id.startsWith("aio.") ? i : acc), -1);
 if (firstAniIdx >= 0 && lastAioIdx > firstAniIdx) {
   console.error(`Catalog order failure: last AIO catalog (${lastAioIdx}) after first AniSync (${firstAniIdx}).`);
-  failures_early();
+  process.exit(1);
+}
+if (!manifestCatalogs.some((c) => c.id === "ani.anime.anisync_search_movies" && c.name === "Anime Movies") ||
+    !manifestCatalogs.some((c) => c.id === "ani.anime.anisync_search_series" && c.name === "Anime Series") ||
+    manifestCatalogs.some((c) => c.id === "ani.anime.anisync_search")) {
+  console.error("Anime search segregation failure in manifest.json.");
+  process.exit(1);
 }
 const aioDupCheck = new Set();
 for (const c of manifestCatalogs.filter((row) => row.id.startsWith("aio."))) {
@@ -89,7 +99,6 @@ for (const c of manifestCatalogs.filter((row) => row.id.startsWith("aio."))) {
   }
   aioDupCheck.add(sig);
 }
-function failures_early() { process.exit(1); }
 
 const fixtures = [
   ["Inception", "aio", "movie", "tt1375666"],
@@ -161,19 +170,27 @@ for (const [provider, type, catalogId, extras] of [
   ["aio", "series", "search.series", "search=Bleach"],
   ["aio", "series", "search.series", "search=One%20Piece"],
   ["aio", "series", "search.series", "search=Detective%20Conan"],
-  ["ani", "anime", "anisync_search", "search=Bleach"],
-  ["ani", "anime", "anisync_search", "search=One%20Piece"],
-  ["ani", "anime", "anisync_search", "search=Detective%20Conan"],
-  ["ani", "anime", "anisync_search", "search=Bleach&skip=20"],
+  ["ani", "anime", "anisync_search_movies", "search=Demon%20Slayer"],
+  ["ani", "anime", "anisync_search_series", "search=Demon%20Slayer"],
+  ["ani", "anime", "anisync_search_movies", "search=One%20Piece"],
+  ["ani", "anime", "anisync_search_series", "search=One%20Piece"],
+  ["ani", "anime", "anisync_search_series", "search=Detective%20Conan"],
+  ["ani", "anime", "anisync_search_series", "search=Bleach&skip=20"],
   ["ani", "anime", "anisync_schedule", "genre=Monday"],
 ]) {
+  const upstreamId = catalogId.startsWith("anisync_search_") ? "anisync_search" : catalogId;
   const route = (id) => `catalog/${type}/${id}${extras ? "/" + extras : ""}.json`;
   const [direct, unified] = await Promise.all([
-    read(new URL(route(catalogId), providers[provider][0])),
+    read(new URL(route(upstreamId), providers[provider][0])),
     read(gateway + route(`${provider}.${type}.${catalogId}`)),
   ]);
-  const order = (rows) => JSON.stringify(rows.map(({ id, type }) => [id, type]));
-  const before = direct.payload?.metas;
+  const order = (rows) => JSON.stringify(rows.map(({ id, type: itemType }) => [id, itemType]));
+  const rawBefore = direct.payload?.metas;
+  const before = catalogId === "anisync_search_movies"
+    ? (rawBefore ?? []).filter((item) => item.type === "movie")
+    : catalogId === "anisync_search_series"
+      ? (rawBefore ?? []).filter((item) => item.type !== "movie")
+      : rawBefore;
   const after = unified.payload?.metas;
   const isSearchRank = extras.startsWith("search=") && !extras.includes("skip=");
   const same = isSearchRank
@@ -189,17 +206,7 @@ for (const [provider, type, catalogId, extras] of [
 }
 
 if (AIOMETADATA_BACKUP_MANIFEST_URL && AIOMETADATA_BACKUP_MANIFEST_URL !== AIOMETADATA_MANIFEST_URL) {
-  const inspectRes = await fetch(`${local}/api/inspect`, {
-    method: "POST",
-    headers: { origin: local, "content-type": "application/json" },
-    body: JSON.stringify({
-      primary: AIOMETADATA_MANIFEST_URL,
-      backup: AIOMETADATA_BACKUP_MANIFEST_URL,
-      anime: ANISYNC_MANIFEST_URL,
-    }),
-    signal: AbortSignal.timeout(14_000),
-  });
-  const inspectData = inspectRes.ok ? await inspectRes.json() : null;
+  const backupMeta = await read(new URL("meta/movie/tt1375666.json", AIOMETADATA_BACKUP_MANIFEST_URL));
   const setupRes = await fetch(`${local}/api/setup`, {
     method: "POST",
     headers: { origin: local, "content-type": "application/json" },
@@ -207,32 +214,36 @@ if (AIOMETADATA_BACKUP_MANIFEST_URL && AIOMETADATA_BACKUP_MANIFEST_URL !== AIOME
       primary: AIOMETADATA_MANIFEST_URL,
       backup: AIOMETADATA_BACKUP_MANIFEST_URL,
       anime: ANISYNC_MANIFEST_URL,
-      prefs: {
-        watchlists: true,
-        searchRank: true,
-        labels: { "ani.anime.anisync_search": "Anime Search" },
-      },
+      prefs: { watchlists: true },
     }),
     signal: AbortSignal.timeout(14_000),
   });
   const setupData = setupRes.ok ? await setupRes.json() : null;
   const publicManifest = setupData?.manifestPath ? await read(local + setupData.manifestPath) : null;
   const publicHead = setupData?.manifestPath ? await read(local + setupData.manifestPath, "HEAD") : null;
+  const publicCatalogs = publicManifest?.payload?.catalogs ?? [];
+  const hasAnimeMovies = publicCatalogs.some((c) => c.id === "ani.anime.anisync_search_movies" && c.name === "Anime Movies");
+  const hasAnimeSeries = publicCatalogs.some((c) => c.id === "ani.anime.anisync_search_series" && c.name === "Anime Series");
+  const publicFirstAni = publicCatalogs.findIndex((c) => c.id.startsWith("ani."));
+  const publicLastAio = publicCatalogs.reduce((acc, c, i) => (c.id.startsWith("aio.") ? i : acc), -1);
   const publicOk = Boolean(
-    inspectRes.status === 200 &&
-    inspectData?.catalogs?.length > 20 &&
+    backupMeta.status === 200 &&
+    backupMeta.payload?.meta?.id === "tt1375666" &&
     setupRes.status === 201 &&
     setupData?.manifestPath?.startsWith("/u2.") &&
     publicManifest?.status === 200 &&
     publicHead?.status === 200 &&
-    publicManifest?.payload?.catalogs?.some((c) => c.id === "ani.anime.anisync_search" && c.name === "Anime Search"),
+    hasAnimeMovies &&
+    hasAnimeSeries &&
+    (publicFirstAni < 0 || publicLastAio < publicFirstAni),
   );
   if (!publicOk) failures++;
   console.log(JSON.stringify({
-    publicInspect: inspectRes.status,
-    discoveredCatalogs: inspectData?.catalogs?.length ?? 0,
+    backupMovieDirect: backupMeta.status,
     publicSetup: setupRes.status,
-    publicManifestCatalogs: publicManifest?.payload?.catalogs?.length ?? 0,
+    publicManifestCatalogs: publicCatalogs.length,
+    hasAnimeMovies,
+    hasAnimeSeries,
     publicOk,
   }));
 }

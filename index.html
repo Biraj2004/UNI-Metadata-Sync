@@ -143,6 +143,16 @@
               <p class="text-xs font-medium text-danger" id="anime-error" role="alert" hidden></p>
             </div>
 
+            <div class="rounded-xl border border-rule bg-surface px-3.5 py-2.5">
+              <label class="flex min-h-[44px] cursor-pointer items-center gap-3">
+                <input id="opt-watchlists" type="checkbox" class="size-4 shrink-0 accent-accent rounded">
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm font-semibold text-ink">Forward AniSync watchlists</span>
+                  <span class="block text-xs text-muted">Optional privacy opt-in to include your configured AniList, MAL, or Simkl watchlists after AniSync catalogs. AIOMetadata catalogs always load first, followed by AniSync, with search split &amp; all gateway charms automatic.</span>
+                </span>
+              </label>
+            </div>
+
             <div class="flex flex-wrap items-center gap-2.5 pt-2">
               <button type="submit" id="create-link" class="btn btn--primary btn--pill btn--icon-start">
                 <span class="btn-spinner" aria-hidden="true"></span>
@@ -152,15 +162,6 @@
                     <path d="M9.5 12l1.8 1.8L15 10"></path>
                   </svg>
                   <span>Create install link</span>
-                </span>
-              </button>
-              <button type="button" id="inspect-catalogs" class="btn btn--secondary btn--pill btn--icon-start">
-                <span class="btn-spinner" aria-hidden="true"></span>
-                <span class="btn-label-group">
-                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M4 6h16M7 12h10M10 18h4"></path>
-                  </svg>
-                  <span>Customize catalogs</span>
                 </span>
               </button>
               <button type="button" id="show-links" aria-pressed="false" class="btn btn--tertiary btn--pill btn--icon-start sm:ml-auto">
@@ -176,82 +177,6 @@
 
             <p class="text-sm font-medium text-danger empty:hidden" id="setup-status" role="status" aria-live="polite"></p>
           </form>
-
-          <section id="catalog-panel" class="mt-6 border-t border-rule pt-6" aria-labelledby="catalog-panel-heading" hidden>
-            <div class="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 id="catalog-panel-heading" class="text-lg font-bold tracking-tight text-ink">Customize catalogs &amp; search</h3>
-                <p id="provider-versions" class="mt-1 text-xs font-medium text-muted"></p>
-              </div>
-              <button type="button" id="reset-catalogs" class="btn btn--tertiary btn--rounded btn--sm btn--icon-start">
-                <span class="btn-label-group">
-                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
-                    <path d="M3 3v5h5"></path>
-                  </svg>
-                  <span>Reset to recommended</span>
-                </span>
-              </button>
-            </div>
-
-            <div class="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-rule bg-surface p-3.5 text-sm">
-              <label class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-lg px-1.5 transition-colors hover:bg-paper/80">
-                <input id="opt-watchlists" type="checkbox" class="size-4 accent-accent rounded">
-                <span class="flex-1">
-                  <span class="font-semibold text-ink">Include AniSync watchlists</span>
-                  <span id="watchlist-hint" class="block text-xs text-muted">Opt in to expose your configured AniList, MAL, or Simkl watchlist catalogs.</span>
-                </span>
-              </label>
-              <label class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-lg px-1.5 transition-colors hover:bg-paper/80">
-                <input id="opt-search-rank" type="checkbox" checked class="size-4 accent-accent rounded">
-                <span class="flex-1">
-                  <span class="font-semibold text-ink">Smart exact-title search ranking</span>
-                  <span class="block text-xs text-muted">Places exact title matches ahead of unrelated results on page 1 while keeping pagination intact.</span>
-                </span>
-              </label>
-              <label class="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-lg px-1.5 transition-colors hover:bg-paper/80">
-                <input id="opt-aio-anime" type="checkbox" class="size-4 accent-accent rounded">
-                <span class="flex-1">
-                  <span class="font-semibold text-ink">Include AIOMetadata anime catalogs</span>
-                  <span class="block text-xs text-muted">Off by default so AniSync owns anime rows without duplicates.</span>
-                </span>
-              </label>
-            </div>
-
-            <div class="mt-4 flex flex-wrap items-center justify-between gap-2.5">
-              <label for="catalog-filter" class="sr-only">Filter discovered catalogs</label>
-              <input
-                id="catalog-filter"
-                type="search"
-                placeholder="Filter catalogs by name or type…"
-                class="h-11 min-w-[200px] flex-1 rounded-lg border border-input-border bg-surface px-3 text-sm text-ink placeholder:text-muted/75 focus:border-accent"
-              >
-              <div class="flex items-center gap-2">
-                <button type="button" id="enable-visible" class="btn btn--secondary btn--rounded btn--sm">
-                  <span class="btn-label-group"><span>Enable visible</span></span>
-                </button>
-                <button type="button" id="disable-visible" class="btn btn--secondary btn--rounded btn--sm">
-                  <span class="btn-label-group"><span>Hide visible</span></span>
-                </button>
-              </div>
-            </div>
-
-            <div id="catalog-list" class="mt-3 max-h-[340px] space-y-2 overflow-y-auto pr-1" role="region" aria-label="Discovered catalogs"></div>
-
-            <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-              <p id="catalog-count" class="tabular-nums text-xs font-medium text-muted"></p>
-              <button type="button" id="apply-custom" class="btn btn--primary btn--pill btn--icon-start">
-                <span class="btn-spinner" aria-hidden="true"></span>
-                <span class="btn-label-group">
-                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <rect x="4" y="11" width="16" height="10" rx="2"></rect>
-                    <path d="M8 11V7a4 4 0 0 1 8 0v4"></path>
-                  </svg>
-                  <span>Generate custom install link</span>
-                </span>
-              </button>
-            </div>
-          </section>
 
           <section id="install-result" class="mt-6 border-t border-rule pt-6" aria-labelledby="install-heading" hidden>
             <div class="rounded-xl border border-accent/25 bg-ok-bg p-4 sm:p-5">
@@ -297,14 +222,6 @@
                     </svg>
                   </span>
                 </a>
-                <button type="button" id="edit-custom" class="btn btn--tertiary btn--pill btn--icon-start">
-                  <span class="btn-label-group">
-                    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M4 6h16M7 12h10M10 18h4"></path>
-                    </svg>
-                    <span>Edit catalogs</span>
-                  </span>
-                </button>
               </div>
 
               <p class="mt-2.5 text-xs text-muted" id="expiry"></p>
@@ -351,15 +268,15 @@
             </p>
           </article>
           <article class="rounded-xl border border-rule bg-paper p-5">
-            <h3 class="text-base font-bold text-ink">All Your Catalogs &amp; Safe Artwork</h3>
+            <h3 class="text-base font-bold text-ink">AIOMetadata First, AniSync Second</h3>
             <p class="mt-1.5 text-sm leading-relaxed text-muted">
-              Keeps your MDBList, streaming service, schedule, and opt-in AniSync watchlist rows with custom ordering and labels, strips embedded playback fields, and drops or extracts safe fallback URLs if an upstream image contains a private profile token.
+              Loads your configured AIOMetadata movie and series catalogs first (deduplicated) followed by AniSync anime catalogs and segregated <strong class="font-semibold text-ink">Anime Movies</strong> &amp; <strong class="font-semibold text-ink">Anime Series</strong> search—no manual catalog setup needed.
             </p>
           </article>
           <article class="rounded-xl border border-rule bg-paper p-5">
             <h3 class="text-base font-bold text-ink">Zero Database &amp; Encrypted Links</h3>
             <p class="mt-1.5 text-sm leading-relaxed text-muted">
-              Your three manifest links and catalog preferences are compressed and sealed with HKDF-SHA-256 + AES-256-GCM directly into your private install URL. Requests run statelessly on Cloudflare Free with <code class="font-mono text-xs">private, no-store</code> headers and disabled telemetry.
+              Your three manifest links are compressed and sealed with HKDF-SHA-256 + AES-256-GCM directly into your private <code class="font-mono text-xs">u2.</code> URL, paired with fast tenant-isolated SWR caching, midnight release busting, safe artwork extraction, and disabled telemetry.
             </p>
           </article>
         </div>

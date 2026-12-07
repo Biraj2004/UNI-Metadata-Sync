@@ -1,6 +1,6 @@
 {
   "name": "unifiedmeta",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Stateless Stremio and Nuvio metadata gateway combining pre-configured AIOMetadata (primary and backup) and AniSync manifests with HKDF-SHA-256 + AES-256-GCM.",
   "author": {
     "name": "Biraj Sarkar",

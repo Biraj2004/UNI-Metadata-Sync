@@ -8,11 +8,6 @@ export interface InstallLinks {
 
 export interface InstallPrefs {
   watchlists?: boolean;
-  aioAnime?: boolean;
-  searchRank?: boolean;
-  disabled?: string[];
-  order?: string[];
-  labels?: Record<string, string>;
 }
 
 export type Install = InstallLinks & {
@@ -34,7 +29,6 @@ const hkdfSalt = encoder.encode("unifiedmeta:hkdf:v2");
 const hkdfInfo = encoder.encode("unifiedmeta:install:aes-gcm:v2");
 const configLifetime = 365 * 24 * 60 * 60;
 const maxDecompressedBytes = 16 * 1024;
-const catalogIdPattern = /^(?:aio|ani)\.(?:movie|series|anime)\.[A-Za-z0-9._:-]{1,120}$/;
 
 export const setupBodyLimit = 12_288;
 export const maxInstallTokenLength = 7600;
@@ -93,37 +87,8 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
 
 export function normalizePrefs(raw: unknown): InstallPrefs | undefined {
   const input = object(raw);
-  if (!input) return undefined;
-  const prefs: InstallPrefs = {};
-  if (typeof input.watchlists === "boolean") prefs.watchlists = input.watchlists;
-  if (typeof input.aioAnime === "boolean") prefs.aioAnime = input.aioAnime;
-  if (typeof input.searchRank === "boolean") prefs.searchRank = input.searchRank;
-  if (Array.isArray(input.disabled)) {
-    const disabled = [...new Set(input.disabled.filter((id): id is string =>
-      typeof id === "string" && catalogIdPattern.test(id)))].slice(0, 160);
-    if (disabled.length) prefs.disabled = disabled;
-  }
-  if (Array.isArray(input.order)) {
-    const order = [...new Set(input.order.filter((id): id is string =>
-      typeof id === "string" && catalogIdPattern.test(id)))].slice(0, 160);
-    if (order.length) prefs.order = order;
-  }
-  const rawLabels = object(input.labels);
-  if (rawLabels) {
-    const labels: Record<string, string> = {};
-    let count = 0;
-    for (const [id, title] of Object.entries(rawLabels)) {
-      if (count >= 80) break;
-      if (!catalogIdPattern.test(id) || typeof title !== "string") continue;
-      const cleaned = title.trim().slice(0, 80);
-      if (cleaned) {
-        labels[id] = cleaned;
-        count++;
-      }
-    }
-    if (count) prefs.labels = labels;
-  }
-  return Object.keys(prefs).length ? prefs : undefined;
+  if (!input || typeof input.watchlists !== "boolean") return undefined;
+  return { watchlists: input.watchlists };
 }
 
 export async function setupKey(secret?: string): Promise<SetupKeys | undefined> {
@@ -154,15 +119,8 @@ export async function newInstall(links: InstallLinks, keys: SetupKeys, prefs?: I
     t: tenant,
     e: expires,
   };
-  if (cleanPrefs) {
-    const compact: Record<string, unknown> = {};
-    if (cleanPrefs.watchlists !== undefined) compact.w = cleanPrefs.watchlists;
-    if (cleanPrefs.aioAnime !== undefined) compact.aa = cleanPrefs.aioAnime;
-    if (cleanPrefs.searchRank !== undefined) compact.sr = cleanPrefs.searchRank;
-    if (cleanPrefs.disabled?.length) compact.d = cleanPrefs.disabled;
-    if (cleanPrefs.order?.length) compact.o = cleanPrefs.order;
-    if (cleanPrefs.labels) compact.l = cleanPrefs.labels;
-    if (Object.keys(compact).length) payload.c = compact;
+  if (cleanPrefs?.watchlists !== undefined) {
+    payload.c = { w: cleanPrefs.watchlists };
   }
   const raw = encoder.encode(JSON.stringify(payload));
   let body: Uint8Array;
@@ -219,14 +177,7 @@ export async function openInstall(token: string, keys: SetupKeys): Promise<Insta
     if (typeof data?.p !== "string" || typeof data.b !== "string" || typeof data.a !== "string" ||
         typeof data.t !== "string" || typeof data.e !== "number" || data.e <= Date.now() / 1000) return undefined;
     const rawC = object(data.c);
-    const prefs = rawC ? normalizePrefs({
-      watchlists: rawC.w,
-      aioAnime: rawC.aa,
-      searchRank: rawC.sr,
-      disabled: rawC.d,
-      order: rawC.o,
-      labels: rawC.l,
-    }) : undefined;
+    const prefs = rawC ? normalizePrefs({ watchlists: rawC.w }) : undefined;
     return {
       primary: data.p,
       backup: data.b,

@@ -44,6 +44,7 @@ interface Catalog {
   posterShape?: string;
   showInHome?: boolean;
   watchlist?: boolean;
+  mediaTypeFilter?: "movie" | "series";
 }
 
 interface MetaResource {
@@ -65,7 +66,6 @@ interface Provider {
   manifest: URL;
   watchlists: string;
   allowAllWatchlists: boolean;
-  includeAioAnime: boolean;
 }
 
 const tokenPattern = /^[A-Za-z0-9_-]{43,128}$/;
@@ -92,6 +92,7 @@ const capabilityFreshTTL = 60_000;
 const maxDataCacheEntries = 96;
 const maxDataCacheBytes = 6 * 1024 * 1024;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
+const gatewayVersion = "0.2.0";
 const emptyMeta = { meta: {} };
 const emptyCatalog = { metas: [] };
 const textEncoder = new TextEncoder();
@@ -178,7 +179,6 @@ function providerFor(
   options: {
     watchlists?: string;
     allowAllWatchlists?: boolean;
-    includeAioAnime?: boolean;
     slot?: ProviderSlot;
     strictAllowlist?: boolean;
     selfOrigin?: string;
@@ -198,7 +198,6 @@ function providerFor(
     manifest: url,
     watchlists: options.watchlists ?? "",
     allowAllWatchlists: Boolean(options.allowAllWatchlists),
-    includeAioAnime: Boolean(options.includeAioAnime),
   };
 }
 
@@ -224,7 +223,6 @@ function configuredBackupProvider(env: GatewayEnv): Provider | undefined {
 function publicProviders(links: InstallLinks, env: GatewayEnv, prefs?: InstallPrefs, selfOrigin?: string) {
   return {
     primary: providerFor("aio", links.primary, env.PUBLIC_AIO_ORIGINS, {
-      includeAioAnime: Boolean(prefs?.aioAnime),
       selfOrigin,
     }),
     backup: providerFor("aio", links.backup, env.PUBLIC_AIO_ORIGINS, {
@@ -260,7 +258,7 @@ function catalogEntry(value: unknown, provider: Provider, safe: Safe): Catalog |
   let allowed = false;
   if (provider.name === "aio") {
     if (excludedAioCatalogs.test(row.id)) return;
-    allowed = row.type === "movie" || row.type === "series" || (provider.includeAioAnime && row.type === "anime");
+    allowed = row.type === "movie" || row.type === "series";
   } else {
     isWatchlist = watchlistId.test(row.id);
     allowed = row.type === "anime" && (!isWatchlist || provider.allowAllWatchlists ||
@@ -326,6 +324,15 @@ function capabilities(payload: ObjectValue, provider: Provider, safe: Safe): Cap
     for (const raw of payload.catalogs) {
       const row = catalogEntry(raw, provider, safe);
       if (!row || catalogs.has(row.id)) continue;
+      if (provider.name === "ani" && row.extra.some((e) => e.name === "search")) {
+        const movieId = `${row.id}_movies`;
+        const seriesId = `${row.id}_series`;
+        const movieName = row.upstreamId === "anisync_search" ? "Anime Movies" : `${row.name} (Movies)`;
+        const seriesName = row.upstreamId === "anisync_search" ? "Anime Series" : `${row.name} (Series)`;
+        if (!catalogs.has(movieId)) catalogs.set(movieId, { ...row, id: movieId, name: movieName, mediaTypeFilter: "movie" });
+        if (!catalogs.has(seriesId)) catalogs.set(seriesId, { ...row, id: seriesId, name: seriesName, mediaTypeFilter: "series" });
+        continue;
+      }
       const sig = `${row.type}:${row.name.trim().toLowerCase()}:${row.extra.map((e) => e.name).join(",")}`;
       if (provider.name === "aio" && seenSignatures.has(sig)) continue;
       seenSignatures.add(sig);
@@ -401,7 +408,7 @@ function refineCatalogMetas(metas: ObjectValue[], searchQuery?: string, hasSkip 
     .map((entry) => entry.item);
 }
 
-function applyCatalogPrefs(catalogs: Catalog[], prefs?: InstallPrefs): Catalog[] {
+function orderCatalogs(catalogs: Catalog[]): Catalog[] {
   const uniqueCatalogs: Catalog[] = [];
   const seen = new Set<string>();
   for (const row of catalogs) {
@@ -410,30 +417,15 @@ function applyCatalogPrefs(catalogs: Catalog[], prefs?: InstallPrefs): Catalog[]
     seen.add(key);
     uniqueCatalogs.push(row);
   }
-  const hasCustomOrder = Boolean(prefs?.order?.length);
-  const disabled = new Set(prefs?.disabled ?? []);
-  const enabled = prefs ? uniqueCatalogs.filter((row) => !disabled.has(row.id)) : uniqueCatalogs;
-  const orderMap = new Map((prefs?.order ?? []).map((id, idx) => [id, idx]));
-  const ordered = hasCustomOrder
-    ? [...enabled].sort((a, b) => {
-        const ai = orderMap.get(a.id) ?? Number.MAX_SAFE_INTEGER;
-        const bi = orderMap.get(b.id) ?? Number.MAX_SAFE_INTEGER;
-        return ai - bi;
-      })
-    : [...enabled].sort((a, b) => {
-        // Keep AIOMetadata rows first, then AniSync non-watchlist anime rows, then watchlists.
-        const rank = (row: Catalog) => row.id.startsWith("aio.") ? (row.type === "anime" ? 3 : 0) : row.watchlist ? 2 : 1;
-        return rank(a) - rank(b);
-      });
-  return ordered.slice(0, 150).map((row) => {
-    const customName = prefs?.labels?.[row.id];
-    const { watchlist: _watchlist, ...publicRow } = row;
-    return customName ? { ...publicRow, name: customName } : publicRow;
-  });
+  const rank = (row: Catalog) => row.id.startsWith("aio.") ? 0 : row.watchlist ? 2 : 1;
+  return [...uniqueCatalogs]
+    .sort((a, b) => rank(a) - rank(b))
+    .slice(0, 150)
+    .map(({ watchlist: _watchlist, mediaTypeFilter: _mediaTypeFilter, ...publicRow }) => publicRow);
 }
 
 async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Resource, bypassCache = false) {
-  const signal = AbortSignal.timeout(resource === "manifest" ? 7_500 : 8_000);
+  const signal = AbortSignal.timeout(resource === "manifest" ? 7_500 : resource === "meta" ? 12_000 : 8_000);
   const response = await fetchUpstream(url, {
     redirect: "manual",
     ...(bypassCache ? { cache: "no-store" as const } : {}),
@@ -543,7 +535,7 @@ function isDynamicMeta(meta: ObjectValue, nowMs: number): { dynamic: boolean; ne
 }
 
 function installScope(tenant: string, prefs?: InstallPrefs) {
-  return `${tenant}:${Number(Boolean(prefs?.watchlists))}:${Number(Boolean(prefs?.aioAnime))}`;
+  return `${tenant}:${Number(Boolean(prefs?.watchlists))}`;
 }
 
 export function createGateway(
@@ -661,7 +653,7 @@ export function createGateway(
       anime: typeof payload.anime === "string" ? payload.anime : "",
     };
     const prefs = parsePrefs ? normalizePrefs(payload.prefs) : undefined;
-    const effectivePrefs = parsePrefs ? prefs : { watchlists: true, aioAnime: true };
+    const effectivePrefs = parsePrefs ? prefs : { watchlists: true };
     const providers = publicProviders(links, env, effectivePrefs, url.origin);
     for (const field of ["primary", "backup", "anime"] as const) {
       if (!providers[field]) return { ok: false as const, error: json({ error: "invalid_manifest_link", field }, 400, {}, true) };
@@ -713,7 +705,7 @@ export function createGateway(
     const [primaryRes, backupRes, animeRes] = verified.checked;
     const primaryCatalogs = primaryRes.model.catalogs.map((c) => ({
       id: c.id, type: c.type, name: c.name, provider: "primary" as const,
-      recommended: c.type !== "anime",
+      recommended: true,
     }));
     const animeCatalogs = animeRes.model.catalogs.map((c) => ({
       id: c.id, type: c.type, name: c.name, provider: "anime" as const,
@@ -744,10 +736,10 @@ export function createGateway(
     for (const result of checked) {
       remember(scope + ":" + result.slot, result.model);
     }
-    const activeCatalogs = applyCatalogPrefs([
+    const activeCatalogs = orderCatalogs([
       ...checked[0].model.catalogs,
       ...checked[2].model.catalogs,
-    ], prefs);
+    ]);
     return json({
       manifestPath: `/${token}/manifest.json`,
       expires: install.expires,
@@ -770,15 +762,14 @@ export function createGateway(
     return { meta };
   }
 
-  async function fetchCatalogPage(
+  async function fetchRawCatalogPage(
     provider: Provider,
     type: string,
     upstreamId: string,
     extra: string,
     parsedExtras: Map<string, string>,
     safe: Safe,
-    searchRank: boolean,
-  ) {
+  ): Promise<ObjectValue[]> {
     const bypass = parsedExtras.has("search");
     const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
     const payload = await readUpstream(fetchUpstream, upstream, "catalog", bypass);
@@ -790,7 +781,20 @@ export function createGateway(
       if (!meta || (type !== "anime" && meta.type !== type)) throw new UpstreamError("invalid_payload");
       metas.push(meta);
     }
-    return refineCatalogMetas(metas, parsedExtras.get("search"), parsedExtras.has("skip"), searchRank);
+    return metas;
+  }
+
+  function filterAndRankCatalog(
+    metas: ObjectValue[],
+    parsedExtras: Map<string, string>,
+    mediaTypeFilter?: "movie" | "series",
+  ): ObjectValue[] {
+    const filtered = mediaTypeFilter === "movie"
+      ? metas.filter((item) => item.type === "movie")
+      : mediaTypeFilter === "series"
+        ? metas.filter((item) => item.type !== "movie")
+        : metas;
+    return refineCatalogMetas(filtered, parsedExtras.get("search"), parsedExtras.has("skip"), true);
   }
 
   function cacheMetaResult(cacheKey: string, data: { meta?: ObjectValue } | typeof emptyMeta): string {
@@ -846,7 +850,7 @@ export function createGateway(
           return finishHead(json({ error: "method_not_allowed" }, 405, { allow: "GET, HEAD" }, true), request.method);
         }
         const setupReady = Boolean(await setupKey(env.PUBLIC_SETUP_KEY));
-        return finishHead(json({ ok: true, setupReady, version: "0.1.0" }, 200, {}, true), request.method);
+        return finishHead(json({ ok: true, setupReady, version: gatewayVersion }, 200, {}, true), request.method);
       }
       if (url.pathname === "/api/inspect") return inspect(request, url, env);
       if (url.pathname === "/api/setup") return setup(request, url, env);
@@ -893,7 +897,6 @@ export function createGateway(
         ? installScope(install.tenant, install.prefs)
         : JSON.stringify([key, primary?.manifest.href, backup?.manifest.href, anime?.manifest.href, anime?.watchlists]);
       const safe = privacyFilter(protectedValues(key, [primary, backup, anime]));
-      const searchRank = install ? install.prefs?.searchRank !== false : true;
 
       if (segments.length === 1 && segments[0] === "manifest.json") {
         const models = await Promise.all([primary, anime].map((provider) => provider && getCapabilities(provider, safe, scope, ctx)));
@@ -910,19 +913,19 @@ export function createGateway(
             }
           }
         }
-        const finalCatalogs = applyCatalogPrefs(catalogs, install?.prefs);
+        const finalCatalogs = orderCatalogs(catalogs);
         if (!finalCatalogs.length && !meta.length) return finishHead(json({}, 503), request.method);
         const types = [...new Set([...finalCatalogs.map(({ type }) => type), ...meta.flatMap((entry) => entry.types)])];
         return finishHead(json({
           id: "com.unifiedmeta.gateway",
-          version: "0.1.0",
+          version: gatewayVersion,
           name: "UnifiedMeta",
           description: "Unified Stremio and Nuvio metadata gateway combining configured Primary AIOMetadata, Backup AIOMetadata, and AniSync feeds. Maintained by Biraj Sarkar (Biraj2004).",
           logo: `${url.origin}/icon-512.png`,
           background: `${url.origin}/addon-background.png`,
           resources: [...(finalCatalogs.length ? ["catalog"] : []), ...meta],
           types,
-          catalogs: finalCatalogs.map(({ upstreamId: _upstreamId, watchlist: _watchlist, ...row }) => row),
+          catalogs: finalCatalogs.map(({ upstreamId: _upstreamId, ...row }) => row),
         }), request.method);
       }
 
@@ -1019,22 +1022,56 @@ export function createGateway(
 
       const activeModel = model ?? (providerName === "aio" && type === "movie" && backup ? await getCapabilities(backup, safe, scope, ctx) : undefined);
       if (!activeModel) return finishHead(json(empty, 503), request.method);
-      const row = activeModel.catalogs.find((entry) => entry.id === id && entry.type === type);
+      let row = activeModel.catalogs.find((entry) => entry.id === id && entry.type === type);
+      if (!row && providerName === "ani" && id === "ani.anime.anisync_search") {
+        const base = activeModel.catalogs.find((entry) => entry.upstreamId === "anisync_search" && entry.type === type);
+        if (base) row = { ...base, id, mediaTypeFilter: undefined };
+      }
       if (!row) return finishHead(json(empty, 404), request.method);
       const extra = rawExtra?.slice(0, -5) ?? "";
       if (!safe(extra)) return finishHead(json(empty, 400), request.method);
       const parsedExtras = parseExtras(extra, row.extra);
       if (!parsedExtras) return finishHead(json(empty, 400), request.method);
 
-      const catalogCacheKey = `cat:${scope}:${providerName}:${type}:${id}:${extra}:${Number(searchRank)}`;
+      const catalogCacheKey = `cat:${scope}:${providerName}:${type}:${id}:${extra}`;
+      const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
       const isWatchlist = Boolean(row.watchlist);
+      const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string) => {
+        if (!isWatchlist && row.mediaTypeFilter) {
+          const cachedRaw = readDataCache(rawCacheKey, now());
+          if (cachedRaw.hit) {
+            const rawBody = object(cachedRaw.hit.body);
+            if (Array.isArray(rawBody?.metas)) {
+              if (cachedRaw.stale && ctx) {
+                ctx.waitUntil(coalesce(rawCacheKey, async () => {
+                  const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe);
+                  cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false);
+                  return fresh;
+                }).catch(() => undefined));
+              }
+              return rawBody.metas as ObjectValue[];
+            }
+          }
+          return coalesce(rawCacheKey, async () => {
+            const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe);
+            cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false);
+            return rawMetas;
+          });
+        }
+        return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe);
+      };
       const runCatalog = async () => coalesce(catalogCacheKey, async () => {
         let failure = new UpstreamError("unavailable", 503);
         if (model) {
-          const primaryRow = model.catalogs.find((entry) => entry.id === id && entry.type === type);
+          let primaryRow = model.catalogs.find((entry) => entry.id === id && entry.type === type);
+          if (!primaryRow && providerName === "ani" && id === "ani.anime.anisync_search") {
+            const base = model.catalogs.find((entry) => entry.upstreamId === "anisync_search" && entry.type === type);
+            if (base) primaryRow = { ...base, id, mediaTypeFilter: undefined };
+          }
           if (primaryRow) {
             try {
-              const metas = await fetchCatalogPage(provider, type, primaryRow.upstreamId, extra, parsedExtras, safe, searchRank);
+              const rawMetas = await loadRawPrimary(provider, primaryRow.upstreamId);
+              const metas = filterAndRankCatalog(rawMetas, parsedExtras, primaryRow.mediaTypeFilter);
               const header = cacheCatalogResult(catalogCacheKey, metas, primaryRow.upstreamId, parsedExtras, isWatchlist);
               return { body: { metas }, status: 200, header };
             } catch (error) {
@@ -1049,7 +1086,8 @@ export function createGateway(
           const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === "movie");
           if (backupRow && parseExtras(extra, backupRow.extra)) {
             try {
-              const metas = await fetchCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, searchRank);
+              const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe);
+              const metas = filterAndRankCatalog(rawMetas, parsedExtras);
               const header = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false);
               return { body: { metas }, status: 200, header };
             } catch (error) {
