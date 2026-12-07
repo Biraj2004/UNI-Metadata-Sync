@@ -75,6 +75,7 @@ function canonicalLink(value: string) {
 }
 
 function updateFieldBadges() {
+  const baseBadge = "min-w-0 max-w-full sm:max-w-[56%] truncate text-left sm:text-right font-mono text-[11px] leading-4 min-h-[1rem]";
   const canonicals = inputs.map((input) => canonicalLink(input.value));
   for (const [index, field] of fields.entries()) {
     const raw = inputs[index].value.trim();
@@ -82,39 +83,44 @@ function updateFieldBadges() {
     const badge = badges[index];
     if (!raw) {
       badge.textContent = defaultBadgeLabels[field];
-      badge.className = "font-mono text-[11px] font-medium text-muted";
+      badge.title = badge.textContent;
+      badge.className = `${baseBadge} font-medium text-muted`;
       continue;
     }
     if (!parsed) {
       badge.textContent = "Needs https://…/manifest.json";
-      badge.className = "font-mono text-[11px] font-semibold text-danger";
+      badge.title = badge.textContent;
+      badge.className = `${baseBadge} font-semibold text-danger`;
       continue;
     }
     const host = new URL(parsed).hostname;
     if (field === "backup" && canonicals[0] && parsed === canonicals[0]) {
       badge.textContent = "Same as Primary";
-      badge.className = "font-mono text-[11px] font-semibold text-danger";
+      badge.title = badge.textContent;
+      badge.className = `${baseBadge} font-semibold text-danger`;
       continue;
     }
     badge.textContent = field === "backup" ? `✓ Distinct · ${host}` : `✓ ${host}`;
-    badge.className = "font-mono text-[11px] font-semibold text-ok-ink";
+    badge.title = badge.textContent;
+    badge.className = `${baseBadge} font-semibold text-ok-ink`;
   }
 }
 
 void (async () => {
+  const pillBase = "inline-flex min-h-[28px] min-w-[9.75rem] items-center justify-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold tabular-nums";
   try {
     const res = await fetch("/api/health", { signal: AbortSignal.timeout(4_000) });
     if (!res.ok) throw new Error("unhealthy");
     const data = await res.json() as { ok?: boolean; setupReady?: boolean; version?: string };
     if (data.ok && data.setupReady) {
       healthPillEl.textContent = `Ready · v${data.version ?? "0.2.0"}`;
-      healthPillEl.className = "inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-ok-bg px-2.5 py-1 font-mono text-[11px] font-semibold text-ok-ink";
+      healthPillEl.className = `${pillBase} border-accent/25 bg-ok-bg text-ok-ink`;
     } else if (data.ok) {
       healthPillEl.textContent = "Secret Key Pending";
-      healthPillEl.className = "inline-flex items-center gap-1.5 rounded-full border border-warn-border bg-warn-bg px-2.5 py-1 font-mono text-[11px] font-semibold text-warn-ink";
+      healthPillEl.className = `${pillBase} border-warn-border bg-warn-bg text-warn-ink`;
     }
   } catch {
-    healthPillEl.textContent = "Gateway status unknown";
+    healthPillEl.textContent = "Status unavailable";
   }
 })();
 
@@ -233,10 +239,11 @@ async function runSetup(links: { primary: string; backup: string; anime: string 
     }
     const total = setupData.summary?.totalCatalogs;
     const pVer = setupData.summary?.primaryVersion ? `Primary v${setupData.summary.primaryVersion}` : "Primary ready";
+    const bVer = setupData.summary?.backupVersion ? `Backup v${setupData.summary.backupVersion}` : "Backup ready";
     const aVer = setupData.summary?.animeVersion ? `AniSync v${setupData.summary.animeVersion}` : "AniSync ready";
     resultSummaryEl.textContent = total !== undefined
-      ? `${total} catalogs (AIOMetadata first · AniSync second) · ${pVer} · ${aVer} · Backup movie failover ready`
-      : `${pVer} · ${aVer} · Backup movie failover ready`;
+      ? `${total} catalogs (AIOMetadata first · AniSync second) · ${pVer} · ${bVer} · ${aVer} · Outage & 429 failover ready`
+      : `${pVer} · ${bVer} · ${aVer} · Outage & 429 failover ready`;
     const parity = setupData.summary?.aioParity;
     if (parity) {
       if (parity.exactMatch) {
