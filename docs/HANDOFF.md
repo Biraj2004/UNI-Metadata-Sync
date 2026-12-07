@@ -15,4 +15,4 @@ Updated 7 December 2026.
 
 - Consolidated onto `main` only (no feature branches remaining).
 - CI workflow at [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), `.dev.vars.example`, and Cloudflare Free deployment instructions in [`README.md`](../README.md) and [`config/README.md`](../config/README.md).
-- **Next user step:** Authenticate with Cloudflare (`npx cf auth login`), deploy via `npx cf deploy`, set `PUBLIC_SETUP_KEY` (`npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta`), update the **Hosted Instance** section in [`README.md`](../README.md), and verify with Stremio Desktop/Web and Nuvio clients.
+- **Next user step:** Deploy (`npx cf deploy` or Cloudflare Workers Builds `npx cf build` + `npx cf deploy --prebuilt`), add `PUBLIC_SETUP_KEY` as a Worker Secret in Dashboard **Settings -> Variables and Secrets** (or `npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta --type secret_text`), update the **Hosted Instance** section in [`README.md`](../README.md), and verify with Stremio Desktop/Web and Nuvio clients.

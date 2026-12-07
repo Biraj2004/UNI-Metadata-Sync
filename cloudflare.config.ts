@@ -10,13 +10,16 @@ export default defineConfig(({ mode }) => ({
     observability: { enabled: false },
     assets: { runWorkerFirst: ["/api/*"] },
     env: {
-      PUBLIC_SETUP_KEY: bindings.secret(),
       // Optional comma-separated origin allowlists; leave empty or "*" for open public BYO setup.
       PUBLIC_AIO_ORIGINS: bindings.text(""),
       PUBLIC_ANI_ORIGINS: bindings.text(""),
       PUBLIC_SETUP_LIMIT: bindings.rateLimit({ namespace: "24087", simple: { period: 60, limit: 12 } }),
       PUBLIC_INSTALL_LIMIT: bindings.rateLimit({ namespace: "24088", simple: { period: 60, limit: 240 } }),
+      // Manage production PUBLIC_SETUP_KEY in Cloudflare Dashboard Variables & Secrets or via
+      // `cf workers secrets update` (`keepSecrets: true` preserves it without blocking initial Git deploys;
+      // GatewayEnv fails closed until configured).
       ...(mode === "development" && {
+        PUBLIC_SETUP_KEY: bindings.secret(),
         INSTALL_TOKEN: bindings.secret(),
         AIOMETADATA_MANIFEST_URL: bindings.secret(),
         AIOMETADATA_BACKUP_MANIFEST_URL: bindings.secret(),

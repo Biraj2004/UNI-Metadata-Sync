@@ -153,12 +153,12 @@ UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, 
    npm run build
    npx cf deploy --dry-run
    ```
-4. Deploy and upload the `PUBLIC_SETUP_KEY` secret:
+4. Deploy via Git Integration (`npx cf build` + `npx cf deploy --prebuilt`) or CLI, then upload `PUBLIC_SETUP_KEY` in Cloudflare Dashboard (**Settings -> Variables and Secrets**, Type: **Secret**) or via CLI:
    ```powershell
    npx cf deploy
-   npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta
+   npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta --type secret_text
    ```
-   *(Or deploy alongside an ignored secrets file containing `PUBLIC_SETUP_KEY` via `npx cf deploy --secrets-file .prod.vars`.)*
+   *(If setting the secret before initial deploy, pass `--secrets-file .prod.vars`. `cf deploy` sets `keepSecrets: true` so existing Dashboard secrets persist across subsequent Git deployments.)*
 5. Confirm `GET https://<your-worker>.workers.dev/api/health` returns `{"ok":true,"setupReady":true,...}` and update the [Hosted Instance](#hosted-instance) section above.
 
 ---
