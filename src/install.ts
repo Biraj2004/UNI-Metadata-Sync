@@ -45,9 +45,14 @@ function base64url(bytes: Uint8Array) {
   return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
+const b64UrlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
 function unbase64url(value: string) {
-  if (!/^[A-Za-z0-9_-]+$/.test(value)) return undefined;
-  const padded = value + "=".repeat((4 - (value.length % 4)) % 4);
+  const mod = value.length % 4;
+  if (!/^[A-Za-z0-9_-]+$/.test(value) || mod === 1) return undefined;
+  const last = b64UrlAlphabet.indexOf(value.charAt(value.length - 1));
+  if ((mod === 2 && (last & 0x0f) !== 0) || (mod === 3 && (last & 0x03) !== 0)) return undefined;
+  const padded = value + "=".repeat((4 - mod) % 4);
   const binary = atob(padded.replaceAll("-", "+").replaceAll("_", "/"));
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }

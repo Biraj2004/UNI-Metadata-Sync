@@ -598,15 +598,20 @@ test("routes long compressed manifest configs and rejects tampered or oversized 
   assert.ok(manifestPath.length > 3600 && manifestPath.length < 7700, `Unexpected token length ${manifestPath.length}`);
   assert.equal((await h.request(manifestPath)).status, 200);
 
-  // Flip one character in the sealed token to verify AES-256-GCM tag rejection
+  // Flip both an interior GCM tag character and the trailing char to reject any tampered or non-canonical token
   const token = manifestPath.split("/")[1];
-  const badChar = token.at(-1) === "A" ? "B" : "A";
-  const tampered = `/${token.slice(0, -1)}${badChar}/manifest.json`;
-  const tamperedRes = await h.request(tampered);
-  assert.equal(tamperedRes.status, 404);
-  const body = await tamperedRes.text();
-  assert.equal(body.includes("primary-uuid"), false);
-  assert.equal(body.includes(primarySeg.slice(0, 24)), false);
+  const tagIdx = token.length - 6;
+  const flippedTagChar = token[tagIdx] === "A" ? "B" : "A";
+  const tamperedTag = `/${token.slice(0, tagIdx)}${flippedTagChar}${token.slice(tagIdx + 1)}/manifest.json`;
+  const tamperedEndChar = token.at(-1) === "A" ? "B" : "A";
+  const tamperedEnd = `/${token.slice(0, -1)}${tamperedEndChar}/manifest.json`;
+  for (const tampered of [tamperedTag, tamperedEnd]) {
+    const tamperedRes = await h.request(tampered);
+    assert.equal(tamperedRes.status, 404);
+    const body = await tamperedRes.text();
+    assert.equal(body.includes("primary-uuid"), false);
+    assert.equal(body.includes(primarySeg.slice(0, 24)), false);
+  }
 
   // Oversized uncompressible configuration fails cleanly with 400 token_too_large instead of issuing a broken link
   const hugeLabels = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [
