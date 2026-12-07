@@ -95,6 +95,8 @@ test("publishes only implemented resources and known catalogs", async () => {
   assert.equal(response.status, 200);
   const m = await response.json();
   assert.deepEqual(m.catalogs.map(({ id }) => id), ["aio.series.search.series", "ani.anime.anisync_search"]);
+  assert.equal(m.logo, "http://localhost:8787/icon-512.png");
+  assert.equal(m.background, "http://localhost:8787/addon-background.png");
   assert.equal(m.catalogs[1].posterShape, "landscape");
   assert.deepEqual(m.catalogs[1].extraRequired, ["search"]);
   assert.deepEqual(new Set(m.resources.map((resource) => typeof resource === "string" ? resource : resource.name)), new Set(["catalog", "meta"]));

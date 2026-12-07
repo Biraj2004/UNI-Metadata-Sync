@@ -1,0 +1,28 @@
+{
+  "name": "UnifiedMeta",
+  "short_name": "UnifiedMeta",
+  "description": "Combine already-configured AIOMetadata primary, different backup, and AniSync manifests into one private, encrypted Stremio and Nuvio metadata addon.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#17373a",
+  "background_color": "#eef3f0",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
