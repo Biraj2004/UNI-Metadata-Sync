@@ -31,8 +31,10 @@ Tested `http://127.0.0.1:8787/` in Chromium across `320x568` (Small Mobile), `37
 
 ## Nuvio Web Enhanced & open client checks
 
-- Earlier local Chromium guest-mode run against `NuvioWebEnhanced` (`localhost:3000`, Next.js 16.4.6) installed the local gateway manifest via **Addons** and opened all 10 sampled movie/series/anime detail dialogs cleanly (`Bleach` native filler labels, `Breaking Bad` Specials + Seasons 1–5, `TYBW` cours/recap, `Mugen Train` movie/TV). Re-testing after public `u2.` install URL deployment is recommended on the live HTTPS workers.dev origin.
-- Installed stock Stremio Desktop/Web, Nuvio Mobile, Nuvio Android TV, and deployed Cloudflare Workers Free CPU p50/p95 telemetry remain pending post-deployment checks (not tested locally where HTTPS/LAN client access is unavailable).
+- Live `web.stremio.com` (`Guest` mode) installed `UnifiedMeta v0.2.0` and searched `One Piece` (`TMDB - Search - Movie`, `TVDB - Search - Series`, `Anime Movies`, `Anime Series`):
+  - Caught a real client compatibility bug where publishing two separate `"name": "meta"` entries in `manifest.resources` caused Stremio Web to drop the second (`kitsu:` / `anime`) entry (`"No addons were requested for this meta!"`). Merged all active `meta` types and `idPrefixes` into one unified `"meta"` resource entry in `src/index.ts` (`mergeMetaResources`) with unit test verification.
+  - On `One Piece` (`#/detail/series/tt0388629`), built-in Cinemeta (higher install priority) returned 24 seasons (`Season 1`–`23` + `Special`, `1,179` regular + `63` specials, `0` gaps, `S20E14` grouped under Season 20 instead of 21), whereas direct UnifiedMeta routes served AIOMetadata `tt0388629` (`1,181` episodes, `0` `[Filler]` tags) and AniSync `kitsu:12` (`1,181` continuous episodes, `97` `[Filler]` tags preserved, `1181` next TBA slot).
+- Current `NuvioWebEnhanced` (`localhost:3000`, Next.js 16.4.6) guest mode redirected `/settings?section=addons` to `/login` (`AUTH_REQUIRED`), pausing addon installation pending interactive sign-in; stock Stremio Desktop, Nuvio Mobile, Nuvio Android TV, and deployed Cloudflare Workers Free CPU p50/p95 telemetry remain pending post-deployment verification.
 
 ## Automated checks
 
