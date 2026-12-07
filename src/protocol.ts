@@ -7,12 +7,18 @@ export function object(value: unknown): ObjectValue | undefined {
 const titlePattern = /^(?:tt[0-9]{1,12}|(?:kitsu|tmdb|tvdb|tvmaze):[1-9][0-9]{0,11})$/;
 const videoPattern = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,159}$/;
 const titleTypes = new Set(["movie", "series", "anime"]);
-const artFields = ["poster", "background", "logo", "thumbnail", "portrait_poster", "landscape_poster", "seasonPoster", "poster_path"] as const;
+const artFields = [
+  "poster", "background", "logo", "thumbnail", "portrait_poster",
+  "landscape_poster", "landscapePoster", "seasonPoster", "poster_path",
+] as const;
 const textFields = [
-  "description", "overview", "title", "releaseInfo", "released", "runtime", "imdbRating",
-  "year", "posterShape", "language", "certification",
-];
-const peopleFields = ["cast", "director", "writer", "genres", "genre", "country"];
+  "description", "overview", "title", "releaseInfo", "released", "firstAired", "runtime",
+  "imdbRating", "year", "posterShape", "language", "certification", "certificationLocal",
+  "contentRating", "tagline", "status", "slug", "country",
+] as const;
+const numericTextFields = new Set(["imdbRating", "runtime", "year", "releaseInfo"]);
+const peopleFields = ["cast", "director", "writer", "writers", "genres", "genre", "country", "countries", "studios"];
+const idFields = ["imdbId", "imdb_id", "_imdbId", "tmdbId", "_tmdbId", "tvdbId", "_tvdbId", "kitsuId", "_kitsuId", "malId", "_malId"];
 const credentialQuery = /[?&](?:api[_-]?key|access[_-]?token|key|token|secret|password|authorization|signature|sig)=/i;
 
 export function titleId(value: string) {
@@ -28,25 +34,49 @@ export function decode(value: string): string | undefined {
 }
 
 export function privacyFilter(secrets: readonly string[]) {
+  const active = secrets.filter(Boolean);
+  if (!active.length) return () => true;
   return (value: string) => {
-    if (secrets.some((secret) => value.includes(secret))) return false;
+    for (const secret of active) {
+      if (value.includes(secret)) return false;
+    }
     if (!value.includes("%")) return true;
     const decoded = decode(value);
-    return decoded === undefined || !secrets.some((secret) => decoded.includes(secret));
+    if (decoded === undefined) return true;
+    for (const secret of active) {
+      if (decoded.includes(secret)) return false;
+    }
+    return true;
   };
 }
 
-type Safe = (value: string) => boolean;
+export type Safe = (value: string) => boolean;
 
 export function text(value: unknown, safe: Safe): value is string {
   return typeof value === "string" && value.length <= 16_384 && safe(value);
 }
 
-function artwork(value: unknown, safe: Safe): value is string {
-  if (!text(value, safe) || value.length > 4096) return false;
+function isSafeHttpsUrl(value: string, safe: Safe): boolean {
+  if (value.length > 4096 || !safe(value)) return false;
   const url = URL.parse(value);
-  return Boolean(url?.protocol === "https:" && !url.username && !url.password &&
-    !credentialQuery.test(decode(url.search) ?? url.search));
+  return Boolean(
+    url?.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !credentialQuery.test(decode(url.search) ?? url.search),
+  );
+}
+
+function safeArtworkUrl(value: unknown, safe: Safe): string | undefined {
+  if (typeof value !== "string" || value.length > 4096) return undefined;
+  if (isSafeHttpsUrl(value, safe)) return value;
+  const parsed = URL.parse(value);
+  if (parsed?.protocol !== "https:") return undefined;
+  for (const param of ["url", "fallback"]) {
+    const candidate = parsed.searchParams.get(param);
+    if (candidate && isSafeHttpsUrl(candidate, safe)) return candidate;
+  }
+  return undefined;
 }
 
 function number(value: unknown): value is number {
@@ -57,13 +87,13 @@ function displayFields(input: ObjectValue, safe: Safe): ObjectValue {
   const output: ObjectValue = {};
   for (const field of textFields) {
     const value = input[field];
-    if (text(value, safe) || (["imdbRating", "runtime", "year", "releaseInfo"].includes(field) && number(value))) {
+    if (text(value, safe) || (numericTextFields.has(field) && number(value))) {
       output[field] = value;
     }
   }
   for (const field of artFields) {
-    const value = input[field];
-    if (artwork(value, safe)) output[field] = value;
+    const safeUrl = safeArtworkUrl(input[field], safe);
+    if (safeUrl) output[field] = safeUrl;
   }
   return output;
 }
@@ -73,7 +103,7 @@ function videoEntry(value: unknown, safe: Safe) {
   if (!entry || typeof entry.id !== "string" || !videoPattern.test(entry.id) || !safe(entry.id)) return;
   const video: ObjectValue = { id: entry.id, ...displayFields(entry, safe) };
   if (text(entry.name, safe)) video.name = entry.name;
-  for (const field of ["season", "episode"]) {
+  for (const field of ["season", "episode", "number"]) {
     const position = entry[field];
     if (position === undefined || position === null) continue;
     if (!(number(position) && Number.isInteger(position) && position >= 0) &&
@@ -81,6 +111,76 @@ function videoEntry(value: unknown, safe: Safe) {
     video[field] = position;
   }
   return video;
+}
+
+function safeLinks(value: unknown, safe: Safe) {
+  if (!Array.isArray(value)) return undefined;
+  const links: ObjectValue[] = [];
+  for (const raw of value) {
+    if (links.length >= 40) break;
+    const item = object(raw);
+    if (!item || !text(item.name, safe) || !text(item.category, safe) || typeof item.url !== "string") continue;
+    const url = item.url;
+    const allowed = url.length <= 1024 && safe(url) &&
+      (url.startsWith("stremio:///") || isSafeHttpsUrl(url, safe));
+    if (allowed) links.push({ name: item.name, category: item.category, url });
+  }
+  return links.length ? links : undefined;
+}
+
+function safeTrailers(value: unknown, safe: Safe) {
+  if (!Array.isArray(value)) return undefined;
+  const trailers: ObjectValue[] = [];
+  for (const raw of value) {
+    if (trailers.length >= 10) break;
+    const item = object(raw);
+    if (!item || !text(item.source, safe) || item.source.length > 64 || !text(item.type, safe) || item.type.length > 32) continue;
+    trailers.push({ source: item.source, type: item.type });
+  }
+  return trailers.length ? trailers : undefined;
+}
+
+function safeAppExtras(value: unknown, safe: Safe) {
+  const extras = object(value);
+  if (!extras) return undefined;
+  const output: ObjectValue = {};
+  for (const key of ["certification", "certificationLocal"] as const) {
+    if (text(extras[key], safe) && extras[key].length <= 32) output[key] = extras[key];
+  }
+  if (Array.isArray(extras.cast)) {
+    const cast: ObjectValue[] = [];
+    for (const raw of extras.cast) {
+      if (cast.length >= 25) break;
+      const person = object(raw);
+      if (!person || !text(person.name, safe) || !person.name.trim()) continue;
+      const item: ObjectValue = { name: person.name };
+      if (text(person.character, safe) && person.character.length <= 160) item.character = person.character;
+      const photo = safeArtworkUrl(person.photo, safe);
+      if (photo) item.photo = photo;
+      const profilePath = safeArtworkUrl(person.profile_path, safe);
+      if (profilePath) item.profile_path = profilePath;
+      cast.push(item);
+    }
+    if (cast.length) output.cast = cast;
+  }
+  return Object.keys(output).length ? output : undefined;
+}
+
+export function matchesRequestedId(meta: ObjectValue, requestedId: string): boolean {
+  if (meta.id === requestedId) return true;
+  const ids = object(meta.ids);
+  if (requestedId.startsWith("tt")) {
+    return meta.imdb_id === requestedId || meta.imdbId === requestedId || meta._imdbId === requestedId || ids?.imdb === requestedId;
+  }
+  if (requestedId.startsWith("tmdb:")) {
+    const target = requestedId.slice(5);
+    return String(meta.tmdbId ?? meta._tmdbId ?? ids?.tmdb ?? "") === target;
+  }
+  if (requestedId.startsWith("tvdb:")) {
+    const target = requestedId.slice(5);
+    return String(meta.tvdbId ?? meta._tvdbId ?? ids?.tvdb ?? "") === target;
+  }
+  return false;
 }
 
 export function titleEntry(value: unknown, safe: Safe, details: boolean) {
@@ -95,7 +195,7 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean) {
     if (Array.isArray(value)) result[key] = value.filter((item) => text(item, safe));
     else if (text(value, safe)) result[key] = value;
   }
-  for (const key of ["imdbId", "imdb_id", "tmdbId", "tvdbId", "kitsuId"]) {
+  for (const key of idFields) {
     const value = entry[key];
     if (number(value) || (text(value, safe) && /^(?:tt)?[0-9]{1,12}$/.test(value))) result[key] = value;
   }
@@ -110,6 +210,13 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean) {
   }
   if (!details) return result;
 
+  const links = safeLinks(entry.links, safe);
+  if (links) result.links = links;
+  const trailers = safeTrailers(entry.trailers, safe);
+  if (trailers) result.trailers = trailers;
+  const appExtras = safeAppExtras(entry.app_extras, safe);
+  if (appExtras) result.app_extras = appExtras;
+
   const videos = new Set<unknown>();
   if (entry.videos !== undefined && entry.videos !== null) {
     if (!Array.isArray(entry.videos)) return;
@@ -122,9 +229,15 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean) {
     }
     result.videos = accepted;
   }
-  const defaultVideoId = object(entry.behaviorHints)?.defaultVideoId;
-  if (typeof defaultVideoId === "string" && (defaultVideoId === entry.id || videos.has(defaultVideoId))) {
-    result.behaviorHints = { defaultVideoId };
+  const rawHints = object(entry.behaviorHints);
+  if (rawHints) {
+    const hints: ObjectValue = {};
+    const defaultVideoId = rawHints.defaultVideoId;
+    if (typeof defaultVideoId === "string" && (defaultVideoId === entry.id || videos.has(defaultVideoId))) {
+      hints.defaultVideoId = defaultVideoId;
+    }
+    if (typeof rawHints.hasScheduledVideos === "boolean") hints.hasScheduledVideos = rawHints.hasScheduledVideos;
+    if (Object.keys(hints).length) result.behaviorHints = hints;
   }
   if (Array.isArray(entry.seasons)) {
     result.seasons = entry.seasons.flatMap((value) => {

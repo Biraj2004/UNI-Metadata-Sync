@@ -1,21 +1,29 @@
-import { decode, object, privacyFilter, text, titleEntry, titleId } from "./protocol.ts";
-import type { ObjectValue } from "./protocol.ts";
+import { decode, matchesRequestedId, object, privacyFilter, text, titleEntry, titleId } from "./protocol.ts";
+import type { ObjectValue, Safe } from "./protocol.ts";
+import { newInstall, normalizePrefs, openInstall, setupBodyLimit, setupKey } from "./install.ts";
+import type { InstallLinks, InstallPrefs } from "./install.ts";
 
-interface Env {
+export interface GatewayEnv {
   INSTALL_TOKEN?: string;
   AIOMETADATA_MANIFEST_URL?: string;
-  AIOMETADATA_ORIGIN?: string;
+  AIOMETADATA_BACKUP_MANIFEST_URL?: string;
   ANISYNC_MANIFEST_URL?: string;
+  AIOMETADATA_ORIGIN?: string;
   ANISYNC_ORIGIN?: string;
   ANISYNC_WATCHLIST_CATALOGS?: string;
+  PUBLIC_SETUP_KEY?: string;
+  PUBLIC_AIO_ORIGINS?: string;
+  PUBLIC_ANI_ORIGINS?: string;
+  PUBLIC_SETUP_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
+  PUBLIC_INSTALL_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
 }
 
 type ProviderName = "aio" | "ani";
+type ProviderSlot = ProviderName | "backup";
 type Resource = "manifest" | "catalog" | "meta";
 type Reason = "configuration" | "capabilities" | "unavailable" | "rate_limited" | "redirect" | "oversize" | "invalid_payload";
 type Diagnostic = { provider: ProviderName; resource: Resource; reason: Reason };
 type UpstreamFetch = (url: URL, init: RequestInit) => Promise<Response>;
-type Safe = (value: string) => boolean;
 
 interface CatalogExtra {
   name: string;
@@ -34,6 +42,7 @@ interface Catalog {
   extraSupported?: string[];
   posterShape?: string;
   showInHome?: boolean;
+  watchlist?: boolean;
 }
 
 interface MetaResource {
@@ -45,18 +54,23 @@ interface MetaResource {
 interface Capabilities {
   catalogs: Catalog[];
   meta: MetaResource[];
+  version?: string;
+  name?: string;
 }
 
 interface Provider {
   name: ProviderName;
+  slot: ProviderSlot;
   manifest: URL;
   watchlists: string;
+  allowAllWatchlists: boolean;
+  includeAioAnime: boolean;
 }
 
 const tokenPattern = /^[A-Za-z0-9_-]{43,128}$/;
 const pathPatterns = {
-  aio: /^\/stremio\/([A-Za-z0-9_-]{8,128})\/manifest\.json$/,
-  ani: /^\/([A-Za-z0-9_-]{8,128})\/manifest\.json$/,
+  aio: /^\/stremio\/([A-Za-z0-9._~%+-]{8,1200})(?:\/([A-Za-z0-9._~%+-]{4,1200}))?\/manifest\.json$/,
+  ani: /^\/([A-Za-z0-9._~%+-]{6,1024})\/manifest\.json$/,
 };
 const providerIds = {
   aio: ["aio-metadata", "com.aio.metadata"],
@@ -66,19 +80,16 @@ const providerRules = {
   aio: { types: ["movie", "series"], prefixes: ["tt", "tmdb:", "tvdb:", "tvmaze:"] },
   ani: { types: ["movie", "series", "anime"], prefixes: ["kitsu:"] },
 };
-const aioCatalogIds = new Set([
-  "search.movie", "search.series", "tmdb.trending", "tmdb.top_rated", "tmdb.year", "tmdb.language",
-  "tmdb.top", "tmdb.airing_today", "tvdb.genres", "tvdb.trending",
-]);
-const aniCatalogIds = new Set([
-  "anisync_search", "anisync_schedule", "anisync_seasonal", "anisync_spotlight", "anisync_trending",
-  "anisync_top_airing", "anisync_highest_rated", "anisync_most_popular", "anisync_movies",
-]);
-const watchlistId = /^(?:mal|anilist|simkl|combined)_(?:watching|planning|plan_to_watch|plantowatch|completed|on_hold|onhold|hold|paused|dropped|repeating)$/;
-const responseLimits = { manifest: 192 * 1024, catalog: 512 * 1024, meta: 2 * 1024 * 1024 };
+const excludedAioCatalogs = /^(?:aiom\.error\.|trakt\.upnext$|upnext_|unwatched_|mdblist_upnext_|pmdb_resume_|simkl_upnext_)/i;
+const watchlistId = /^(?:mal|anilist|simkl|combined)_(?:watching|planning|plan_to_watch|plantowatch|completed|on_hold|onhold|hold|paused|dropped|repeating)$/i;
+const allowedExtras = new Set(["search", "skip", "genre", "similar", "calendarVideosIds"]);
+const reservedTlds = /\.(?:local|localhost|internal|home|lan|arpa|localdomain|corp|intranet|private|onion|i2p|test|invalid|example)$/i;
+const ipv4Pattern = /^(?:\d{1,3}\.){3}\d{1,3}$|^0x[0-9a-f]+$|^\d+$/i;
+const responseLimits = { manifest: 256 * 1024, catalog: 512 * 1024, meta: 2 * 1024 * 1024 };
 const capabilityTTL = 60_000;
 const emptyMeta = { meta: {} };
 const emptyCatalog = { metas: [] };
+const textEncoder = new TextEncoder();
 
 class UpstreamError extends Error {
   readonly reason: Reason;
@@ -93,48 +104,163 @@ class UpstreamError extends Error {
   }
 }
 
-function json(body: unknown, status = 200, headers = {}) {
+function protocolHeaders(extra: Record<string, string> = {}) {
+  return {
+    "access-control-allow-origin": "*",
+    "cache-control": "private, no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    ...extra,
+  };
+}
+
+function apiHeaders(extra: Record<string, string> = {}) {
+  return {
+    "cache-control": "private, no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    ...extra,
+  };
+}
+
+function json(body: unknown, status = 200, headers: Record<string, string> = {}, isApi = false) {
   return Response.json(body, {
     status,
-    headers: {
-      "access-control-allow-origin": "*",
-      "cache-control": "private, no-store",
-      "referrer-policy": "no-referrer",
-      "x-content-type-options": "nosniff",
-      ...headers,
-    },
+    headers: isApi ? apiHeaders(headers) : protocolHeaders(headers),
   });
 }
 
-function authenticated(received: string, token: string | undefined) {
-  if (!token || !tokenPattern.test(token) || received.length !== token.length) return false;
+function finishHead(response: Response, method: string): Response {
+  if (method !== "HEAD") return response;
+  return new Response(null, { status: response.status, headers: response.headers });
+}
+
+async function authenticated(received: string, token: string | undefined): Promise<boolean> {
+  if (!token || !tokenPattern.test(token) || !tokenPattern.test(received)) return false;
+  const [receivedDigest, tokenDigest] = await Promise.all([
+    crypto.subtle.digest("SHA-256", textEncoder.encode(received)),
+    crypto.subtle.digest("SHA-256", textEncoder.encode(token)),
+  ]);
+  const subtle = crypto.subtle as SubtleCrypto & { timingSafeEqual?: (a: BufferSource, b: BufferSource) => boolean };
+  if (typeof subtle.timingSafeEqual === "function") {
+    return subtle.timingSafeEqual(receivedDigest, tokenDigest);
+  }
+  const a = new Uint8Array(receivedDigest);
+  const b = new Uint8Array(tokenDigest);
   let mismatch = 0;
-  for (let index = 0; index < token.length; index++) mismatch |= token.charCodeAt(index) ^ received.charCodeAt(index);
+  for (let i = 0; i < a.length; i++) mismatch |= a[i] ^ b[i];
   return mismatch === 0;
 }
 
-function configuredProvider(name: ProviderName, env: Env): Provider | undefined {
+function isAllowedOrigin(url: URL, allowed: string | undefined, strictAllowlist: boolean, selfOrigin?: string): boolean {
+  if (selfOrigin && url.origin === selfOrigin) return false;
+  if (/^\/(?:u[12]\.|api\/)/.test(url.pathname)) return false;
+  const trimmed = allowed?.trim() ?? "";
+  if (strictAllowlist) {
+    return Boolean(trimmed) && trimmed.split(",").some((origin) => origin.trim() === url.origin);
+  }
+  if (trimmed && trimmed !== "*") {
+    return trimmed.split(",").some((origin) => origin.trim() === url.origin);
+  }
+  if (ipv4Pattern.test(url.hostname) || url.hostname.includes(":") || reservedTlds.test(url.hostname)) return false;
+  return true;
+}
+
+function providerFor(
+  name: ProviderName,
+  candidate?: string,
+  allowed?: string,
+  options: {
+    watchlists?: string;
+    allowAllWatchlists?: boolean;
+    includeAioAnime?: boolean;
+    slot?: ProviderSlot;
+    strictAllowlist?: boolean;
+    selfOrigin?: string;
+  } = {},
+): Provider | undefined {
+  const input = candidate?.trim().replace(/^stremio:\/\//i, "https://");
+  const url = input && input.length <= 1536 && !/[\s\\]/.test(input) ? URL.parse(input) : null;
+  if (!url || url.protocol !== "https:" || url.port || url.username || url.password || url.search || url.hash ||
+      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}$/i.test(url.hostname) ||
+      !isAllowedOrigin(url, allowed, Boolean(options.strictAllowlist), options.selfOrigin) ||
+      url.pathname.includes("..") || !pathPatterns[name].test(url.pathname)) {
+    return undefined;
+  }
+  return {
+    name,
+    slot: options.slot ?? name,
+    manifest: url,
+    watchlists: options.watchlists ?? "",
+    allowAllWatchlists: Boolean(options.allowAllWatchlists),
+    includeAioAnime: Boolean(options.includeAioAnime),
+  };
+}
+
+function configuredProvider(name: ProviderName, env: GatewayEnv): Provider | undefined {
   const [candidate, allowed] = name === "aio"
     ? [env.AIOMETADATA_MANIFEST_URL, env.AIOMETADATA_ORIGIN]
     : [env.ANISYNC_MANIFEST_URL, env.ANISYNC_ORIGIN];
-  const url = candidate ? URL.parse(candidate) : null;
-  if (!url || url.protocol !== "https:" || url.origin !== allowed || url.port ||
-      url.username || url.password || url.search || url.hash ||
-      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}$/.test(url.hostname) ||
-      /\.(?:local|localhost|internal|home|lan)$/.test(url.hostname) ||
-      !pathPatterns[name].test(url.pathname)) return;
-  return { name, manifest: url, watchlists: name === "ani" ? (env.ANISYNC_WATCHLIST_CATALOGS ?? "") : "" };
+  return providerFor(name, candidate, allowed, {
+    watchlists: name === "ani" ? env.ANISYNC_WATCHLIST_CATALOGS : "",
+    strictAllowlist: true,
+  });
+}
+
+function configuredBackupProvider(env: GatewayEnv): Provider | undefined {
+  return providerFor("aio", env.AIOMETADATA_BACKUP_MANIFEST_URL, env.AIOMETADATA_ORIGIN, {
+    slot: "backup",
+    strictAllowlist: false,
+  });
+}
+
+function publicProviders(links: InstallLinks, env: GatewayEnv, prefs?: InstallPrefs, selfOrigin?: string) {
+  return {
+    primary: providerFor("aio", links.primary, env.PUBLIC_AIO_ORIGINS, {
+      includeAioAnime: Boolean(prefs?.aioAnime),
+      selfOrigin,
+    }),
+    backup: providerFor("aio", links.backup, env.PUBLIC_AIO_ORIGINS, {
+      slot: "backup",
+      selfOrigin,
+    }),
+    anime: providerFor("ani", links.anime, env.PUBLIC_ANI_ORIGINS, {
+      allowAllWatchlists: Boolean(prefs?.watchlists),
+      selfOrigin,
+    }),
+  };
+}
+
+function protectedValues(token: string, sources: (Provider | undefined)[]) {
+  return [token, ...sources.flatMap((source) => {
+    const parts = source?.manifest.pathname.split("/").filter(Boolean) ?? [];
+    if (parts.length < 2) return [];
+    const values = parts.slice(source?.name === "aio" ? 1 : 0, -1).filter((part) => part.length >= 6);
+    return values;
+  })];
+}
+
+function supportsMeta(model: Capabilities, type: string, id: string) {
+  return model.meta.some((entry) => entry.types.includes(type) && entry.idPrefixes.some((prefix) => id.startsWith(prefix)));
 }
 
 function catalogEntry(value: unknown, provider: Provider, safe: Safe): Catalog | undefined {
   const row = object(value);
   if (!row || typeof row.id !== "string" || typeof row.type !== "string" ||
-      !text(row.name, safe) || !row.name.trim()) return;
-  const allowed = provider.name === "aio"
-    ? (row.type === "series" || row.type === "movie") && aioCatalogIds.has(row.id)
-    : row.type === "anime" && (aniCatalogIds.has(row.id) ||
-      (watchlistId.test(row.id) && provider.watchlists.split(",").some((id) => id.trim() === row.id)));
+      !text(row.name, safe) || !row.name.trim() || row.id.length > 120) return;
+
+  let isWatchlist = false;
+  let allowed = false;
+  if (provider.name === "aio") {
+    if (excludedAioCatalogs.test(row.id)) return;
+    allowed = row.type === "movie" || row.type === "series" || (provider.includeAioAnime && row.type === "anime");
+  } else {
+    isWatchlist = watchlistId.test(row.id);
+    allowed = row.type === "anime" && (!isWatchlist || provider.allowAllWatchlists ||
+      provider.watchlists.split(",").some((id) => id.trim() === row.id));
+  }
   if (!allowed) return;
+
   const extra: CatalogExtra[] = [];
   const supported = Array.isArray(row.extraSupported) ? row.extraSupported : [];
   const required = Array.isArray(row.extraRequired) ? row.extraRequired : [];
@@ -142,7 +268,7 @@ function catalogEntry(value: unknown, provider: Provider, safe: Safe): Catalog |
     ? row.extra : [...new Set([...supported, ...required])].map((name) => ({ name }));
   for (const declaration of declarations) {
     const field = object(declaration);
-    if (!field || typeof field.name !== "string" || !["search", "skip", "genre"].includes(field.name) ||
+    if (!field || typeof field.name !== "string" || !allowedExtras.has(field.name) ||
         extra.some((known) => known.name === field.name)) return;
     const input: CatalogExtra = { name: field.name };
     if (typeof field.isRequired === "boolean") input.isRequired = field.isRequired;
@@ -155,11 +281,16 @@ function catalogEntry(value: unknown, provider: Provider, safe: Safe): Catalog |
   }
   if (required.some((name) => !extra.some((field) => field.name === name))) return;
   return {
-    id: `${provider.name}.${row.type}.${row.id}`, upstreamId: row.id, type: row.type, name: row.name, extra,
+    id: `${provider.name}.${row.type}.${row.id}`,
+    upstreamId: row.id,
+    type: row.type,
+    name: row.name,
+    extra,
     ...(Array.isArray(row.extraSupported) && { extraSupported: extra.map(({ name }) => name) }),
     ...(Array.isArray(row.extraRequired) && { extraRequired: extra.filter((field) => field.isRequired).map(({ name }) => name) }),
     ...(typeof row.showInHome === "boolean" && { showInHome: row.showInHome }),
     ...(typeof row.posterShape === "string" && ["poster", "landscape", "square"].includes(row.posterShape) && { posterShape: row.posterShape }),
+    ...(isWatchlist && { watchlist: true }),
   };
 }
 
@@ -190,32 +321,97 @@ function capabilities(payload: ObjectValue, provider: Provider, safe: Safe): Cap
     }
   }
   if (!meta.length && !catalogs.size) throw new UpstreamError("capabilities");
-  return { catalogs: Array.from(catalogs.values()), meta };
+  return {
+    catalogs: Array.from(catalogs.values()),
+    meta,
+    ...(typeof payload.version === "string" && payload.version.length <= 24 && { version: payload.version }),
+    ...(typeof payload.name === "string" && text(payload.name, safe) && payload.name.length <= 64 && { name: payload.name }),
+  };
 }
 
-function validExtras(raw: string, declared: CatalogExtra[]) {
-  const seen = new Set<string>();
+function hasControlChars(value: string) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) return true;
+  }
+  return false;
+}
+
+function parseExtras(raw: string, declared: CatalogExtra[]): Map<string, string> | undefined {
+  const parsed = new Map<string, string>();
   if (raw) {
     for (const pair of raw.split("&")) {
       const equals = pair.indexOf("=");
-      if (equals < 1) return false;
+      if (equals < 1) return undefined;
       const name = pair.slice(0, equals);
       const value = decode(pair.slice(equals + 1));
-      if (!declared.some((field) => field.name === name) || seen.has(name) ||
-          value === undefined || !value.trim() || value.length > 256 ||
-          Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) return false;
-      if (name === "skip" && !/^[0-9]{1,6}$/.test(value)) return false;
-      seen.add(name);
+      if (!declared.some((field) => field.name === name) || parsed.has(name) ||
+          value === undefined || !value.trim() || value.length > 512 || hasControlChars(value)) return undefined;
+      if (name === "skip" && !/^[0-9]{1,6}$/.test(value)) return undefined;
+      if (name === "similar" && !titleId(value)) return undefined;
+      if (name === "calendarVideosIds" && !value.split(",").every((item) => titleId(item))) return undefined;
+      parsed.set(name, value);
     }
   }
-  return declared.every(({ name, isRequired }) => !isRequired || seen.has(name));
+  if (!declared.every(({ name, isRequired }) => !isRequired || parsed.has(name))) return undefined;
+  return parsed;
+}
+
+function normalizeTitleForSearch(value: string): string {
+  return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+
+function refineCatalogMetas(metas: ObjectValue[], searchQuery?: string, hasSkip = false, rank = false): ObjectValue[] {
+  const unique: ObjectValue[] = [];
+  const seen = new Set<string>();
+  for (const item of metas) {
+    const key = `${String(item.type)}:${String(item.id)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  if (!rank || !searchQuery || hasSkip || unique.length <= 1) return unique;
+  const query = normalizeTitleForSearch(searchQuery);
+  if (!query) return unique;
+  const words = query.split(" ");
+  const score = (name: string) => {
+    const norm = normalizeTitleForSearch(name);
+    if (norm === query) return 4;
+    if (norm.startsWith(query + " ") || norm.startsWith(query)) return 3;
+    if (words.every((w) => norm.includes(w))) return 2;
+    if (norm.includes(query)) return 1;
+    return 0;
+  };
+  return unique
+    .map((item, index) => ({ item, index, s: score(typeof item.name === "string" ? item.name : "") }))
+    .sort((a, b) => b.s - a.s || a.index - b.index)
+    .map((entry) => entry.item);
+}
+
+function applyCatalogPrefs(catalogs: Catalog[], prefs?: InstallPrefs): Catalog[] {
+  if (!prefs) return catalogs.slice(0, 150);
+  const disabled = new Set(prefs.disabled ?? []);
+  const enabled = catalogs.filter((row) => !disabled.has(row.id));
+  const orderMap = new Map((prefs.order ?? []).map((id, idx) => [id, idx]));
+  const ordered = orderMap.size
+    ? [...enabled].sort((a, b) => {
+        const ai = orderMap.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+        const bi = orderMap.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+        return ai - bi;
+      })
+    : enabled;
+  return ordered.slice(0, 150).map((row) => {
+    const customName = prefs.labels?.[row.id];
+    const { watchlist: _watchlist, ...publicRow } = row;
+    return customName ? { ...publicRow, name: customName } : publicRow;
+  });
 }
 
 async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Resource) {
-  const signal = AbortSignal.timeout(resource === "manifest" ? 3_500 : 5_000);
+  const signal = AbortSignal.timeout(resource === "manifest" ? 7_500 : 8_000);
   const response = await fetchUpstream(url, {
     redirect: "manual",
-    credentials: "omit",
     cache: "no-store",
     headers: { accept: "application/json", "cache-control": "no-store" },
     signal,
@@ -229,17 +425,25 @@ async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Re
     }
     throw new UpstreamError("unavailable", 503);
   }
-  const maximum = responseLimits[resource];
-  if (Number(response.headers.get("content-length")) > maximum) {
-    await response.body?.cancel();
+  try {
+    return await readJsonBody(response, responseLimits[resource]);
+  } catch (error) {
+    if (signal.aborted) throw new UpstreamError("unavailable", 503);
+    throw error;
+  }
+}
+
+async function readJsonBody(message: Request | Response, maximum: number) {
+  if (Number(message.headers.get("content-length")) > maximum) {
+    await message.body?.cancel();
     throw new UpstreamError("oversize");
   }
-  if (!response.body || !/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
-    await response.body?.cancel();
+  if (!message.body || !/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(message.headers.get("content-type") ?? "")) {
+    await message.body?.cancel();
     throw new UpstreamError("invalid_payload");
   }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const reader = message.body.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
   let bytes = 0;
   let body = "";
   try {
@@ -256,7 +460,6 @@ async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Re
   } catch (error) {
     await reader.cancel().catch(() => undefined);
     if (error instanceof UpstreamError) throw error;
-    if (signal.aborted) throw new UpstreamError("unavailable", 503);
     throw new UpstreamError("invalid_payload");
   }
 }
@@ -269,25 +472,35 @@ function resourceUrl(provider: Provider, resource: Resource, type: string, id: s
 }
 
 interface CapabilityCache {
-  key: string;
   expires: number;
   model: Capabilities;
+}
+
+function installScope(tenant: string, prefs?: InstallPrefs) {
+  return `${tenant}:${Number(Boolean(prefs?.watchlists))}:${Number(Boolean(prefs?.aioAnime))}`;
 }
 
 export function createGateway(
   fetchUpstream: UpstreamFetch = (url, init) => fetch(url, init),
   diagnostic: (event: Diagnostic) => void = (event) => console.warn("unifiedmeta", event),
 ) {
-  // One private slot per upstream. Cache capability projections only, with no response bytes or title data.
-  const cache: Partial<Record<ProviderName, CapabilityCache>> = {};
+  const cache = new Map<string, CapabilityCache>();
 
-  async function getCapabilities(provider: Provider, safe: Safe, secrets: readonly string[]) {
-    const key = JSON.stringify([provider.manifest.href, provider.watchlists, secrets]);
-    const current = cache[provider.name];
-    if (current?.key === key && current.expires > Date.now()) return current.model;
+  function remember(key: string, model: Capabilities) {
+    if (cache.size >= 64 && !cache.has(key)) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+    cache.set(key, { model, expires: Date.now() + capabilityTTL });
+  }
+
+  async function getCapabilities(provider: Provider, safe: Safe, scope: string) {
+    const key = scope + ":" + provider.slot;
+    const current = cache.get(key);
+    if (current && current.expires > Date.now()) return current.model;
     try {
       const model = capabilities(await readUpstream(fetchUpstream, provider.manifest, "manifest"), provider, safe);
-      cache[provider.name] = { key, expires: Date.now() + capabilityTTL, model };
+      remember(key, model);
       return model;
     } catch (error) {
       diagnostic({ provider: provider.name, resource: "manifest", reason: error instanceof UpstreamError ? error.reason : "unavailable" });
@@ -295,96 +508,359 @@ export function createGateway(
     }
   }
 
-  return {
-    async fetch(request: Request, env: Env) {
-      const url = new URL(request.url);
-      const [key, ...segments] = url.pathname.slice(1).split("/");
-      if (!authenticated(key, env.INSTALL_TOKEN)) return json({}, 404);
-      if (request.method !== "GET") return json({}, 405, { allow: "GET" });
-      if (url.search || url.pathname.length > 2200 || !url.pathname.endsWith(".json")) return json({}, 400);
-      const secrets = [key];
-      for (const name of ["aio", "ani"] as const) {
-        const raw = name === "aio" ? env.AIOMETADATA_MANIFEST_URL : env.ANISYNC_MANIFEST_URL;
-        const profile = raw && URL.parse(raw)?.pathname.split("/").at(-2);
-        if (profile && profile.length >= 8) secrets.push(profile);
+  async function verifyThreeLinks(request: Request, url: URL, env: GatewayEnv, parsePrefs = false) {
+    if (request.method !== "POST") {
+      return { ok: false as const, error: json({ error: "method_not_allowed" }, 405, { allow: "POST" }, true) };
+    }
+    if (request.headers.get("origin") !== url.origin || url.search) {
+      return { ok: false as const, error: json({ error: "invalid_origin" }, 403, {}, true) };
+    }
+    const keys = await setupKey(env.PUBLIC_SETUP_KEY);
+    if (!keys || !env.PUBLIC_SETUP_LIMIT) {
+      return { ok: false as const, error: json({ error: "setup_unavailable" }, 503, {}, true) };
+    }
+    try {
+      const { success } = await env.PUBLIC_SETUP_LIMIT.limit({ key: request.headers.get("cf-connecting-ip") ?? "local" });
+      if (!success) return { ok: false as const, error: json({ error: "setup_rate_limited" }, 429, { "retry-after": "60" }, true) };
+    } catch {
+      return { ok: false as const, error: json({ error: "setup_unavailable" }, 503, {}, true) };
+    }
+    let payload: ObjectValue;
+    try {
+      payload = await readJsonBody(request, setupBodyLimit);
+    } catch {
+      return { ok: false as const, error: json({ error: "invalid_setup" }, 400, {}, true) };
+    }
+    const links: InstallLinks = {
+      primary: typeof payload.primary === "string" ? payload.primary : "",
+      backup: typeof payload.backup === "string" ? payload.backup : "",
+      anime: typeof payload.anime === "string" ? payload.anime : "",
+    };
+    const prefs = parsePrefs ? normalizePrefs(payload.prefs) : undefined;
+    const effectivePrefs = parsePrefs ? prefs : { watchlists: true, aioAnime: true };
+    const providers = publicProviders(links, env, effectivePrefs, url.origin);
+    for (const field of ["primary", "backup", "anime"] as const) {
+      if (!providers[field]) return { ok: false as const, error: json({ error: "invalid_manifest_link", field }, 400, {}, true) };
+    }
+    const { primary, backup, anime } = providers;
+    if (!primary || !backup || !anime) return { ok: false as const, error: json({ error: "invalid_setup" }, 400, {}, true) };
+    if (primary.manifest.href === backup.manifest.href) {
+      return { ok: false as const, error: json({ error: "duplicate_backup", field: "backup" }, 400, {}, true) };
+    }
+    const safe = privacyFilter(protectedValues("", [primary, backup, anime]));
+    const checked = await Promise.all(([
+      ["primary", primary], ["backup", backup], ["anime", anime],
+    ] as const).map(async ([field, provider]) => {
+      try {
+        const raw = await readUpstream(fetchUpstream, provider.manifest, "manifest");
+        if (object(raw.behaviorHints)?.configurationRequired === true) throw new UpstreamError("capabilities");
+        const model = capabilities(raw, provider, safe);
+        const usable = field === "anime"
+          ? supportsMeta(model, "series", "kitsu:1")
+          : supportsMeta(model, "movie", "tt0000001");
+        if (!usable) throw new UpstreamError("capabilities");
+        return { ok: true as const, field, slot: provider.slot, model };
+      } catch (error) {
+        const reason = error instanceof UpstreamError ? error.reason : "unavailable";
+        diagnostic({ provider: provider.name, resource: "manifest", reason });
+        return { ok: false as const, field, reason };
       }
-      const safe = privacyFilter(secrets);
-      if (segments.length === 1 && segments[0] === "manifest.json") {
-        const inputs = (["aio", "ani"] as const).map((name) => configuredProvider(name, env));
-        const models = await Promise.all(inputs.map((provider) => provider && getCapabilities(provider, safe, secrets)));
-        const catalogs = models.flatMap((model) => model?.catalogs ?? []);
-        const meta = models.flatMap((model) => model?.meta ?? []);
-        if (!catalogs.length && !meta.length) return json({}, 503);
-        const types = [...new Set([...catalogs.map(({ type }) => type), ...meta.flatMap((entry) => entry.types)])];
-        return json({
-          id: "com.unifiedmeta.gateway", version: "0.1.0", name: "UnifiedMeta",
-          description: "Configured movie, TV and anime metadata catalogs",
-          resources: [...(catalogs.length ? ["catalog"] : []), ...meta],
-          types,
-          catalogs: catalogs.map(({ upstreamId: _upstreamId, ...row }) => row),
+    }));
+    const valid: { field: "primary" | "backup" | "anime"; slot: ProviderSlot; model: Capabilities }[] = [];
+    for (const result of checked) {
+      if (!result.ok) {
+        const config = result.reason === "capabilities";
+        return {
+          ok: false as const,
+          error: json({ error: config ? "manifest_needs_configuration" : "manifest_unreachable", field: result.field }, config ? 422 : 502, {}, true),
+        };
+      }
+      valid.push({ field: result.field, slot: result.slot, model: result.model });
+    }
+    return { ok: true as const, keys, primary, backup, anime, prefs, checked: valid };
+  }
+
+  async function inspect(request: Request, url: URL, env: GatewayEnv): Promise<Response> {
+    const verified = await verifyThreeLinks(request, url, env, false);
+    if (!verified.ok) return verified.error;
+    const [primaryRes, backupRes, animeRes] = verified.checked;
+    const primaryCatalogs = primaryRes.model.catalogs.map((c) => ({
+      id: c.id, type: c.type, name: c.name, provider: "primary" as const,
+      recommended: c.type !== "anime",
+    }));
+    const animeCatalogs = animeRes.model.catalogs.map((c) => ({
+      id: c.id, type: c.type, name: c.name, provider: "anime" as const,
+      watchlist: Boolean(c.watchlist),
+      recommended: !c.watchlist,
+    }));
+    return json({
+      providers: {
+        primary: { version: primaryRes.model.version ?? null, catalogs: primaryRes.model.catalogs.length },
+        backup: { version: backupRes.model.version ?? null, catalogs: backupRes.model.catalogs.length, movieFallback: true },
+        anime: { version: animeRes.model.version ?? null, catalogs: animeRes.model.catalogs.length },
+      },
+      catalogs: [...primaryCatalogs, ...animeCatalogs],
+    }, 200, {}, true);
+  }
+
+  async function setup(request: Request, url: URL, env: GatewayEnv): Promise<Response> {
+    const verified = await verifyThreeLinks(request, url, env, true);
+    if (!verified.ok) return verified.error;
+    const { keys, primary, backup, anime, prefs, checked } = verified;
+    const { install, token } = await newInstall({
+      primary: primary.manifest.href, backup: backup.manifest.href, anime: anime.manifest.href,
+    }, keys, prefs);
+    const scope = installScope(install.tenant, prefs);
+    for (const result of checked) {
+      remember(scope + ":" + result.slot, result.model);
+    }
+    const activeCatalogs = applyCatalogPrefs([
+      ...checked[0].model.catalogs,
+      ...checked[2].model.catalogs,
+    ], prefs);
+    return json({
+      manifestPath: `/${token}/manifest.json`,
+      expires: install.expires,
+      summary: {
+        totalCatalogs: activeCatalogs.length,
+        primaryVersion: checked[0].model.version ?? null,
+        backupVersion: checked[1].model.version ?? null,
+        animeVersion: checked[2].model.version ?? null,
+      },
+    }, 201, {}, true);
+  }
+
+  async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe) {
+    const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta");
+    const candidate = object(payload.meta);
+    if (candidate && !Object.keys(candidate).length) return emptyMeta;
+    const meta = titleEntry(candidate, safe, true);
+    const compatible = meta?.type === type || (type === "anime" && (meta?.type === "series" || meta?.type === "movie"));
+    if (!meta || !compatible || !matchesRequestedId(meta, id)) throw new UpstreamError("invalid_payload");
+    return { meta };
+  }
+
+  async function fetchCatalogPage(
+    provider: Provider,
+    type: string,
+    upstreamId: string,
+    extra: string,
+    parsedExtras: Map<string, string>,
+    safe: Safe,
+    searchRank: boolean,
+  ) {
+    const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
+    const payload = await readUpstream(fetchUpstream, upstream, "catalog");
+    if (!Array.isArray(payload.metas)) throw new UpstreamError("invalid_payload");
+    const metas: ObjectValue[] = [];
+    for (const candidate of payload.metas) {
+      const meta = titleEntry(candidate, safe, false);
+      if (!meta || (type !== "anime" && meta.type !== type)) throw new UpstreamError("invalid_payload");
+      metas.push(meta);
+    }
+    return refineCatalogMetas(metas, parsedExtras.get("search"), parsedExtras.has("skip"), searchRank);
+  }
+
+  return {
+    async fetch(request: Request, env: GatewayEnv) {
+      const url = new URL(request.url);
+      if (url.pathname === "/api/health") {
+        if (request.method !== "GET" && request.method !== "HEAD") {
+          return finishHead(json({ error: "method_not_allowed" }, 405, { allow: "GET, HEAD" }, true), request.method);
+        }
+        const setupReady = Boolean(await setupKey(env.PUBLIC_SETUP_KEY));
+        return finishHead(json({ ok: true, setupReady, version: "0.1.0" }, 200, {}, true), request.method);
+      }
+      if (url.pathname === "/api/inspect") return inspect(request, url, env);
+      if (url.pathname === "/api/setup") return setup(request, url, env);
+
+      if (url.pathname.length > 4100) return json({}, 400);
+      const [key, ...segments] = url.pathname.slice(1).split("/");
+      const keys = (key.startsWith("u1.") || key.startsWith("u2.")) ? await setupKey(env.PUBLIC_SETUP_KEY) : undefined;
+      const install = keys ? await openInstall(key, keys) : undefined;
+      if (!install && !(await authenticated(key, env.INSTALL_TOKEN))) return json({}, 404);
+
+      if (request.method === "OPTIONS") {
+        return new Response(null, {
+          status: 204,
+          headers: protocolHeaders({
+            "access-control-allow-methods": "GET, HEAD, OPTIONS",
+            "access-control-allow-headers": "Content-Type",
+            "access-control-max-age": "86400",
+          }),
         });
+      }
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return json({}, 405, { allow: "GET, HEAD, OPTIONS" });
+      }
+      if (url.search || !url.pathname.endsWith(".json")) return finishHead(json({}, 400), request.method);
+
+      if (install && env.PUBLIC_INSTALL_LIMIT) {
+        try {
+          if (!(await env.PUBLIC_INSTALL_LIMIT.limit({ key: install.tenant })).success) {
+            return finishHead(json({}, 429, { "retry-after": "60" }), request.method);
+          }
+        } catch {
+          return finishHead(json({}, 503), request.method);
+        }
+      }
+
+      const { primary, backup, anime } = install
+        ? publicProviders(install, env, install.prefs)
+        : {
+            primary: configuredProvider("aio", env),
+            backup: configuredBackupProvider(env),
+            anime: configuredProvider("ani", env),
+          };
+      const scope = install
+        ? installScope(install.tenant, install.prefs)
+        : JSON.stringify([key, primary?.manifest.href, anime?.manifest.href, anime?.watchlists]);
+      const safe = privacyFilter(protectedValues(key, [primary, backup, anime]));
+      const searchRank = Boolean(install?.prefs?.searchRank);
+
+      if (segments.length === 1 && segments[0] === "manifest.json") {
+        const models = await Promise.all([primary, anime].map((provider) => provider && getCapabilities(provider, safe, scope)));
+        let catalogs = models.flatMap((model) => model?.catalogs ?? []);
+        const meta = models.flatMap((model) => model?.meta ?? []);
+        if (!models[0] && primary && backup) {
+          const standby = await getCapabilities(backup, safe, scope);
+          if (standby) {
+            const backupMovieCatalogs = standby.catalogs.filter((row) => row.type === "movie");
+            catalogs = [...backupMovieCatalogs, ...catalogs];
+            const moviePrefixes = ["tt", "tmdb:"].filter((prefix) => supportsMeta(standby, "movie", `${prefix}1`));
+            if (moviePrefixes.length) {
+              meta.unshift({ name: "meta", types: ["movie"], idPrefixes: moviePrefixes });
+            }
+          }
+        }
+        const finalCatalogs = applyCatalogPrefs(catalogs, install?.prefs);
+        if (!finalCatalogs.length && !meta.length) return finishHead(json({}, 503), request.method);
+        const types = [...new Set([...finalCatalogs.map(({ type }) => type), ...meta.flatMap((entry) => entry.types)])];
+        return finishHead(json({
+          id: "com.unifiedmeta.gateway",
+          version: "0.1.0",
+          name: "UnifiedMeta",
+          description: "Configured movie, TV and anime metadata catalogs",
+          resources: [...(finalCatalogs.length ? ["catalog"] : []), ...meta],
+          types,
+          catalogs: finalCatalogs.map(({ upstreamId: _upstreamId, watchlist: _watchlist, ...row }) => row),
+        }), request.method);
       }
 
       const [resource, type, rawId, rawExtra] = segments;
-      if (resource !== "meta" && resource !== "catalog") return json({}, 404);
+      if (resource !== "meta" && resource !== "catalog") return finishHead(json({}, 404), request.method);
       const empty = resource === "meta" ? emptyMeta : emptyCatalog;
-      if (segments.length !== 3 && !(resource === "catalog" && segments.length === 4)) return json(empty, 400);
+      if (segments.length !== 3 && !(resource === "catalog" && segments.length === 4)) {
+        return finishHead(json(empty, 400), request.method);
+      }
       const id = decode(rawExtra === undefined ? rawId.slice(0, -5) : rawId);
-      if (!id || !safe(id) || !["movie", "series", "anime"].includes(type)) return json(empty, 400);
+      if (!id || !safe(id) || !["movie", "series", "anime"].includes(type)) {
+        return finishHead(json(empty, 400), request.method);
+      }
+
       let providerName: ProviderName;
       if (resource === "meta") {
-        if (!titleId(id)) return json(empty, 400);
+        if (!titleId(id)) return finishHead(json(empty, 400), request.method);
         providerName = id.startsWith("kitsu:") ? "ani" : "aio";
       } else if (id.startsWith(`aio.${type}.`)) providerName = "aio";
       else if (id.startsWith(`ani.${type}.`)) providerName = "ani";
-      else return json(empty, 404);
+      else return finishHead(json(empty, 404), request.method);
 
-      const provider = configuredProvider(providerName, env);
+      const provider = providerName === "aio" ? primary : anime;
       if (!provider) {
         diagnostic({ provider: providerName, resource, reason: "configuration" });
-        return json(empty, 503);
+        return finishHead(json(empty, 503), request.method);
       }
-      const model = await getCapabilities(provider, safe, secrets);
-      if (!model) return json(empty, 503);
+      const model = await getCapabilities(provider, safe, scope);
 
-      let upstream: URL;
       if (resource === "meta") {
-        if (!model.meta.some((entry) => entry.types.includes(type) && entry.idPrefixes.some((prefix) => id.startsWith(prefix)))) {
-          return json(empty, 404);
+        const fallback = backup && providerName === "aio" && type === "movie" && (id.startsWith("tt") || id.startsWith("tmdb:"))
+          ? backup : undefined;
+        let failure = new UpstreamError("unavailable", 503);
+        let missed = false;
+        if (model && supportsMeta(model, type, id)) {
+          try {
+            const data = await fetchMeta(provider, type, id, safe);
+            if (data !== emptyMeta || !fallback) return finishHead(json(data), request.method);
+            missed = true;
+          } catch (error) {
+            if (error instanceof UpstreamError) failure = error;
+            diagnostic({ provider: providerName, resource, reason: failure.reason });
+          }
+        } else if (model) {
+          return finishHead(json(empty, 404), request.method);
         }
-        upstream = resourceUrl(provider, resource, type, id);
-      } else {
-        const row = model.catalogs.find((entry) => entry.id === id && entry.type === type);
-        if (!row) return json(empty, 404);
-        const extra = rawExtra?.slice(0, -5) ?? "";
-        if (!safe(extra) || !validExtras(extra, row.extra)) return json(empty, 400);
-        upstream = resourceUrl(provider, resource, type, row.upstreamId, extra);
+        if (fallback) {
+          const standby = await getCapabilities(fallback, safe, scope);
+          if (standby && supportsMeta(standby, type, id)) {
+            try {
+              const data = await fetchMeta(fallback, type, id, safe);
+              if (data !== emptyMeta) {
+                const fallbackMeta = object(data.meta);
+                if (!fallbackMeta) throw new UpstreamError("invalid_payload");
+                if ("videos" in fallbackMeta && (!Array.isArray(fallbackMeta.videos) ||
+                    fallbackMeta.videos.length > 1 ||
+                    fallbackMeta.videos.some((video) => {
+                      const vid = object(video)?.id;
+                      return typeof vid !== "string" || (vid !== id && vid !== fallbackMeta.id);
+                    }))) {
+                  throw new UpstreamError("invalid_payload");
+                }
+                return finishHead(json(data), request.method);
+              }
+            } catch {
+              diagnostic({ provider: fallback.name, resource, reason: "unavailable" });
+            }
+          }
+        }
+        return finishHead(
+          json(empty, missed ? 200 : failure.status, failure.retryAfter ? { "retry-after": failure.retryAfter } : {}),
+          request.method,
+        );
       }
-      try {
-        const payload = await readUpstream(fetchUpstream, upstream, resource);
-        if (resource === "meta") {
-          const candidate = object(payload.meta);
-          if (candidate && !Object.keys(candidate).length) return json(empty);
-          const meta = titleEntry(candidate, safe, true);
-          const compatible = meta?.type === type || (type === "anime" && (meta?.type === "series" || meta?.type === "movie"));
-          if (!meta || meta.id !== id || !compatible) throw new UpstreamError("invalid_payload");
-          return json({ meta });
+
+      const activeModel = model ?? (providerName === "aio" && type === "movie" && backup ? await getCapabilities(backup, safe, scope) : undefined);
+      if (!activeModel) return finishHead(json(empty, 503), request.method);
+      const row = activeModel.catalogs.find((entry) => entry.id === id && entry.type === type);
+      if (!row) return finishHead(json(empty, 404), request.method);
+      const extra = rawExtra?.slice(0, -5) ?? "";
+      if (!safe(extra)) return finishHead(json(empty, 400), request.method);
+      const parsedExtras = parseExtras(extra, row.extra);
+      if (!parsedExtras) return finishHead(json(empty, 400), request.method);
+
+      let failure = new UpstreamError("unavailable", 503);
+      if (model) {
+        const primaryRow = model.catalogs.find((entry) => entry.id === id && entry.type === type);
+        if (primaryRow) {
+          try {
+            const metas = await fetchCatalogPage(provider, type, primaryRow.upstreamId, extra, parsedExtras, safe, searchRank);
+            return finishHead(json({ metas }), request.method);
+          } catch (error) {
+            if (error instanceof UpstreamError) failure = error;
+            diagnostic({ provider: providerName, resource, reason: failure.reason });
+          }
         }
-        if (!Array.isArray(payload.metas)) throw new UpstreamError("invalid_payload");
-        const metas: ObjectValue[] = [];
-        for (const candidate of payload.metas) {
-          const meta = titleEntry(candidate, safe, false);
-          if (!meta || (type !== "anime" && meta.type !== type)) throw new UpstreamError("invalid_payload");
-          metas.push(meta);
-        }
-        return json({ metas });
-      } catch (error) {
-        const failure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
-        diagnostic({ provider: providerName, resource, reason: failure.reason });
-        return json(empty, failure.status, failure.retryAfter ? { "retry-after": failure.retryAfter } : {});
       }
+
+      if (backup && providerName === "aio" && type === "movie") {
+        const standby = await getCapabilities(backup, safe, scope);
+        const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === "movie");
+        if (backupRow && parseExtras(extra, backupRow.extra)) {
+          try {
+            const metas = await fetchCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, searchRank);
+            return finishHead(json({ metas }), request.method);
+          } catch (error) {
+            const backupFailure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
+            diagnostic({ provider: backup.name, resource, reason: backupFailure.reason });
+          }
+        }
+      }
+      return finishHead(
+        json(empty, failure.status, failure.retryAfter ? { "retry-after": failure.retryAfter } : {}),
+        request.method,
+      );
     },
-  };
+  } satisfies ExportedHandler<GatewayEnv>;
 }
 
 export default createGateway();
