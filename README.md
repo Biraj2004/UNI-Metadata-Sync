@@ -54,7 +54,7 @@
 
 ---
 
-> **Important Pre-Configuration Notice:** UnifiedMeta **does not configure** AIOMetadata or AniSync manifests for you, supply third-party metadata API keys, or configure upstream providers. Configure your **Primary AIOMetadata**, a **different Backup AIOMetadata**, and **AniSync** instances on their own dashboards first, then bring their generated `manifest.json` links to UnifiedMeta.
+> **Important Pre-Configuration Notice:** UnifiedMeta **does not configure** AIOMetadata or AniSync manifests for you, supply third-party metadata API keys, or configure upstream providers. Configure your **Primary AIOMetadata**, an **identically configured Backup AIOMetadata** (same catalogs, metadata providers, ID prefixes, and settings on a different URL so there is zero ID mismatch on failover), and **AniSync** instances on their own dashboards first, then bring their generated `manifest.json` links to UnifiedMeta.
 
 ## Hosted Instance
 
