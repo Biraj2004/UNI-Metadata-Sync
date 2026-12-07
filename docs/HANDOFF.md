@@ -15,5 +15,5 @@ Updated 7 December 2026.
 
 - Consolidated onto `main` only (no feature branches remaining).
 - CI workflow at [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), `.dev.vars.example`, and Cloudflare Free deployment instructions in [`README.md`](../README.md) and [`config/README.md`](../config/README.md).
-- Deployed live on Cloudflare Workers Free at `https://uni-metadata-sync.newkid.workers.dev/` (`GET /`, `/site.webmanifest`, `/brand-mark.svg`, and `/api/health` return `200` with strict CSP; `/api/health` currently reports `setupReady: false` until `PUBLIC_SETUP_KEY` is saved as a Runtime Secret in Cloudflare Dashboard).
-- **Next user step:** Add `PUBLIC_SETUP_KEY` (`Type: Secret`, 64-char hex key) in Cloudflare Dashboard **Workers & Pages -> your Worker -> Settings -> Variables and Secrets**, verify `https://uni-metadata-sync.newkid.workers.dev/api/health` reports `"setupReady":true`, then mint a `u2.` install URL and test with Stremio Desktop/Web and Nuvio clients.
+- Deployed live on Cloudflare Workers Free at `https://uni-metadata-sync.newkid.workers.dev/` (`GET /` `200` with strict CSP, `GET /api/health` `200` returning `{"ok":true,"setupReady":true,"version":"0.1.0"}`, and `POST /api/inspect` SSRF/rate-limit checks returning `400` on loopback inputs).
+- **Next user step:** Mint your encrypted `u2.` install URL on `https://uni-metadata-sync.newkid.workers.dev/` with your pre-configured manifests and verify it on physical Stremio Desktop/Web and Nuvio Mobile/TV clients (recording Worker CPU/p95 metrics after real traffic).
