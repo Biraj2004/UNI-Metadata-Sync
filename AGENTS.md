@@ -1,25 +1,25 @@
-# UnifiedMeta — repository instructions for Codex
+# UnifiedMeta — repository instructions
 
-## Mission
-Build one Stremio-compatible metadata addon for Stremio and Nuvio that reuses existing hosted AIOMetadata and AniSync. Aggregate their catalogs, route metadata requests, validate responses and correct confirmed gaps. Correct identity, seasons, arcs, episodes and artwork take priority over completeness and speed. This file supersedes all earlier planning packs.
+## Start here
 
-## Hard constraints
-- Host our application exclusively on Cloudflare Free. No paid plans, VM, VPS, Docker, Redis, paid APIs, external database, mandatory external compute or runtime AI. Existing hosted AIOMetadata and AniSync and free metadata/mapping services are allowed upstream dependencies; this is not fully independent self-hosting. Local development is allowed.
-- Do not implement watch progress, watch history, continue watching, playback, stream aggregation, tracker OAuth/sync/write-back, personalized badge generation, image processing or a new comprehensive metadata database. The clients and existing integrations own these responsibilities. Forward existing upstream watchlist catalogs and decorated poster URLs only when configured and safe; do not infer viewing state.
-- Reuse upstream responses, existing mapping datasets and compatible licensed utilities. Avoid modifications to upstream repositories. Check licenses, terms, attribution, API access and pinned versions before incorporating anything.
-- Preserve native public IDs and video IDs unless verified scope-aware mappings and actual client tests justify a change. Separate title identity, display order, episode identity and playback ID. Do not invent playback IDs or assume that a franchise ID uniquely identifies an arc. No guessed offsets or fuzzy episode matching. Unknown/conflicting mappings remain native or unresolved.
-- Preserve upstream catalog types, extras, pagination, sort and poster shape. Namespace gateway catalog IDs only, translating back to original IDs exactly. Advertise only genuinely implemented resources and types; do not expose a stream resource. Stable addon ID and stable installed identifiers.
-- Security: private single-user deployment initially. Store configured manifest URLs in Worker secrets and ignored local variables, never commit or log them. Do not accept arbitrary fetch destinations. Allowlist origins and path shapes, validate redirects, use bounded fetches and safe errors. Use a revocable high-entropy installation credential, separate configuration authorization, and redact secrets in logs and diagnostics. No shared caching of personalized or uncertain responses. See docs/SECURITY-AND-CACHE.md.
-- Start with TypeScript strict, native fetch or Hono, Workers Cache and secrets. Add D1 only when a concrete mapping/indexing requirement is proven; no additional infrastructure by default. Verify current official Cloudflare CLI guidance; use one CLI consistently (cf if supported, otherwise document Wrangler choice). No deployment or paid resource changes without explicit approval.
-- Keep CPU bounded. No full dataset downloads, per-item network fanout, bulk image checks or large in-memory indexes on hot paths. Measure Worker CPU and p95 latency, not just elapsed local time. Cache validated public data only. Degrade safely on free quota exhaustion.
-- Configuration UI: React/Vite static assets if needed; accessible responsive layout, minimal neutral palette, proper icons, no emojis, no decorative dashboard clutter. Only expose implemented controls.
+- Read [HANDOFF.md](docs/HANDOFF.md) and inspect the current tree, branch and remote before editing. Use the [implementation plan](docs/IMPLEMENTATION-PLAN.md) for scope, [architecture](docs/ARCHITECTURE.md) for current contracts and [compatibility report](docs/COMPATIBILITY-REPORT.md) for actual test evidence.
+- Read local `docs/PROJECT-CONTEXT.md` and `docs/PROJECT-SPEC.md` when present. The transferred context records requirements and user observations. Resolve historical status, assumptions and conflicts using the current source, tests, [Phase 0 research](docs/RESEARCH.md) and latest user instructions. Reuse completed research and verify the parts affected by a change.
+- `UNI-Metadata-Sync` is the development target. `NuvioWebEnhanced` is the localhost integration client and `nuvio-google-search` is a reference extension. Read their instructions when inspecting them. Use temporary local runtime and isolated client state for tests. Changes, commits and pushes in either reference repository require explicit authorization.
 
-## Workflow
-1. Read README.md and all docs. Execute Phase 0 first. Inspect actual upstream sources, manifests and client contracts, not just README claims. Pin source commits and licenses.
-2. Complete docs/RESEARCH.md using the supplied template. Document evidence, uncertainties and sanitized fixtures; reconcile plan with findings without expanding scope.
-3. Implement only the milestone requested, keep changes small and testable. No speculative scaffolding of later features.
-4. Run typecheck, lint, unit/integration tests and build once code exists. Record actual client tests separately; do not claim they passed if unavailable.
-5. Report changes, tests, blockers, trade-offs and next milestone. Preserve the existing working setup until the replacement passes both clients.
+## Product boundaries
 
-## Definition of correctness
-A missing field is preferable to a wrong one. A correct-looking metadata page is not proof of correct episode playback identity. Verify native/IMDb routes, scope, exact video IDs and client rendering separately. See docs/ACCEPTANCE-TESTS.md.
+- Maintain one Stremio-compatible manifest backed by the existing configured AIOMetadata and AniSync services. Expose only implemented metadata and catalog resources. Preserve catalog type, extras, order, pagination and safe artwork. Namespace catalog IDs only and translate them back exactly.
+- Prefer correct identity over completeness and speed. Keep title identity, display numbering, episode identity and video ID distinct. Retain native IDs and exact video IDs. Change mappings only with scope-specific, episode-level evidence and client validation. Preserve native data or return unavailable on ambiguity. Reuse compatible source and datasets after checking pinned versions, licenses, terms and attribution.
+- Existing clients and integrations own playback, streams, watch history, continue watching and tracking. Keep those systems, tracker OAuth/write-back, watch-state inference, image generation/processing and a comprehensive metadata database outside this project. Forward opted-in existing watchlist catalogs and decorated artwork only when safe.
+
+## Hosting and private data
+
+- Use one strict TypeScript Cloudflare Free Worker and the pinned `cf` workflow. No paid plans, VM/VPS, Docker, Redis, mandatory paid API or external compute/database owned by the project. Add infrastructure only for a demonstrated need and within Free limits. Deployment or resource provisioning requires explicit approval.
+- Use ignored `.dev.vars` or Worker secrets for configured manifest URLs and the revocable installation token. Keep configuration authorization separate if added. Enforce exact HTTPS origins and path shapes, bounded fetches and fail-closed redirect handling. Never expose or commit credentials, private addon URLs, raw private responses or credential-bearing artwork. Keep configured data out of shared caches.
+- Bound concurrency and payload sizes. Avoid hot-path bulk datasets, per-item network fanout and image probes. Measure Worker CPU and p95 latency before any production readiness claim. Record host quota failures separately from application and upstream errors.
+
+## Engineering and delivery
+
+1. Implement only the requested milestone. Keep code small, readable and tested. Use sanitized fixtures, run typecheck, lint, tests and build, and run applicable live upstream and client checks using [LOCAL-TESTING.md](docs/LOCAL-TESTING.md). Use isolated profiles and preserve the working installed setup. Record raw provider, gateway and client observations separately, with unavailable stock clients marked pending.
+2. Update [HANDOFF.md](docs/HANDOFF.md) after each meaningful milestone. Keep progress, limitations and the next task there, with detailed findings in the existing topical documents. Use `docs/ACCEPTANCE-TESTS.md` and `docs/MAPPING-RULES.md` when available locally.
+3. Inspect staged files for secrets and artifacts. Commit tested milestones separately with Conventional Commits and push only the requested primary branch to its configured remote. Verify the remote tip. Avoid force-pushes, automatic merges and automatic deployments.

@@ -1,3 +1,13 @@
-# Configuration inputs (planned)
+# Configuration inputs
 
-No actual configuration or credentials are included. Phase 1 should define and validate the minimal inputs, using Worker secrets for `AIOMETADATA_MANIFEST_URL`, `ANISYNC_MANIFEST_URL` and `INSTALL_TOKEN` (proposed names). Any configuration authorization secret must be separate. Use ignored local variables for development. Non-secret catalog preferences may be a local versioned config or later persisted if justified. Do not expose arbitrary upstream URL input to unauthenticated users.
+Set these values in the ignored `.dev.vars` file during development. Use Worker secrets for the same required bindings if deployment is approved later.
+
+| Binding | Value |
+|---|---|
+| `INSTALL_TOKEN` | A revocable random URL-safe value, such as 32 random bytes encoded as hex. |
+| `AIOMETADATA_MANIFEST_URL` | Authorized HTTPS configured manifest ending in `/stremio/<profile>/manifest.json`. |
+| `AIOMETADATA_ORIGIN` | Exact allowed HTTPS origin, with no trailing slash, path or query. |
+| `ANISYNC_MANIFEST_URL` | Authorized HTTPS configured manifest ending in `/<profile>/manifest.json`. |
+| `ANISYNC_ORIGIN` | Exact allowed HTTPS origin, with no trailing slash, path or query. |
+
+An optional comma-separated `ANISYNC_WATCHLIST_CATALOGS` Worker text binding enables explicitly selected existing AniSync watchlists. Its default is empty in `cloudflare.config.ts`. Requests and responses remain private. Profile-bearing artwork references are omitted. Rotation of `INSTALL_TOKEN` requires installing the new local manifest URL in the client.

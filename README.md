@@ -2,7 +2,7 @@
 
 Cloudflare Free-only metadata aggregation, validation and correction gateway for Stremio and Nuvio.
 
-**Status:** Phase 0 research documented. Phase 1 awaits approval after review.
+**Status:** Phase 1 gateway implemented for local testing. Hosted performance and installed Stremio clients still need verification.
 
 ## What it does
 One installed manifest, existing upstream catalogs, AIOMetadata for movies/regular TV, AniSync for anime, verified mappings and safe fallbacks. Correct only what is missing or demonstrably wrong. Retain original metadata and artwork where valid.
@@ -14,17 +14,13 @@ No watch progress/history, tracker login/sync, media playback, stream aggregatio
 All infrastructure we own runs on Cloudflare Free. Existing hosted AIOMetadata and AniSync remain external dependencies. Free quota exhaustion or upstream outages may reduce availability; there is no paid fallback.
 
 ## Start
-Read [AGENTS.md](AGENTS.md), then review the local [Phase 0 research](docs/RESEARCH.md) before requesting Phase 1.
+Start with the [current handoff](docs/HANDOFF.md) and [AGENTS.md](AGENTS.md). The [local testing guide](docs/LOCAL-TESTING.md) covers the Worker on port 8787 and client checks. The [compatibility report](docs/COMPATIBILITY-REPORT.md) records the results.
 
 ## Documents
-- [Project specification](docs/PROJECT-SPEC.md)
-- [Architecture and contracts](docs/ARCHITECTURE.md)
-- [Mapping rules](docs/MAPPING-RULES.md)
-- [Security and caching](docs/SECURITY-AND-CACHE.md)
 - [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
+- [Current architecture](docs/ARCHITECTURE.md)
 - [Phase 0 research](docs/RESEARCH.md)
-- [Source register](docs/SOURCES.md)
-- [Acceptance tests](docs/ACCEPTANCE-TESTS.md)
-- [Free-tier deployment constraints](docs/CLOUDFLARE-FREE.md)
+- [Local testing](docs/LOCAL-TESTING.md)
+- [Compatibility report](docs/COMPATIBILITY-REPORT.md)
 
-`config/` documents future configuration inputs; `tests/fixtures/` describes sanitized test fixtures. No real credentials are included.
+See [configuration inputs](config/README.md) and [fixture notes](tests/fixtures/README.md). Additional planning documents remain in the local `docs/` directory.
