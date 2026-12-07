@@ -838,16 +838,21 @@ export function createGateway(
   }
 
   async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe, env: GatewayEnv) {
-    const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta");
+    const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta", true);
     const candidate = object(payload.meta);
     if (candidate && !Object.keys(candidate).length) return emptyMeta;
     const rawCompatible = candidate &&
       (candidate.type === type || (type === "anime" && (candidate.type === "series" || candidate.type === "movie")));
     if (!candidate || !rawCompatible || !matchesRequestedId(candidate, id)) throw new UpstreamError("invalid_payload");
-    const enriched = await enrichMeta(candidate, {
-      tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
-      mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
-    });
+    let enriched = candidate;
+    try {
+      enriched = await enrichMeta(candidate, {
+        tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
+        mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
+      });
+    } catch {
+      diagnostic({ provider: provider.name, resource: "meta", reason: "unavailable" });
+    }
     const meta = titleEntry(enriched, safe, true, now());
     const compatible = meta?.type === type || (type === "anime" && (meta?.type === "series" || meta?.type === "movie"));
     if (!meta || !compatible || !matchesRequestedId(meta, id)) throw new UpstreamError("invalid_payload");
@@ -939,7 +944,8 @@ export function createGateway(
 
   return {
     async fetch(request: Request, env: GatewayEnv, ctx?: ExecutionContext) {
-      const url = new URL(request.url);
+      try {
+        const url = new URL(request.url);
       if (url.pathname === "/api/health") {
         if (request.method !== "GET" && request.method !== "HEAD") {
           return finishHead(json({ error: "method_not_allowed" }, 405, { allow: "GET, HEAD" }, true), request.method);
@@ -1220,6 +1226,9 @@ export function createGateway(
       const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
       if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
       return finishHead(json(resolved.body, resolved.status, extraHeaders), request.method);
+      } catch {
+        return finishHead(json({}, 503), request.method);
+      }
     },
   } satisfies ExportedHandler<GatewayEnv>;
 }

@@ -1174,4 +1174,18 @@ test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while block
   assert.equal(imdbMeta.country, "JP");
   assert.equal(imdbMeta.language, "ja");
   assert.deepEqual(imdbMeta.trailers, [{ source: "oZ67d9XSjFs", type: "Trailer" }]);
+
+  // 4. External enrichment failure never breaks base AniSync metadata response or CORS headers
+  const brokenEnrich = harness((url) => {
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A43078")) return { meta: tybw };
+    if (url.hostname === "kitsu.app") throw new Error("kitsu network down");
+    return undefined;
+  }, {
+    TMDB_API_KEY: sampleTmdbKey,
+    MDBLIST_API_KEY: sampleMdbKey,
+  });
+  const fallbackRes = await brokenEnrich.request(`/${key}/meta/series/kitsu%3A43078.json`);
+  assert.equal(fallbackRes.status, 200);
+  assert.equal(fallbackRes.headers.get("access-control-allow-origin"), "*");
+  assert.equal((await fallbackRes.json()).meta.id, "kitsu:43078");
 });
