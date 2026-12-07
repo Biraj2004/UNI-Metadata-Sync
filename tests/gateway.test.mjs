@@ -107,6 +107,11 @@ test("publishes only implemented resources and known catalogs", async () => {
   assert.deepEqual(m.catalogs[1].extraRequired, ["search"]);
   assert.equal(m.catalogs[2].name, "Anime Series");
   assert.deepEqual(new Set(m.resources.map((resource) => typeof resource === "string" ? resource : resource.name)), new Set(["catalog", "meta"]));
+  const metaResources = m.resources.filter((resource) => typeof resource === "object" && resource.name === "meta");
+  assert.equal(metaResources.length, 1);
+  assert.ok(metaResources[0].types.includes("anime"));
+  assert.ok(metaResources[0].idPrefixes.includes("kitsu:"));
+  assert.ok(metaResources[0].idPrefixes.includes("tt"));
   assert.equal(response.headers.get("access-control-allow-origin"), "*");
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   assert.equal(h.calls.length, 2);

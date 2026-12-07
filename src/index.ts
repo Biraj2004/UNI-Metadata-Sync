@@ -437,6 +437,14 @@ function refineCatalogMetas(metas: ObjectValue[], searchQuery?: string, hasSkip 
     .map((entry) => entry.item);
 }
 
+function mergeMetaResources(entries: MetaResource[]): MetaResource[] {
+  if (!entries.length) return [];
+  const types = [...new Set(entries.flatMap((entry) => entry.types))];
+  const idPrefixes = [...new Set(entries.flatMap((entry) => entry.idPrefixes))];
+  if (!types.length || !idPrefixes.length) return [];
+  return [{ name: "meta", types, idPrefixes }];
+}
+
 function orderCatalogs(catalogs: Catalog[]): Catalog[] {
   const uniqueCatalogs: Catalog[] = [];
   const seen = new Set<string>();
@@ -985,9 +993,10 @@ export function createGateway(
             }
           }
         }
+        const mergedMeta = mergeMetaResources(meta);
         const finalCatalogs = orderCatalogs(catalogs);
-        if (!finalCatalogs.length && !meta.length) return finishHead(json({}, 503), request.method);
-        const types = [...new Set([...finalCatalogs.map(({ type }) => type), ...meta.flatMap((entry) => entry.types)])];
+        if (!finalCatalogs.length && !mergedMeta.length) return finishHead(json({}, 503), request.method);
+        const types = [...new Set([...finalCatalogs.map(({ type }) => type), ...mergedMeta.flatMap((entry) => entry.types)])];
         return finishHead(json({
           id: "com.unifiedmeta.gateway",
           version: gatewayVersion,
@@ -995,7 +1004,7 @@ export function createGateway(
           description: "Unified Stremio and Nuvio metadata gateway combining configured Primary AIOMetadata, Backup AIOMetadata, and AniSync feeds. Maintained by Biraj Sarkar (Biraj2004).",
           logo: `${url.origin}/icon-512.png`,
           background: `${url.origin}/addon-background.png`,
-          resources: [...(finalCatalogs.length ? ["catalog"] : []), ...meta],
+          resources: [...(finalCatalogs.length ? ["catalog"] : []), ...mergedMeta],
           types,
           catalogs: finalCatalogs.map(({ upstreamId: _upstreamId, ...row }) => row),
         }), request.method);
