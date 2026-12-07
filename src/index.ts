@@ -1,6 +1,6 @@
 import { decode, matchesRequestedId, object, privacyFilter, text, titleEntry, titleId } from "./protocol.ts";
 import type { ObjectValue, Safe } from "./protocol.ts";
-import { newInstall, normalizePrefs, openInstall, setupBodyLimit, setupKey } from "./install.ts";
+import { maxInstallTokenLength, newInstall, normalizePrefs, openInstall, setupBodyLimit, setupKey } from "./install.ts";
 import type { InstallLinks, InstallPrefs } from "./install.ts";
 
 export interface GatewayEnv {
@@ -556,8 +556,11 @@ export function createGateway(
         if (object(raw.behaviorHints)?.configurationRequired === true) throw new UpstreamError("capabilities");
         const model = capabilities(raw, provider, safe);
         const usable = field === "anime"
-          ? supportsMeta(model, "series", "kitsu:1")
-          : supportsMeta(model, "movie", "tt0000001");
+          ? supportsMeta(model, "series", "kitsu:1") || supportsMeta(model, "anime", "kitsu:1")
+          : field === "backup"
+            ? supportsMeta(model, "movie", "tt0000001") || supportsMeta(model, "movie", "tmdb:1")
+            : supportsMeta(model, "movie", "tt0000001") || supportsMeta(model, "movie", "tmdb:1") ||
+              supportsMeta(model, "series", "tt0000001") || supportsMeta(model, "series", "tvdb:1");
         if (!usable) throw new UpstreamError("capabilities");
         return { ok: true as const, field, slot: provider.slot, model };
       } catch (error) {
@@ -610,6 +613,9 @@ export function createGateway(
     const { install, token } = await newInstall({
       primary: primary.manifest.href, backup: backup.manifest.href, anime: anime.manifest.href,
     }, keys, prefs);
+    if (token.length > maxInstallTokenLength) {
+      return json({ error: "token_too_large" }, 400, {}, true);
+    }
     const scope = installScope(install.tenant, prefs);
     for (const result of checked) {
       remember(scope + ":" + result.slot, result.model);
@@ -674,7 +680,7 @@ export function createGateway(
       if (url.pathname === "/api/inspect") return inspect(request, url, env);
       if (url.pathname === "/api/setup") return setup(request, url, env);
 
-      if (url.pathname.length > 4100) return json({}, 400);
+      if (url.pathname.length > 8192) return json({}, 400);
       const [key, ...segments] = url.pathname.slice(1).split("/");
       const keys = (key.startsWith("u1.") || key.startsWith("u2.")) ? await setupKey(env.PUBLIC_SETUP_KEY) : undefined;
       const install = keys ? await openInstall(key, keys) : undefined;

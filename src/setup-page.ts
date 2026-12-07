@@ -77,6 +77,7 @@ const messages: Record<string, string> = {
   setup_unavailable: "Public setup is unavailable on this deployment right now.",
   setup_rate_limited: "Too many setup attempts. Wait a minute, then try again.",
   invalid_origin: "Requests must come from the setup page directly.",
+  token_too_large: "Custom catalog overrides plus manifest URLs exceeded URL limits. Reset unused renames and try again.",
 };
 
 function fieldError(field: Field, message: string) {
@@ -177,7 +178,7 @@ function renderCatalogList() {
     item.className = "flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-surface px-3 py-2 text-xs sm:flex-nowrap";
 
     const checkWrap = document.createElement("label");
-    checkWrap.className = "inline-flex min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center";
+    checkWrap.className = "inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.checked = row.enabled;
@@ -199,7 +200,7 @@ function renderCatalogList() {
     nameInput.value = row.customName;
     nameInput.maxLength = 80;
     nameInput.setAttribute("aria-label", `Display label for ${row.name}`);
-    nameInput.className = "h-9 min-w-[140px] flex-1 rounded border border-transparent bg-paper px-2 text-xs font-medium text-ink focus:border-input-border";
+    nameInput.className = "h-11 min-w-[140px] flex-1 rounded border border-transparent bg-paper px-2.5 text-xs font-medium text-ink focus:border-input-border";
     nameInput.addEventListener("input", () => {
       row.customName = nameInput.value;
       hasCustomized = true;
@@ -212,7 +213,7 @@ function renderCatalogList() {
     upBtn.type = "button";
     upBtn.textContent = "Up";
     upBtn.setAttribute("aria-label", `Move ${row.customName} up`);
-    upBtn.className = "inline-flex min-h-[36px] min-w-[40px] items-center justify-center rounded border border-rule bg-paper px-2 text-[11px] font-semibold text-ink hover:bg-canvas cursor-pointer";
+    upBtn.className = "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-rule bg-paper px-2.5 text-[11px] font-semibold text-ink hover:bg-canvas cursor-pointer";
     upBtn.addEventListener("click", () => {
       const idx = discoveredRows.indexOf(row);
       const prevIdx = findAdjacentVisibleIndex(idx, -1);
@@ -227,7 +228,7 @@ function renderCatalogList() {
     downBtn.type = "button";
     downBtn.textContent = "Down";
     downBtn.setAttribute("aria-label", `Move ${row.customName} down`);
-    downBtn.className = "inline-flex min-h-[36px] min-w-[44px] items-center justify-center rounded border border-rule bg-paper px-2 text-[11px] font-semibold text-ink hover:bg-canvas cursor-pointer";
+    downBtn.className = "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-rule bg-paper px-2.5 text-[11px] font-semibold text-ink hover:bg-canvas cursor-pointer";
     downBtn.addEventListener("click", () => {
       const idx = discoveredRows.indexOf(row);
       const nextIdx = findAdjacentVisibleIndex(idx, 1);

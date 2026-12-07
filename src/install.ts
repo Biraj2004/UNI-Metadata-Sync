@@ -37,6 +37,7 @@ const maxDecompressedBytes = 16 * 1024;
 const catalogIdPattern = /^(?:aio|ani)\.(?:movie|series|anime)\.[A-Za-z0-9._:-]{1,120}$/;
 
 export const setupBodyLimit = 12_288;
+export const maxInstallTokenLength = 7600;
 
 function base64url(bytes: Uint8Array) {
   let binary = "";
@@ -192,7 +193,7 @@ export async function newInstall(links: InstallLinks, keys: SetupKeys, prefs?: I
 export async function openInstall(token: string, keys: SetupKeys): Promise<Install | undefined> {
   const isV1 = token.startsWith("u1.");
   const isV2 = token.startsWith("u2.");
-  if ((!isV1 && !isV2) || token.length < 43 || token.length > 3600) return undefined;
+  if ((!isV1 && !isV2) || token.length < 43 || token.length > maxInstallTokenLength) return undefined;
   try {
     const bytes = unbase64url(token.slice(3));
     if (!bytes || bytes.byteLength < 28) return undefined;

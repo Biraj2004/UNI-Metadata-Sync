@@ -544,3 +544,81 @@ test("processes a 1,410-episode anime payload quickly while preserving all exact
   assert.equal(meta.videos.at(-1).id, "kitsu:12:1410");
   assert.ok(elapsed < 100, `Unexpectedly slow projection: ${elapsed.toFixed(2)}ms`);
 });
+
+test("accepts tmdb-only backup and anime-typed AniSync manifests during BYO setup", async () => {
+  const tmdbBackup = {
+    id: "com.aio.metadata",
+    version: "4.2.3",
+    resources: ["catalog", { name: "meta", types: ["movie"], idPrefixes: ["tmdb:"] }],
+    types: ["movie"],
+    catalogs: [{ type: "movie", id: "tmdb.trending", name: "Trending" }],
+  };
+  const animeOnlyAni = {
+    id: "com.anisync.stremio",
+    version: "1.5.3",
+    resources: ["catalog", { name: "meta", types: ["anime"], idPrefixes: ["kitsu:"] }],
+    types: ["anime"],
+    catalogs: [{ type: "anime", id: "anisync_search", name: "Anime Search", extra: [{ name: "search", isRequired: true }] }],
+  };
+  const h = publicHarness((url) => {
+    if (url.pathname.includes("backup-profile")) return tmdbBackup;
+    if (url.hostname === "ani.example") return animeOnlyAni;
+    return undefined;
+  });
+  const res = await setup(h);
+  assert.equal(res.status, 201);
+  const { manifestPath } = await res.json();
+  const manifest = await h.request(manifestPath);
+  assert.equal(manifest.status, 200);
+});
+
+test("routes long compressed manifest configs and rejects tampered or oversized install tokens", async () => {
+  const randomSeg = (len) => {
+    const bytes = new Uint8Array(Math.ceil((len * 3) / 4));
+    crypto.getRandomValues(bytes);
+    return Buffer.from(bytes).toString("base64url").slice(0, len);
+  };
+  const h = publicHarness((url) => url.hostname.includes("ani") ? ani : aio, {
+    PUBLIC_AIO_ORIGINS: "*",
+    PUBLIC_ANI_ORIGINS: "*",
+  });
+  const largeLabels = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [
+    `aio.movie.custom_${i}`,
+    `${randomSeg(42)}_${i}`,
+  ]));
+  const primarySeg = randomSeg(950);
+  const res = await setup(h, {
+    primary: `https://public-aio.org/stremio/primary-uuid/${primarySeg}/manifest.json`,
+    backup: `https://backup-aio.net/stremio/backup-uuid/${randomSeg(950)}/manifest.json`,
+    anime: `https://anisync.org/${randomSeg(850)}/manifest.json`,
+    prefs: { searchRank: true, labels: largeLabels },
+  });
+  assert.equal(res.status, 201);
+  const { manifestPath } = await res.json();
+  assert.ok(manifestPath.length > 3600 && manifestPath.length < 7700, `Unexpected token length ${manifestPath.length}`);
+  assert.equal((await h.request(manifestPath)).status, 200);
+
+  // Flip one character in the sealed token to verify AES-256-GCM tag rejection
+  const token = manifestPath.split("/")[1];
+  const badChar = token.at(-1) === "A" ? "B" : "A";
+  const tampered = `/${token.slice(0, -1)}${badChar}/manifest.json`;
+  const tamperedRes = await h.request(tampered);
+  assert.equal(tamperedRes.status, 404);
+  const body = await tamperedRes.text();
+  assert.equal(body.includes("primary-uuid"), false);
+  assert.equal(body.includes(primarySeg.slice(0, 24)), false);
+
+  // Oversized uncompressible configuration fails cleanly with 400 token_too_large instead of issuing a broken link
+  const hugeLabels = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [
+    `aio.movie.custom_${i}`,
+    `${randomSeg(45)}_${i}`,
+  ]));
+  const tooLargeRes = await setup(h, {
+    primary: `https://public-aio.org/stremio/primary-uuid/${randomSeg(1150)}/manifest.json`,
+    backup: `https://backup-aio.net/stremio/backup-uuid/${randomSeg(1150)}/manifest.json`,
+    anime: `https://anisync.org/${randomSeg(980)}/manifest.json`,
+    prefs: { searchRank: true, labels: hugeLabels },
+  });
+  assert.equal(tooLargeRes.status, 400);
+  assert.deepEqual(await tooLargeRes.json(), { error: "token_too_large" });
+});
