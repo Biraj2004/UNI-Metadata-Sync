@@ -33,6 +33,7 @@ Inception and the Mugen Train film loaded their search posters and dialog backdr
 
 ## Gates still open
 
+- A fresh Stremio Web guest session reached the official Addons screen. Entering the loopback manifest in its search field did not produce an addon preview or a recorded Worker response. The check did not reach installation or metadata, so it does not identify a gateway defect. No existing Stremio profile was changed. Use the isolated stock desktop workflow in the [local testing guide](LOCAL-TESTING.md) for the next acceptance attempt.
 - Installed Stremio clients, Nuvio Mobile/TV, and downstream playback identity acceptance require separate validation. Stremio steps are in the [local testing guide](LOCAL-TESTING.md).
 - The local build was approximately 20 kB uncompressed. Deployed Worker CPU, p95 and account quota behavior remain unmeasured. Operations use one Free Worker with no database binding. No deployment was performed.
 - The gateway caches only validated routing capabilities for 60 seconds per isolate. Configured metadata and catalog responses use private/no-store. If a provider becomes unavailable, its resources can drop from a fresh manifest and known resource requests fail safely. No equivalent-scope alternate route is assumed.

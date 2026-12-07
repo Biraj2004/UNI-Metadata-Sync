@@ -14,10 +14,11 @@ No watch progress/history, tracker login/sync, media playback, stream aggregatio
 All infrastructure we own runs on Cloudflare Free. Existing hosted AIOMetadata and AniSync remain external dependencies. Free quota exhaustion or upstream outages may reduce availability; there is no paid fallback.
 
 ## Start
-Read [AGENTS.md](AGENTS.md) and the [local testing guide](docs/LOCAL-TESTING.md). The Worker runs on port 8787 with configured local secrets. The [compatibility report](docs/COMPATIBILITY-REPORT.md) records the test coverage.
+Start with the [current handoff](docs/HANDOFF.md) and [AGENTS.md](AGENTS.md). The [local testing guide](docs/LOCAL-TESTING.md) covers the Worker on port 8787 and client checks. The [compatibility report](docs/COMPATIBILITY-REPORT.md) records the results.
 
 ## Documents
 - [Implementation plan](docs/IMPLEMENTATION-PLAN.md)
+- [Current architecture](docs/ARCHITECTURE.md)
 - [Phase 0 research](docs/RESEARCH.md)
 - [Local testing](docs/LOCAL-TESTING.md)
 - [Compatibility report](docs/COMPATIBILITY-REPORT.md)
