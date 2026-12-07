@@ -1,0 +1,26 @@
+# UnifiedMeta
+
+> Stateless Stremio and Nuvio metadata gateway running on Cloudflare Workers Free. Combines pre-configured Primary AIOMetadata, a distinct Backup AIOMetadata instance, and AniSync into one private HKDF-SHA-256 + AES-256-GCM encrypted installation URL (`u2.`) without a database or stored user credentials.
+
+## Direct Summary (Why UnifiedMeta Exists)
+
+Installing AIOMetadata and AniSync separately often creates duplicate discovery catalogs, broken anime episode numbering across conflicting IMDb seasons, lost `[Filler]` / `[Mixed]` episode labels, hundreds of unannounced future placeholder episodes on ongoing series, mixed anime movie/series search results, slow cold metadata loads, and silent series episode drift during failovers. UnifiedMeta fixes those protocol gaps at a single stateless gateway:
+
+- **Pre-configured BYO manifests required:** UnifiedMeta does not configure upstream addons or supply third-party metadata API keys. Users configure Primary AIOMetadata, a different Backup AIOMetadata, and AniSync on their own dashboards first, then seal the generated `manifest.json` links at `https://uni-metadata-sync.newkid.workers.dev/`.
+- **Strict catalog filtering & ordering:** Only catalogs emitted inside your generated manifests are exposed. AIOMetadata catalogs load first (same-type duplicates suppressed), AniSync search/discovery second, and opted-in AniSync watchlists last (`Forward AniSync watchlists` checkbox).
+- **Segregated Anime search:** AniSync's single `anisync_search` catalog is split automatically into **Anime Movies** and **Anime Series** using one coalesced upstream request (`~16ms` on the companion row) with page-1 exact-title ranking.
+- **Native Kitsu identity & episode accuracy:** Continuous Kitsu episode numbering (e.g., Bleach `366`, Detective Conan, One Piece), sequel cours/arcs (TYBW cours, Demon Slayer arcs), film vs. TV recuts, and inline `[Filler]` / `[Mixed]` labels stay on AniSync, while unannounced synthetic tail stubs are pruned cleanly (`One Piece` `1,410 -> 1,181`; `Detective Conan` `1,585 -> 1,224..1,226`).
+- **Backup failover with rate-limit cooldown & series safety:** When Primary AIOMetadata goes down or returns `429`, UnifiedMeta cools down Primary (`Retry-After` `15–120s`, default `45s` on `429`; `20s` on `5xx`/timeout) and fast-fails verified IMDb/TMDB `movie` metadata plus matching `movie`/`series` discovery and search catalogs to Backup using short `30s`/`90s` emergency TTLs, while keeping `/meta/series/...` strictly locked to Primary so differing episode orders never corrupt tracking.
+- **Speed & midnight safety:** Coalesces concurrent bursts, caches per-tenant responses in bounded isolate SWR memory (`private` cache headers, `12s` metadata timeout for slow 366-episode cold responses), keeps misses (`private, no-store`), and busts cached schedules/searches across UTC midnight and upcoming air times.
+
+## Key Links
+
+- [Setup Portal & Documentation](https://uni-metadata-sync.newkid.workers.dev/): Main interactive BYO manifest verifier, encrypted `u2.` generator, architecture overview, and FAQs.
+- [Source Repository](https://github.com/Biraj2004/UNI-Metadata-Sync): TypeScript Cloudflare Worker source code, test suite, and deployment guide (`AGPL-3.0-or-later`).
+- [Upstream Credits](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/CREDITS.md): Attribution for AIOMetadata (`cedya77`, `FromDerik`, `ElfHosted`), AniSync (`atharvkharbade`), Stremio SDK, NuvioMedia, Fribb/anime-lists, and manami-project.
+- [Privacy Policy](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/PRIVACY.md): Zero database storage, encrypted URL design, profile artwork redaction, and disabled Worker telemetry.
+- [Security Policy](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/SECURITY.md): SSRF guards, private IP/loopback blocking, fail-closed redirect policy, and reporting guidelines.
+
+## Out of Scope
+
+UnifiedMeta does not provide streams, video playback, watch progress tracking, continue watching state, Trakt/AniList OAuth write-back, or an external metadata database. Your Stremio or Nuvio app and installed stream/tracker addons keep those roles.

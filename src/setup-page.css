@@ -268,6 +268,60 @@
     display: block;
     animation: btn-spin 550ms linear infinite;
   }
+
+  /* Native accessible FAQ accordions with progressive disclosure */
+  .faq-item {
+    border: 1px solid var(--color-rule);
+    border-radius: 0.75rem;
+    background-color: var(--color-paper);
+    transition: border-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+  }
+
+  .faq-item:hover,
+  .faq-item[open] {
+    border-color: var(--color-input-border);
+  }
+
+  .faq-item[open] {
+    box-shadow: 0 1px 3px rgba(23, 55, 58, 0.06);
+  }
+
+  .faq-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-block-size: 3rem;
+    padding: 0.9rem 1.15rem;
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+  }
+
+  .faq-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .faq-chevron {
+    flex-shrink: 0;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    color: var(--color-accent);
+    transition: transform 180ms var(--ease-out);
+  }
+
+  .faq-item[open] .faq-chevron {
+    transform: rotate(180deg);
+  }
+
+  .faq-answer {
+    padding: 0 1.15rem 1.05rem;
+    font-size: 0.875rem;
+    line-height: 1.65;
+    color: var(--color-muted);
+    border-top: 1px solid color-mix(in oklch, var(--color-rule) 65%, transparent);
+    padding-top: 0.85rem;
+  }
 }
 
 @keyframes btn-spin {

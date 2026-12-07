@@ -3,27 +3,184 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="Combine already-configured AIOMetadata (primary and backup) and AniSync manifests into one private, encrypted Stremio and Nuvio metadata addon.">
+    <meta name="description" content="Unify configured Primary &amp; Backup AIOMetadata with AniSync in one encrypted Stremio &amp; Nuvio addon—keeping anime order, filler labels &amp; failover safe.">
     <meta name="author" content="Biraj Sarkar (Biraj2004)">
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
     <meta name="theme-color" content="#17373a">
     <meta name="referrer" content="no-referrer">
+    <link rel="canonical" href="https://uni-metadata-sync.newkid.workers.dev/">
+    <link rel="alternate" type="text/plain" title="UnifiedMeta LLM Guide" href="/llms.txt">
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="UnifiedMeta">
-    <meta property="og:title" content="UnifiedMeta — Bring Your Own Metadata Addons">
+    <meta property="og:url" content="https://uni-metadata-sync.newkid.workers.dev/">
+    <meta property="og:title" content="UnifiedMeta — AIOMetadata &amp; AniSync Gateway for Stremio &amp; Nuvio">
     <meta property="og:description" content="Stateless Stremio and Nuvio metadata gateway combining configured Primary AIOMetadata, Backup AIOMetadata, and AniSync feeds with HKDF-SHA-256 + AES-256-GCM.">
-    <meta property="og:image" content="/og-image.png">
+    <meta property="og:image" content="https://uni-metadata-sync.newkid.workers.dev/og-image.png">
+    <meta property="og:image:alt" content="UnifiedMeta geometric shield emblem and setup interface preview">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:creator" content="@birajdev2004">
-    <meta name="twitter:title" content="UnifiedMeta — Bring Your Own Metadata Addons">
+    <meta name="twitter:title" content="UnifiedMeta — AIOMetadata &amp; AniSync Gateway for Stremio &amp; Nuvio">
     <meta name="twitter:description" content="Combine pre-configured Primary AIOMetadata, Backup AIOMetadata, and AniSync feeds into one encrypted addon URL.">
-    <meta name="twitter:image" content="/og-image.png">
-    <title>UnifiedMeta — Bring Your Own Metadata Addons</title>
+    <meta name="twitter:image" content="https://uni-metadata-sync.newkid.workers.dev/og-image.png">
+    <meta name="twitter:image:alt" content="UnifiedMeta geometric shield emblem and setup interface preview">
+    <title>UnifiedMeta — AIOMetadata &amp; AniSync Gateway for Stremio &amp; Nuvio</title>
     <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="manifest" href="/site.webmanifest">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "WebSite",
+            "@id": "https://uni-metadata-sync.newkid.workers.dev/#website",
+            "url": "https://uni-metadata-sync.newkid.workers.dev/",
+            "name": "UnifiedMeta",
+            "description": "Stateless Stremio and Nuvio metadata gateway combining Primary AIOMetadata, Backup AIOMetadata, and AniSync manifests.",
+            "inLanguage": "en"
+          },
+          {
+            "@type": "WebApplication",
+            "@id": "https://uni-metadata-sync.newkid.workers.dev/#app",
+            "name": "UnifiedMeta",
+            "url": "https://uni-metadata-sync.newkid.workers.dev/",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "Web, Windows, macOS, Linux, Android, iOS",
+            "softwareVersion": "0.2.0",
+            "isAccessibleForFree": true,
+            "license": "https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/LICENSE",
+            "codeRepository": "https://github.com/Biraj2004/UNI-Metadata-Sync",
+            "author": {
+              "@type": "Person",
+              "name": "Biraj Sarkar",
+              "alternateName": "Biraj2004",
+              "url": "https://iambiraj.vercel.app"
+            },
+            "featureList": [
+              "AIOMetadata first and AniSync second catalog ordering with duplicate removal",
+              "Segregated Anime Movies and Anime Series search using one coalesced AniSync query",
+              "Primary 429 cooldown and Backup AIOMetadata failover for movies and matching catalogs",
+              "Continuous Kitsu anime episodes, filler labels, and unannounced TBA placeholder trimming",
+              "Stateless HKDF-SHA-256 and AES-256-GCM encrypted u2 install URLs"
+            ]
+          },
+          {
+            "@type": "HowTo",
+            "@id": "https://uni-metadata-sync.newkid.workers.dev/#howto",
+            "name": "How to configure and roll out UnifiedMeta",
+            "step": [
+              {
+                "@type": "HowToStep",
+                "position": 1,
+                "name": "Configure each addon first",
+                "text": "Configure Primary AIOMetadata, a different Backup AIOMetadata link, and AniSync on their own dashboards with your catalogs and API keys."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 2,
+                "name": "Verify and seal into an encrypted link",
+                "text": "Paste all three configured manifest URLs into UnifiedMeta, optionally opt into AniSync watchlist forwarding, and mint one HKDF-SHA-256 + AES-256-GCM encrypted u2 install URL."
+              },
+              {
+                "@type": "HowToStep",
+                "position": 3,
+                "name": "Test one client at a time",
+                "text": "Install the generated link in Stremio or Nuvio while keeping old standalone addons disabled (not deleted) until verified."
+              }
+            ]
+          },
+          {
+            "@type": "FAQPage",
+            "@id": "https://uni-metadata-sync.newkid.workers.dev/#faq",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "What does UnifiedMeta solve compared to installing AIOMetadata and AniSync separately?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "UnifiedMeta combines Primary AIOMetadata, Backup AIOMetadata, and AniSync into a single addon so you avoid duplicate catalog rows, mixed anime movie/series search results, broken Kitsu episode numbering, lost filler tags, unannounced future episode stubs, and slow cold metadata timeouts."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "If I only enabled specific catalogs in AniSync, will UnifiedMeta display only those?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, MAL, or Simkl. Your checked AniSync Search splits into Anime Movies and Anime Series, and your enabled AniList, MAL, or Simkl watchlists appear when Forward AniSync watchlists is checked during setup."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Why must I bring three pre-configured manifest URLs instead of entering API keys here?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, a distinct Backup AIOMetadata link, and AniSync on their own sites keeps your API keys, upstream rules, and anime choices completely under your control."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "What happens when Primary AIOMetadata goes down or hits 429 rate limits, and why do TV series stay locked?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "When Primary AIOMetadata returns 429, times out, or fails with 5xx errors, UnifiedMeta starts a per-scope cooldown (15-120s matching Retry-After on 429, or 20s on outages) and fast-fails verified IMDb/TMDB movie metadata and matching movie or series discovery and search catalogs to Backup using short 30s/90s emergency cache TTLs. Regular TV series episode metadata stays locked to Primary so two differently ordered AIOMetadata configs never corrupt watched episode tracking."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Why did ongoing anime show 1,400+ future placeholder episodes elsewhere, and how does UnifiedMeta clean them?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Some upstreams emit hundreds of unannounced trailing stub entries—such as 1,410 episodes on One Piece IMDb or 1,585 on Detective Conan IMDb. UnifiedMeta trims unannounced synthetic trailing stubs down to aired episodes plus near-term announced entries and the next TBA slot while keeping completed series like Bleach (366 episodes) and AniSync [Filler] or [Mixed] tags intact."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How does UnifiedMeta prevent slow 366-episode metadata stalls and stale midnight caches?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "UnifiedMeta raises metadata upstream timeouts to 12 seconds for cold multi-hundred episode payloads, coalesces concurrent catalog requests in isolate RAM with stale-while-revalidate background updates, never caches empty misses (private, no-store), and automatically invalidates cached schedules and search pages across UTC midnight and upcoming episode air times."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does UnifiedMeta support compressed AIOMetadata URLs, TMDB lookups, and private poster URLs?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. UnifiedMeta routes both classic and /stremio/:uuid/:compressed/manifest.json AIOMetadata URLs, accepts verified cross-ID lookups like tmdb:27205 resolving to tt1375666, and scrubs profile tokens from decorated poster URLs while extracting safe verified fallback artwork."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Why was manual catalog customization removed, and in what order do catalogs appear?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Catalog customization was removed so every install loads reliably without brittle manual overrides: AIOMetadata movie and series catalogs always load first (same-type duplicates suppressed), AniSync search/discovery load second (Anime Movies, Anime Series, Weekly Release Calendar, Seasonal Showcase), and opted-in watchlists load last."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does UnifiedMeta store my addon URLs, API keys, or watch history?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. UnifiedMeta uses zero database storage and disabled Cloudflare telemetry. Your three manifest links and watchlist opt-in preference are sealed client-invisible inside your private u2. URL using HKDF-SHA-256 and AES-256-GCM, and SSRF/redirect guards block private IPs and cross-origin leaks."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Does UnifiedMeta handle streams or watch progress, and how do I roll back safely?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. UnifiedMeta handles catalogs and metadata only; Stremio, Nuvio, and your stream or Trakt/AniList tracker addons retain playback and progress sync. Disable standalone AIOMetadata and AniSync addons inside Stremio or Nuvio rather than deleting them until you finish testing."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
     <script type="module" src="/src/setup-page.ts"></script>
   </head>
   <body class="bg-canvas text-ink antialiased">
@@ -31,15 +188,16 @@
       Skip to setup form
     </a>
 
-    <header class="mx-auto flex w-full max-w-[1200px] items-center justify-between gap-3 border-b border-rule px-4 py-3.5 sm:px-8 lg:px-12">
-      <a class="inline-flex min-h-[45px] shrink-0 items-center gap-2.5 text-base font-bold tracking-tight text-ink no-underline" href="/">
-        <img src="/brand-mark.svg" width="32" height="32" alt="UnifiedMeta mark" class="shrink-0">
+    <header class="mx-auto flex w-full max-w-[1200px] items-center justify-between gap-2 sm:gap-3 border-b border-rule px-3.5 py-3 sm:px-8 sm:py-3.5 lg:px-12">
+      <a class="inline-flex min-h-[45px] shrink-0 items-center gap-2 text-sm sm:text-base font-bold tracking-tight text-ink no-underline" href="/">
+        <img src="/brand-mark.svg" width="32" height="32" alt="UnifiedMeta mark" class="size-7 sm:size-8 shrink-0">
         <span>UnifiedMeta</span>
       </a>
-      <nav aria-label="Page sections" class="flex items-center gap-1 sm:gap-4 text-xs sm:text-sm font-medium text-muted">
-        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#why">Why<span class="hidden sm:inline">&nbsp;UnifiedMeta</span></a>
-        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#how">How it works</a>
-        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#credits">Credits</a>
+      <nav aria-label="Page sections" class="flex items-center gap-0.5 sm:gap-4 text-[11px] sm:text-sm font-medium text-muted">
+        <a class="inline-flex min-h-[44px] items-center whitespace-nowrap px-1.5 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#why">Why<span class="hidden sm:inline">&nbsp;UnifiedMeta</span></a>
+        <a class="inline-flex min-h-[44px] items-center whitespace-nowrap px-1.5 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#how"><span class="sm:hidden">Setup</span><span class="hidden sm:inline">How it works</span></a>
+        <a class="inline-flex min-h-[44px] items-center whitespace-nowrap px-1.5 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#faq">FAQ</a>
+        <a class="inline-flex min-h-[44px] items-center whitespace-nowrap px-1.5 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#credits">Credits</a>
       </nav>
     </header>
 
@@ -83,9 +241,9 @@
             </aside>
         </div>
 
-        <section class="order-2 lg:col-span-7 lg:row-span-2 rounded-2xl border border-rule bg-paper p-5 shadow-xs sm:p-8" aria-labelledby="setup-heading">
+        <section class="order-2 lg:col-span-7 lg:row-span-2 rounded-2xl border border-rule bg-paper p-4 shadow-xs sm:p-8" aria-labelledby="setup-heading">
           <div class="border-b border-rule pb-5">
-            <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div class="flex flex-wrap items-start sm:items-center justify-between gap-2.5">
               <h2 id="setup-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Configure UnifiedMeta</h2>
               <span id="health-pill" class="inline-flex items-center gap-1.5 rounded-full border border-rule bg-surface px-2.5 py-1 font-mono text-[11px] font-semibold text-muted" aria-live="polite">
                 Checking gateway…
@@ -280,7 +438,7 @@
         </div>
       </section>
 
-      <section id="why" class="border-t border-rule py-10 sm:py-14" aria-labelledby="why-heading">
+      <section id="why" class="scroll-mt-6 border-t border-rule py-10 sm:py-14" aria-labelledby="why-heading">
         <div class="max-w-[60ch]">
           <h2 id="why-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Why UnifiedMeta instead of separate addons?</h2>
           <p class="mt-2.5 text-sm leading-relaxed text-muted sm:text-base">
@@ -316,7 +474,7 @@
         </div>
       </section>
 
-      <section id="how" class="border-t border-rule py-10 sm:py-14" aria-labelledby="how-heading">
+      <section id="how" class="scroll-mt-6 border-t border-rule py-10 sm:py-14" aria-labelledby="how-heading">
         <div class="grid grid-cols-1 gap-8 lg:grid-cols-12">
           <div class="lg:col-span-4">
             <h2 id="how-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">How setup &amp; rollback work</h2>
@@ -341,6 +499,143 @@
               <p class="mt-1 text-muted leading-relaxed">Install in Stremio or Nuvio. Keep your old individual addons disabled (not deleted) until verified.</p>
             </li>
           </ol>
+        </div>
+      </section>
+      <section id="faq" class="scroll-mt-6 border-t border-rule py-10 sm:py-14" aria-labelledby="faq-heading">
+        <div class="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:items-start">
+          <div class="lg:col-span-4 lg:sticky lg:top-6 space-y-4">
+            <div>
+              <p class="font-mono text-xs font-semibold tracking-widest uppercase text-accent">Troubleshooting &amp; AEO Guide</p>
+              <h2 id="faq-heading" class="mt-2 text-2xl font-bold tracking-tight text-ink sm:text-3xl">Frequently asked questions</h2>
+              <p class="mt-2.5 text-sm leading-relaxed text-muted">
+                Clear answers to the exact catalog, anime episode numbering, failover cooldown, caching, and setup issues UnifiedMeta was engineered to solve.
+              </p>
+            </div>
+
+            <div class="rounded-xl border border-rule bg-paper p-4 text-xs space-y-2.5">
+              <p class="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">Key Guarantees at a Glance</p>
+              <dl class="space-y-2 text-muted">
+                <div class="flex items-baseline justify-between gap-3 border-b border-rule/70 pb-1.5">
+                  <dt class="font-medium text-ink">Primary 429 cooldown</dt>
+                  <dd class="font-mono text-[11px]">15–120s (45s default)</dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 border-b border-rule/70 pb-1.5">
+                  <dt class="font-medium text-ink">Backup failover cache</dt>
+                  <dd class="font-mono text-[11px]">30s fresh / 90s SWR</dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3 border-b border-rule/70 pb-1.5">
+                  <dt class="font-medium text-ink">Cold metadata timeout</dt>
+                  <dd class="font-mono text-[11px]">12s (366+ ep safe)</dd>
+                </div>
+                <div class="flex items-baseline justify-between gap-3">
+                  <dt class="font-medium text-ink">Anime search split</dt>
+                  <dd class="font-mono text-[11px]">1 call → Movies &amp; Series</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
+          <div class="lg:col-span-8 space-y-3">
+            <details class="faq-item" open>
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">What does UnifiedMeta solve compared to installing AIOMetadata and AniSync separately?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                UnifiedMeta combines Primary AIOMetadata, Backup AIOMetadata, and AniSync into a single addon so you avoid duplicate discovery rows, mixed anime movie and series search results, broken Kitsu episode numbering, lost filler tags, unannounced future episode stubs, and slow cold metadata timeouts. Every request is routed strictly to the upstream that owns that ID family.
+              </div>
+            </details>
+
+            <details class="faq-item" open>
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">If I only enabled specific catalogs in AniSync, will UnifiedMeta display only those?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, Highest Rated, Most Popular, Recommendations, MAL, or Simkl. Your checked Search row splits automatically into <strong class="font-semibold text-ink">Anime Movies</strong> and <strong class="font-semibold text-ink">Anime Series</strong> (using 1 shared AniSync call), and your checked AniList watchlists appear after checking <strong class="font-semibold text-ink">Forward AniSync watchlists</strong> on this setup form.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">Why must I bring three pre-configured manifest URLs instead of entering API keys here?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, a different Backup AIOMetadata link, and AniSync on their own websites keeps your TMDB/TVDB keys, catalog preferences, and AniList/MAL selections completely under your own control without sharing credentials with this gateway.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">What happens when Primary AIOMetadata goes down or hits 429 rate limits, and why do TV series stay locked?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                When Primary AIOMetadata returns <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">429</code>, times out, or fails with <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">5xx</code> errors, UnifiedMeta enters a scoped cooldown (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">15–120s</code> honoring <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">Retry-After</code> on 429, or <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">20s</code> on outages) and fast-fails verified IMDb/TMDB <strong class="font-semibold text-ink">movie</strong> metadata plus matching <strong class="font-semibold text-ink">movie</strong> and <strong class="font-semibold text-ink">series</strong> discovery/search catalogs to Backup using short <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">30s/90s</code> emergency cache TTLs so clients recover automatically. TV series episode lists (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">/meta/series/...</code>) stay locked to Primary so differing episode orders never corrupt playback tracking.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">Why did ongoing anime show 1,400+ future episodes elsewhere, and how does UnifiedMeta clean them?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                Some upstreams emit hundreds of synthetic unannounced future placeholder episodes—for example <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">1,410</code> videos on One Piece IMDb or <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">1,585</code> on Detective Conan IMDb. UnifiedMeta preserves aired episodes, near-term announced releases, and the next TBA slot while trimming unannounced synthetic trailing stubs (e.g. One Piece <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">1,410 → 1,181</code>, Detective Conan <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">1,585 → 1,226</code>) and keeping finished shows like Bleach (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">366</code> episodes) and <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">[Filler]</code> labels intact.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">How does UnifiedMeta fix slow 366-episode stalls and stale midnight search caches?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                Multi-hundred episode lookups like cold Bleach IMDb (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">366</code> episodes) previously stalled around 9–10 seconds, so UnifiedMeta uses a <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">12s</code> metadata timeout, coalesces duplicate in-flight requests, caches non-empty responses per tenant in bounded isolate SWR memory (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">ctx.waitUntil</code>), never caches empty search misses (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">private, no-store</code>), and busts cached schedules or ongoing shows across UTC midnight and upcoming episode air times.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">Does UnifiedMeta support compressed AIOMetadata links, TMDB cross-IDs, and private poster URLs?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                Yes. UnifiedMeta supports both standard and compressed <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">/stremio/:uuid/:compressed/manifest.json</code> links, validates verified cross-ID lookups such as <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">tmdb:27205</code> resolving to <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">tt1375666</code>, and scrubs profile-bearing upstream domains from decorated poster URLs while recovering clean fallback poster images.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">Why was manual catalog customization removed, and in what order do catalogs appear?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                Manual catalog overrides added configuration complexity and brittle mismatch states. Instead, UnifiedMeta always applies the recommended layout cleanly: your configured AIOMetadata catalogs load first (with same-type duplicates removed), AniSync discovery and segregated <strong class="font-semibold text-ink">Anime Movies</strong> / <strong class="font-semibold text-ink">Anime Series</strong> search load second, and opted-in AniSync watchlists load last.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">Does UnifiedMeta store my URLs or history, and how safe are u2. install links?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                UnifiedMeta has zero database storage and disables Worker telemetry. Your three manifest URLs and watchlist opt-in choice are deflated and encrypted with HKDF-SHA-256 + AES-256-GCM directly into your private <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">u2.</code> install path, protected by canonical base64url checks, strict CSP headers, and SSRF guards blocking private IP ranges, loopback hosts, and HTTP redirects.
+              </div>
+            </details>
+
+            <details class="faq-item">
+              <summary class="faq-summary">
+                <h3 class="text-sm sm:text-base font-semibold text-ink">Does UnifiedMeta replace my stream or tracker addons, and how should I roll back if needed?</h3>
+                <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="faq-answer">
+                No. UnifiedMeta handles discovery catalogs and metadata only—Stremio, Nuvio, and your stream or Trakt/AniList tracker addons retain playback and watch-progress sync. When installing UnifiedMeta, disable your standalone AIOMetadata and AniSync addons instead of deleting them until you finish verifying movies, TV shows, and anime on each device.
+              </div>
+            </details>
+          </div>
         </div>
       </section>
       <section id="credits" class="pt-4 scroll-mt-6">
