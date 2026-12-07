@@ -125,6 +125,7 @@ function apiHeaders(extra: Record<string, string> = {}) {
     "cache-control": "private, no-store",
     "referrer-policy": "no-referrer",
     "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
     ...extra,
   };
 }
@@ -345,6 +346,34 @@ function capabilities(payload: ObjectValue, provider: Provider, safe: Safe): Cap
     meta,
     ...(typeof payload.version === "string" && payload.version.length <= 24 && { version: payload.version }),
     ...(typeof payload.name === "string" && text(payload.name, safe) && payload.name.length <= 64 && { name: payload.name }),
+  };
+}
+
+function compareAioCapabilities(primary: Capabilities, backup: Capabilities) {
+  const backupKeys = new Set(backup.catalogs.map((c) => `${c.type}:${c.upstreamId}`));
+  const primaryKeys = new Set(primary.catalogs.map((c) => `${c.type}:${c.upstreamId}`));
+  let matchedCatalogs = 0;
+  for (const key of primaryKeys) {
+    if (backupKeys.has(key)) matchedCatalogs++;
+  }
+  const missingCatalogs = primaryKeys.size - matchedCatalogs;
+  const extraCatalogs = backupKeys.size - matchedCatalogs;
+  const primaryMovieMeta = primary.meta.find((m) => m.types.includes("movie"));
+  const backupMovieMeta = backup.meta.find((m) => m.types.includes("movie"));
+  const primaryMoviePrefixes = new Set(primaryMovieMeta?.idPrefixes ?? []);
+  const backupMoviePrefixes = new Set(backupMovieMeta?.idPrefixes ?? []);
+  const missingMoviePrefixes = [...primaryMoviePrefixes].filter((p) => !backupMoviePrefixes.has(p));
+  const extraMoviePrefixes = [...backupMoviePrefixes].filter((p) => !primaryMoviePrefixes.has(p));
+  const exactMatch = missingCatalogs === 0 && extraCatalogs === 0 &&
+    missingMoviePrefixes.length === 0 && extraMoviePrefixes.length === 0;
+  return {
+    exactMatch,
+    primaryCatalogs: primaryKeys.size,
+    backupCatalogs: backupKeys.size,
+    matchedCatalogs,
+    missingCatalogs,
+    missingMoviePrefixes,
+    extraMoviePrefixes,
   };
 }
 
@@ -754,6 +783,7 @@ export function createGateway(
         primary: { version: primaryRes.model.version ?? null, catalogs: primaryRes.model.catalogs.length },
         backup: { version: backupRes.model.version ?? null, catalogs: backupRes.model.catalogs.length, movieFallback: true },
         anime: { version: animeRes.model.version ?? null, catalogs: animeRes.model.catalogs.length },
+        aioParity: compareAioCapabilities(primaryRes.model, backupRes.model),
       },
       catalogs: [...primaryCatalogs, ...animeCatalogs],
     }, 200, {}, true);
@@ -785,6 +815,7 @@ export function createGateway(
         primaryVersion: checked[0].model.version ?? null,
         backupVersion: checked[1].model.version ?? null,
         animeVersion: checked[2].model.version ?? null,
+        aioParity: compareAioCapabilities(checked[0].model, checked[1].model),
       },
     }, 201, {}, true);
   }

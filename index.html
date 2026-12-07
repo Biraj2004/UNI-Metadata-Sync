@@ -109,15 +109,15 @@
                 "name": "If I only enabled specific catalogs in AniSync, will UnifiedMeta display only those?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, MAL, or Simkl. Your checked AniSync Search splits into Anime Movies and Anime Series, and your enabled AniList, MAL, or Simkl watchlists appear when Forward AniSync watchlists is checked during setup."
+                  "text": "Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, MAL, or Simkl. Your checked AniSync Search splits into Anime Movies and Anime Series, and your enabled AniList, MAL, or Simkl watchlists appear when Forward AniSync watchlists is checked (on by default) during setup."
                 }
               },
               {
                 "@type": "Question",
-                "name": "Why must I bring three pre-configured manifest URLs instead of entering API keys here?",
+                "name": "Why must I bring three pre-configured manifest URLs—and why must Primary and Backup AIOMetadata match identically?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, a distinct Backup AIOMetadata link, and AniSync on their own sites keeps your API keys, upstream rules, and anime choices completely under your control."
+                  "text": "UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, an identically configured Backup AIOMetadata link (same catalogs, metadata providers, ID prefixes, and settings on a different URL), and AniSync keeps your keys in your control while preventing ID or catalog mismatches when failover triggers."
                 }
               },
               {
@@ -224,14 +224,14 @@
                 <div>
                   <p class="font-semibold">Pre-configured manifests required</p>
                   <p class="mt-1">
-                    UnifiedMeta <strong>does not configure</strong> AIOMetadata or AniSync for you. Configure your catalogs, API keys, and preferences on each addon's own website first, then paste the installation links they generate here.
+                    UnifiedMeta <strong>does not configure</strong> AIOMetadata or AniSync for you. Configure your catalogs, API keys, and ID preferences on each addon's own website first, make sure <strong>Primary and Backup AIOMetadata use identical settings</strong> (export/import the same setup across two distinct links so there is no ID mismatch), then paste the installation links they generate here.
                   </p>
-                  <p class="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
-                    <a class="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer">
+                  <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
+                    <a class="inline-flex min-h-[44px] items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer">
                       <span>AIOMetadata guide</span>
                       <span aria-hidden="true">&#8599;</span>
                     </a>
-                    <a class="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://anisync.qzz.io/" target="_blank" rel="noopener noreferrer">
+                    <a class="inline-flex min-h-[44px] items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://anisync.qzz.io/" target="_blank" rel="noopener noreferrer">
                       <span>AniSync setup</span>
                       <span aria-hidden="true">&#8599;</span>
                     </a>
@@ -295,7 +295,7 @@
                 required
                 class="block h-12 w-full min-w-0 rounded-lg border border-input-border bg-surface px-3.5 text-base sm:text-sm text-ink placeholder:text-muted/75 focus:border-accent aria-[invalid=true]:border-danger transition-colors"
               >
-              <p class="text-xs text-muted" id="backup-hint">Must be a <strong>different</strong> configured AIOMetadata link from your Primary (another host or profile).</p>
+              <p class="text-xs text-muted" id="backup-hint">Must be a <strong>different URL</strong> from Primary, configured with the <strong>exact same AIOMetadata settings</strong> (same catalogs, metadata providers, and ID prefixes) to avoid ID mismatches on failover.</p>
               <p class="text-xs font-medium text-danger" id="backup-error" role="alert" hidden></p>
             </div>
 
@@ -323,10 +323,10 @@
 
             <div class="rounded-xl border border-rule bg-surface px-3.5 py-2.5">
               <label class="flex min-h-[44px] cursor-pointer items-center gap-3">
-                <input id="opt-watchlists" type="checkbox" class="size-4 shrink-0 accent-accent rounded">
+                <input id="opt-watchlists" type="checkbox" checked class="size-4 shrink-0 accent-accent rounded">
                 <span class="min-w-0 flex-1">
                   <span class="block text-sm font-semibold text-ink">Forward AniSync watchlists</span>
-                  <span class="block text-xs text-muted">Optional privacy opt-in to include your configured AniList, MAL, or Simkl watchlists after AniSync catalogs. AIOMetadata catalogs always load first, followed by AniSync, with search split &amp; all gateway charms automatic.</span>
+                  <span class="block text-xs text-muted">Enabled by default so any AniList, MAL, or Simkl watchlists you added in AniSync display after AniSync discovery catalogs. Uncheck if you want public anime discovery only. AIOMetadata catalogs always load first with search split &amp; all gateway charms automatic.</span>
                 </span>
               </label>
             </div>
@@ -372,6 +372,8 @@
                 Treat this URL like a password: it contains your AES-256-GCM encrypted manifest links. Nothing is stored in a database—anyone with this link can query through your gateway. On HTTPS deployments click <strong class="font-semibold">Open in Stremio</strong>, or copy this HTTPS link directly into Stremio or Nuvio <strong class="font-semibold">Settings → Addons</strong>.
               </p>
 
+              <p id="parity-status" class="mt-3 rounded-lg px-3 py-2 text-xs font-medium" role="status" aria-live="polite" hidden></p>
+
               <label class="sr-only" for="install-url">Private install link</label>
               <input
                 readonly
@@ -416,7 +418,7 @@
             </div>
             <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
               <dt class="font-semibold text-ink">Backup AIOMetadata</dt>
-              <dd class="text-muted">Must differ from Primary. Automatically serves movies &amp; catalogs if Primary fails or hits 429 rate limits.</dd>
+              <dd class="text-muted">Different URL with identical AIOMetadata settings &amp; IDs. Automatically serves movies &amp; matching catalogs on Primary outages or 429 limits.</dd>
             </div>
             <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
               <dt class="font-semibold text-ink">AniSync</dt>
@@ -552,17 +554,17 @@
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, Highest Rated, Most Popular, Recommendations, MAL, or Simkl. Your checked Search row splits automatically into <strong class="font-semibold text-ink">Anime Movies</strong> and <strong class="font-semibold text-ink">Anime Series</strong> (using 1 shared AniSync call), and your checked AniList watchlists appear after checking <strong class="font-semibold text-ink">Forward AniSync watchlists</strong> on this setup form.
+                Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, Highest Rated, Most Popular, Recommendations, MAL, or Simkl. Your checked Search row splits automatically into <strong class="font-semibold text-ink">Anime Movies</strong> and <strong class="font-semibold text-ink">Anime Series</strong> (using 1 shared AniSync call), and <strong class="font-semibold text-ink">Forward AniSync watchlists</strong> is enabled by default so your checked AniList watchlists appear too (uncheck to hide them).
               </div>
             </details>
 
             <details class="faq-item">
               <summary class="faq-summary">
-                <h3 class="text-sm sm:text-base font-semibold text-ink">Why must I bring three pre-configured manifest URLs instead of entering API keys here?</h3>
+                <h3 class="text-sm sm:text-base font-semibold text-ink">Why must I bring three pre-configured manifest URLs—and why must Primary and Backup AIOMetadata match identically?</h3>
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, a different Backup AIOMetadata link, and AniSync on their own websites keeps your TMDB/TVDB keys, catalog preferences, and AniList/MAL selections completely under your own control without sharing credentials with this gateway.
+                UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, an identically configured Backup AIOMetadata link (same catalogs, metadata providers, ID prefixes like TMDB/IMDb/TVDB, and settings on a separate URL), and AniSync keeps your API keys private while ensuring Backup failover never hits an ID or catalog mismatch. UnifiedMeta automatically checks Primary vs. Backup parity during setup.
               </div>
             </details>
 

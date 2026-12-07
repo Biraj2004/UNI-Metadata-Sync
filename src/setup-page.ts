@@ -11,6 +11,15 @@ interface SetupResponse {
     primaryVersion: string | null;
     backupVersion: string | null;
     animeVersion: string | null;
+    aioParity?: {
+      exactMatch: boolean;
+      primaryCatalogs: number;
+      backupCatalogs: number;
+      matchedCatalogs: number;
+      missingCatalogs: number;
+      missingMoviePrefixes: string[];
+      extraMoviePrefixes: string[];
+    };
   };
 }
 
@@ -26,6 +35,7 @@ const inputs = fields.map((field) => document.querySelector<HTMLInputElement>(`#
 const statusEl = document.querySelector<HTMLElement>("#setup-status")!;
 const resultEl = document.querySelector<HTMLElement>("#install-result")!;
 const resultSummaryEl = document.querySelector<HTMLElement>("#result-summary")!;
+const parityStatusEl = document.querySelector<HTMLElement>("#parity-status")!;
 const installInput = document.querySelector<HTMLInputElement>("#install-url")!;
 const expiryEl = document.querySelector<HTMLElement>("#expiry")!;
 const stremioLink = document.querySelector<HTMLAnchorElement>("#open-stremio")!;
@@ -175,6 +185,8 @@ function resetResult() {
   resultEl.hidden = true;
   installInput.value = "";
   resultSummaryEl.textContent = "";
+  parityStatusEl.hidden = true;
+  parityStatusEl.textContent = "";
   stremioLink.hidden = true;
   stremioLink.removeAttribute("href");
 }
@@ -225,6 +237,24 @@ async function runSetup(links: { primary: string; backup: string; anime: string 
     resultSummaryEl.textContent = total !== undefined
       ? `${total} catalogs (AIOMetadata first · AniSync second) · ${pVer} · ${aVer} · Backup movie failover ready`
       : `${pVer} · ${aVer} · Backup movie failover ready`;
+    const parity = setupData.summary?.aioParity;
+    if (parity) {
+      if (parity.exactMatch) {
+        parityStatusEl.textContent = `✓ Primary & Backup AIOMetadata setups match identically (${parity.matchedCatalogs}/${parity.primaryCatalogs} catalogs & movie ID prefixes verified).`;
+        parityStatusEl.className = "mt-3 rounded-lg border border-accent/25 bg-paper px-3 py-2 text-xs font-medium text-ok-ink";
+      } else {
+        const gaps: string[] = [];
+        if (parity.missingCatalogs > 0 || parity.backupCatalogs !== parity.primaryCatalogs) {
+          gaps.push(`${parity.matchedCatalogs}/${parity.primaryCatalogs} catalogs matched`);
+        }
+        if (parity.missingMoviePrefixes.length) {
+          gaps.push(`Backup missing movie IDs: ${parity.missingMoviePrefixes.join(", ")}`);
+        }
+        parityStatusEl.textContent = `AIOMetadata parity notice (${gaps.join(" · ") || "catalog/ID difference"}): Export and import the exact same AIOMetadata settings across Primary and Backup so there is zero ID or catalog mismatch during failover.`;
+        parityStatusEl.className = "mt-3 rounded-lg border border-warn-border bg-warn-bg px-3 py-2 text-xs font-medium text-warn-ink";
+      }
+      parityStatusEl.hidden = false;
+    }
     expiryEl.textContent = "Expires " + new Intl.DateTimeFormat(undefined, { dateStyle: "long" }).format(new Date(setupData.expires * 1000)) + ".";
     resultEl.hidden = false;
     document.querySelector<HTMLElement>("#install-heading")!.focus();

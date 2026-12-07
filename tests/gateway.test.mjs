@@ -917,3 +917,42 @@ test("fast-fails to Backup during Primary 429 cooldown, fails over matching cata
   assert.equal((await recovered.json()).meta.name, "Inception (Primary)");
   assert.equal(primaryCalls, primaryCallsAtCooldown + 1);
 });
+
+test("reports AIOMetadata setup parity cleanly without leaking URLs and hardens API security headers", async () => {
+  const identical = publicHarness();
+  const okRes = await setup(identical);
+  assert.equal(okRes.status, 201);
+  assert.equal(okRes.headers.get("x-frame-options"), "DENY");
+  assert.equal(okRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(okRes.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(okRes.headers.get("access-control-allow-origin"), null);
+  const okBody = await okRes.json();
+  assert.deepEqual(okBody.summary.aioParity, {
+    exactMatch: true,
+    primaryCatalogs: 1,
+    backupCatalogs: 1,
+    matchedCatalogs: 1,
+    missingCatalogs: 0,
+    missingMoviePrefixes: [],
+    extraMoviePrefixes: [],
+  });
+
+  const mismatchedBackup = {
+    id: "com.aio.metadata",
+    version: "4.2.3",
+    resources: ["catalog", { name: "meta", types: ["movie"], idPrefixes: ["tmdb:"] }],
+    types: ["movie"],
+    catalogs: [{ type: "movie", id: "different.list", name: "Secret Custom Name" }],
+  };
+  const mismatch = publicHarness((url) => url.pathname.includes("backup-profile") ? mismatchedBackup : undefined);
+  const mismatchRes = await setup(mismatch);
+  assert.equal(mismatchRes.status, 201);
+  const mismatchText = await mismatchRes.text();
+  assert.equal(mismatchText.includes("Secret Custom Name"), false);
+  assert.equal(mismatchText.includes("backup-profile"), false);
+  const mismatchBody = JSON.parse(mismatchText);
+  assert.equal(mismatchBody.summary.aioParity.exactMatch, false);
+  assert.equal(mismatchBody.summary.aioParity.matchedCatalogs, 0);
+  assert.equal(mismatchBody.summary.aioParity.missingCatalogs, 1);
+  assert.deepEqual(mismatchBody.summary.aioParity.missingMoviePrefixes, ["tt", "tvdb:"]);
+});
