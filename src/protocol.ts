@@ -253,15 +253,28 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
     const value = entry[key];
     if (number(value) || (text(value, safe) && /^(?:tt)?[0-9]{1,12}$/.test(value))) result[key] = value;
   }
+  const knownIds: ObjectValue = {};
   const ids = object(entry.ids);
   if (ids) {
-    const knownIds: ObjectValue = {};
     for (const key of ["imdb", "tmdb", "tvdb", "kitsu", "mal", "anilist"]) {
       const value = ids[key];
       if (number(value) || (text(value, safe) && /^(?:tt)?[0-9]{1,12}$/.test(value))) knownIds[key] = value;
     }
-    if (Object.keys(knownIds).length) result.ids = knownIds;
   }
+  if (details) {
+    const promoted: [string, unknown][] = [
+      ["imdb", result.imdb_id ?? result.imdbId ?? result._imdbId],
+      ["tmdb", result.tmdbId ?? result._tmdbId],
+      ["tvdb", result.tvdbId ?? result._tvdbId],
+      ["kitsu", result.kitsuId ?? result._kitsuId],
+      ["mal", result.malId ?? result._malId],
+      ["anilist", result._anilistId],
+    ];
+    for (const [key, value] of promoted) {
+      if (knownIds[key] === undefined && value !== undefined) knownIds[key] = value;
+    }
+  }
+  if (Object.keys(knownIds).length) result.ids = knownIds;
   if (!details) return result;
 
   const links = safeLinks(entry.links, safe);

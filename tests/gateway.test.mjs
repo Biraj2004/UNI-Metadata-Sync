@@ -226,6 +226,8 @@ test("accepts verified tmdb-to-imdb cross-ID meta and projects safe Nuvio/Stremi
   assert.equal(response.status, 200);
   const { meta } = await response.json();
   assert.equal(meta.id, "tt1375666");
+  assert.equal(meta.ids.imdb, "tt1375666");
+  assert.equal(meta.ids.tmdb, 27205);
   assert.equal(meta.landscapePoster, "https://cdn.example/inception-wide.jpg");
   assert.equal(meta.certificationLocal, "PG-13");
   assert.deepEqual(meta.writers, ["Christopher Nolan"]);
