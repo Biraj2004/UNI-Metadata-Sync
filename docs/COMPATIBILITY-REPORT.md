@@ -6,31 +6,18 @@ Checked locally on 7 December 2026. UnifiedMeta ran with `cf` 1.0.0-rc.7 (`worke
 
 `npm run test:live` tested `/api/health`, the single-tenant gateway (`51` catalogs), and the public 3-link `/api/inspect` (`69` discovered catalogs) + `/api/setup` (`u2.` token, `54` active catalogs) endpoints against live configured upstreams (`AIOMetadata v4.2.3` primary and backup, `AniSync v1.5.3`).
 
-All 19 metadata routes returned HTTP 200 with `cache-control: private, no-store`, exact `meta.id` and `type` parity, identical ordered video IDs, season/episode fields, poster/background URLs, thumbnail counts, and filler tag counts:
+All 22 metadata routes returned HTTP 200 with client-scoped `Cache-Control: private, max-age=..., stale-while-revalidate=...` (`90s/300s` for ongoing/recent titles, `600s/1800s` for completed titles), exact `meta.id` and `type` parity, poster/background/thumbnail parity, and filler tag preservation. Ongoing shows automatically trimmed synthetic unannounced trailing placeholder stubs while keeping aired, announced, and next TBA preview slots:
 
-| Route | Source | Videos | Thumbnails | Filler | Observation |
+| Route | Source | Raw Videos | Kept Videos | Fillers Kept | Observation |
 |---|---|---:|---:|---:|---|
-| Inception `tt1375666` | AIOMetadata | 0 | 0 | 0 | Movie with poster & background |
-| Inception `tmdb:27205` | AIOMetadata | 0 | 0 | 0 | Cross-ID match (`meta.id = tt1375666`) verified |
-| Breaking Bad `tt0903747` | AIOMetadata | 80 | 80 | 0 | Seasons 0–5 preserved (vs. Backup's 67 episodes, guarding series lock) |
-| Money Heist `tt6468322` | AIOMetadata | 42 | 42 | 0 | Regular season/special order preserved |
-| Doctor Who (2005) `tt0436992` | AIOMetadata | 322 | 322 | 0 | Seasons 0–13 preserved |
-| Bleach `tt0434665` | AIOMetadata | 366 | 366 | 0 | IMDb title ID with upstream Kitsu episode IDs |
-| Bleach `kitsu:244` | AniSync | 366 | 366 | 162 | Continuous Kitsu episode list with 162 filler labels preserved |
-| TYBW first cour `kitsu:43078` | AniSync | 13 | 13 | 0 | Separate sequel cour |
-| TYBW second cour `kitsu:46903` | AniSync | 13 | 13 | 0 | Separate sequel cour |
-| TYBW recap `kitsu:48914` | AniSync | 1 | 1 | 0 | Separate recap entry |
-| One Piece `kitsu:12` | AniSync | 1410 | 1410 | 97 | Full 1,410-episode list (`~694 KB` projected) preserved |
-| Mugen Train film `kitsu:42586` | AniSync | 1 | 1 | 0 | Native movie with single video ID |
-| Mugen Train TV `kitsu:45249` | AniSync | 7 | 7 | 0 | Separate TV recut arc |
-| Entertainment District `kitsu:44081` | AniSync | 11 | 11 | 0 | Separate TV arc |
-| Attack on Titan `kitsu:7442` | AniSync | 25 | 25 | 0 | Native entry preserved |
-| Naruto `kitsu:11` | AniSync | 220 | 220 | 89 | Continuous episodes with 89 filler labels |
-| Naruto Shippuden `kitsu:1555` | AniSync | 500 | 500 | 201 | Continuous episodes with 201 filler labels |
-| Hunter x Hunter (2011) `kitsu:6448` | AniSync | 148 | 148 | 0 | Distinct from 1999 adaptation |
-| FMA: Brotherhood `kitsu:3936` | AniSync | 64 | 64 | 1 | Distinct from 2003 adaptation |
+| One Piece `kitsu:12` | AniSync | 1410 | 1181 | 97 | Kept `1..1180` released + `Episode 1181` TBA slot; pruned `229` unannounced stubs (`private, max-age=90`) |
+| One Piece `tt0388629` | AIOMetadata | 1410 | 1181 | 0 | Kept `1..1180` released + `Episode 1181` TBA slot (`79 KB` saved) |
+| Detective Conan `kitsu:210` | AniSync | 1585 | 1224 | 549 | Kept `1..1222` aired + `1223` Dec 12 announced + `1224` TBA slot; pruned `361` synthetic stubs |
+| Detective Conan `tt0131179` | AIOMetadata | 1585 | 1226 | 0 | Kept `1..1225` (including Thirty-One Island parts 1–3) + `1226` TBA slot; pruned `359` synthetic stubs (`100 KB` saved) |
+| Bleach `kitsu:244` | AniSync | 366 | 366 | 162 | Finished series untouched; `162` filler labels preserved (`private, max-age=600`) |
+| Naruto `kitsu:11` / Shippuden `kitsu:1555` | AniSync | 220 / 500 | 220 / 500 | 89 / 201 | Finished series untouched; all filler labels intact |
 
-All 6 tested live catalogs (`tmdb.trending` 18 items, `mdblist.126135` 50 items, `search.series` Bleach 7 items, `anisync_search` Bleach 16 items and `skip=20` 2 items, `anisync_schedule` Monday 40 items) matched direct upstream order and item counts.
+All 10 tested live catalogs (`tmdb.trending` `344 ms` -> `18 ms`, `mdblist.126135` `358 ms` -> `21 ms`, `search.series` & `anisync_search` for Bleach, One Piece, and Detective Conan ranking exact matches `#1` in `114–220 ms` cold / `16–18 ms` warm, plus `anisync_schedule` Monday) matched expected counts and AIOMetadata-before-AniSync ordering with zero duplicates.
 
 ## Setup website & browser responsiveness
 
@@ -51,6 +38,6 @@ Tested `http://127.0.0.1:8787/` in Chromium across Desktop (`1440x900`), Tablet 
 
 - `npm run typecheck` (`cf workers types && tsc --noEmit && tsc --project tsconfig.browser.json`) — passed (`0` errors).
 - `npm run lint` (`vp lint src tests`) — passed (`0` warnings, `0` errors).
-- `npm test` — `28/28` fixture tests passed (auth, `OPTIONS`/`HEAD`, `/api/health`, manifest `logo`/`background` branding URLs, dynamic catalogs, compressed config paths, cross-ID `tmdb:` match, `app_extras`/`links`/`trailers`, safe decorated-poster fallback, SSRF blocking, `/api/inspect` + `u2.` customization round-trip, page-1 search ranking vs `skip` preservation, backup movie + catalog recovery, series guard, 1,410-episode One Piece check, `tmdb:`-only backup & `anime`-typed AniSync acceptance, long compressed token routing up to `7,600` chars, AES-256-GCM tamper rejection, and `400 token_too_large`).
-- `npm run build` (`cf build`) and `npx cf deploy --dry-run` — passed (`48.93 kB` Worker bundle / `13.50 kB` gzip, `19` static asset files, `4` bindings verified).
+- `npm test` — `31/31` fixture tests passed (auth, `OPTIONS`/`HEAD`, `/api/health`, manifest `logo`/`background` branding URLs, dynamic catalogs, compressed config paths, cross-ID `tmdb:` match, `app_extras`/`links`/`trailers`, safe decorated-poster fallback, SSRF blocking, `/api/inspect` + `u2.` customization round-trip, page-1 search ranking vs `skip` preservation, backup movie + catalog recovery, series guard, 1,410-episode One Piece check, `tmdb:`-only backup & `anime`-typed AniSync acceptance, long compressed token routing up to `7,600` chars, AES-256-GCM tamper rejection, `400 token_too_large`, AIOMetadata deduplication & catalog ordering, ongoing episode placeholder pruning, and midnight rollover + SWR `ctx.waitUntil` caching).
+- `npm run build` (`cf build`) and `npx cf deploy --dry-run` — passed (`58.37 kB` Worker bundle / `15.89 kB` gzip, `19` static asset files, `4` bindings verified).
 - End-to-end live Chrome CDP setup test verified full interactive workflow in-browser: inspecting `51` base catalogs, opting into AniSync watchlists, renaming & reordering a catalog (`44px` touch buttons/inputs), zero mobile horizontal overflow across open `#catalog-panel` & `#install-result` at `375x812`, minting a live `u2.` install URL (`54` active catalogs), and fetching `meta/movie/tt1375666` (`200`) + `meta/series/kitsu:244` (`366` videos) cleanly with zero console or network errors.

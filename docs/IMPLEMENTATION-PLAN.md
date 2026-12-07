@@ -26,7 +26,8 @@ Implemented one strict TypeScript Cloudflare Worker (`src/index.ts`, `src/protoc
 
 - Added `OPTIONS` preflight CORS and `HEAD` support for Stremio/Nuvio transports.
 - Verified local `cf dev` Worker parity across 19 live metadata routes (including 1,410-episode One Piece, 366-episode Bleach, TYBW cours, Mugen Train movie/TV, Breaking Bad, Money Heist, Doctor Who, Naruto, HxH, FMA) and 6 live catalog routes, plus Chromium viewport verification (`375x812`, `768x1024`, `1440x900`).
-- Bundled Worker size measured 48.93 kB uncompressed (`13.50 kB` gzip); 1,410-episode fixture projection measured 19.42 ms in Node test runner. Production deployed CPU p50/p95 and physical Stremio/Nuvio Mobile/TV runs remain documented for post-deploy verification.
+- Bundled Worker size measured 58.37 kB uncompressed (`15.89 kB` gzip); 1,410-episode fixture projection measured ~19–33 ms in Node test runner. Production deployed CPU p50/p95 and physical Stremio/Nuvio Mobile/TV runs remain documented for post-deploy verification.
+- Implemented tenant-isolated isolate LRU+SWR response caching (`96` entries / `6 MB` max, `ctx.waitUntil` background revalidation), request coalescing, UTC midnight + scheduled episode-release invalidation, duplicate AIOMetadata suppression, AIOMetadata-before-AniSync catalog ordering, default exact-title search ranking, and `pruneUnreleasedPlaceholders` trimming synthetic tail stubs (`One Piece` `1410 -> 1181`, `Detective Conan` `1585 -> 1224..1226`).
 
 ## Phase 5 — public configuration UI and Cloudflare deploy readiness (complete)
 
