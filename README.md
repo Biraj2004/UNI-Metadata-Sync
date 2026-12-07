@@ -58,15 +58,15 @@
 
 ## Hosted Instance
 
-UnifiedMeta is build-verified and Cloudflare Workers Free deploy-ready. Once deployed (`npx cf deploy`), update the hosted link below with your active `*.workers.dev` or custom domain URL:
+UnifiedMeta is live on Cloudflare Workers Free:
 
-| Surface | Path / Status | Purpose |
+| Surface | URL | Purpose |
 |---|---|---|
-| Public Setup Website | `https://<your-worker>.workers.dev/` *(pending deployment)* | Configure, inspect, reorder, and seal your 3 addon manifests |
-| Health Readiness | `GET https://<your-worker>.workers.dev/api/health` | Verifies `PUBLIC_SETUP_KEY` readiness without exposing secrets |
-| Sealed Addon Manifest | `https://<your-worker>.workers.dev/u2.<sealed>/manifest.json` | Generated encrypted installation link for Stremio & Nuvio |
+| Public Setup Website | [`https://uni-metadata-sync.newkid.workers.dev/`](https://uni-metadata-sync.newkid.workers.dev/) | Configure, inspect, reorder, and seal your 3 addon manifests |
+| Health Readiness | [`https://uni-metadata-sync.newkid.workers.dev/api/health`](https://uni-metadata-sync.newkid.workers.dev/api/health) | Verifies `PUBLIC_SETUP_KEY` readiness without exposing secrets |
+| Sealed Addon Manifest | `https://uni-metadata-sync.newkid.workers.dev/u2.<sealed>/manifest.json` | Generated encrypted installation link for Stremio & Nuvio |
 
-> Deploy instructions live under [Deploying to Cloudflare Workers Free](#deploying-to-cloudflare-workers-free). After deploying, replace `<your-worker>.workers.dev` here and commit the updated URL if publishing a shared instance.
+> Self-host deploy instructions live under [Deploying to Cloudflare Workers Free](#deploying-to-cloudflare-workers-free).
 
 ---
 
