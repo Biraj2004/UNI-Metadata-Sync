@@ -74,7 +74,7 @@ if (manifest.status !== 200 || capabilities.length < 2 || capabilities.some((val
 console.log(JSON.stringify({ health: health.payload, manifest: manifest.status, catalogs: manifest.payload.catalogs.length, cache: manifest.cache }));
 
 const manifestCatalogs = manifest.payload.catalogs;
-if (manifest.payload.version !== "0.3.0" || health.payload.version !== "0.3.0") {
+if (manifest.payload.version !== "0.4.0" || health.payload.version !== "0.4.0") {
   console.error(`Version mismatch: health=${health.payload.version}, manifest=${manifest.payload.version}`);
   process.exit(1);
 }

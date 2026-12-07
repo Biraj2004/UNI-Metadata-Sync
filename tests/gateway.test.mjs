@@ -77,7 +77,7 @@ test("supports OPTIONS CORS preflight, HEAD requests, and /api/health", async ()
   const health = await h.request("/api/health");
   assert.equal(health.status, 200);
   assert.equal(health.headers.get("access-control-allow-origin"), null);
-  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.3.0" });
+  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.4.0" });
 
   const preflight = await h.request(`/${key}/manifest.json`, { method: "OPTIONS" });
   assert.equal(preflight.status, 204);
@@ -99,7 +99,7 @@ test("publishes only implemented resources and known catalogs", async () => {
     "ani.anime.anisync_search_series",
     "ani.anime.anisync_search_movies",
   ]);
-  assert.equal(m.version, "0.3.0");
+  assert.equal(m.version, "0.4.0");
   assert.equal(m.logo, "http://localhost:8787/icon-512.png");
   assert.equal(m.background, "http://localhost:8787/addon-background.png");
   assert.equal(m.catalogs[1].name, "Search - Anime Series");
