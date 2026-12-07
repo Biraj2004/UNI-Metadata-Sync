@@ -158,8 +158,15 @@ for (const [label, provider, type, id] of fixtures) {
       Boolean(forwarded?.runtime) && Array.isArray(forwarded?.app_extras?.cast) && forwarded.app_extras.cast.length > 0;
     if (!hasExpectedCrossId) failures++;
   }
-  if (id === "kitsu:43078" && (forwarded?.imdb_id !== undefined || forwarded?.tmdbId !== undefined)) {
-    failures++;
+  if (id === "kitsu:43078") {
+    const validSplitFallback = forwarded?.imdb_id === undefined &&
+      forwarded?.tmdbId === undefined &&
+      Boolean(forwarded?.runtime) &&
+      Array.isArray(forwarded?.app_extras?.cast) &&
+      forwarded.app_extras.cast.length > 0 &&
+      Array.isArray(forwarded?.trailers) &&
+      forwarded.trailers.length > 0;
+    if (!validSplitFallback) failures++;
   }
   const count = (item, match) => (item?.videos ?? []).filter(match).length;
   const thumbs = (v) => Boolean(v.thumbnail);
@@ -168,6 +175,7 @@ for (const [label, provider, type, id] of fixtures) {
   console.log(JSON.stringify({
     label, id, direct: direct.status, unified: unified.status, same,
     imdb_id: forwarded?.imdb_id ?? null, tmdbId: forwarded?.tmdbId ?? null,
+    runtime: forwarded?.runtime ?? null,
     castCount: forwarded?.app_extras?.cast?.length ?? 0, trailers: forwarded?.trailers?.length ?? 0,
     ms: unified.ms, rawVideos: origVideos.length, videos: fwdVideos.length,
     artwork: [original?.poster === forwarded?.poster, original?.background === forwarded?.background],

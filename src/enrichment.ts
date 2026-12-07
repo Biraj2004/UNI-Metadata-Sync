@@ -8,14 +8,35 @@ export interface EnrichmentKeys {
   mdblistApiKey?: string;
 }
 
-interface KitsuMappings {
+interface KitsuAnimeInfo {
   malId?: number;
   tvdbId?: number;
   tvdbSeason?: number;
   anilistId?: number;
+  subtype?: string;
+  startDate?: string;
+  runtime?: string;
+  status?: string;
+  certification?: string;
+  trailerKey?: string;
 }
 
-interface TmdbEnrichmentData {
+interface TmdbSeasonSummary {
+  seasonNumber: number;
+  airDate?: string;
+}
+
+interface TmdbSeasonCredits {
+  castNames: string[];
+  directors: string[];
+  writers: string[];
+  appCast: ObjectValue[];
+  appDirectors: ObjectValue[];
+  appWriters: ObjectValue[];
+  trailers: ObjectValue[];
+}
+
+interface TmdbEnrichmentData extends TmdbSeasonCredits {
   tmdbId: number;
   imdbId?: string;
   tvdbId?: number;
@@ -27,6 +48,15 @@ interface TmdbEnrichmentData {
   language?: string;
   certification?: string;
   imdbRating?: string;
+  seasons: TmdbSeasonSummary[];
+}
+
+interface DisplayFallbackData {
+  runtime?: string;
+  status?: string;
+  country?: string;
+  language?: string;
+  certification?: string;
   castNames: string[];
   directors: string[];
   writers: string[];
@@ -44,23 +74,51 @@ interface ResolvedEnrichment {
   tmdbId?: number;
   imdbId?: string;
   tmdb?: TmdbEnrichmentData;
+  fallback?: DisplayFallbackData;
 }
 
 const enrichmentTTL = 6 * 3_600_000;
 const negativeTTL = 15 * 60_000;
 const maxEnrichmentEntries = 128;
-const enrichmentBudgetMs = 2_400;
+const enrichmentBudgetMs = 2_800;
+const maxParentHops = 2;
 const ytKeyPattern = /^[A-Za-z0-9_-]{11}$/;
 const tmdbImageW500 = "https://image.tmdb.org/t/p/w500";
 const allowedHosts = new Set(["kitsu.app", "api.mdblist.com", "api.themoviedb.org"]);
+const kitsuParentRoleOrder = new Map([
+  ["parent_story", 0],
+  ["full_story", 1],
+  ["prequel", 2],
+]);
 
 function positiveInt(value: unknown): number | undefined {
   const num = typeof value === "number" ? value : typeof value === "string" && /^\d{1,12}$/.test(value.trim()) ? Number(value.trim()) : NaN;
   return Number.isSafeInteger(num) && num > 0 ? num : undefined;
 }
 
+function nonNegativeInt(value: unknown): number | undefined {
+  const num = typeof value === "number" ? value : typeof value === "string" && /^\d{1,6}$/.test(value.trim()) ? Number(value.trim()) : NaN;
+  return Number.isSafeInteger(num) && num >= 0 ? num : undefined;
+}
+
 function imdbString(value: unknown): string | undefined {
   return typeof value === "string" && /^tt\d{1,12}$/.test(value.trim()) ? value.trim() : undefined;
+}
+
+function mapKitsuStatus(raw: unknown): string | undefined {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (value === "finished") return "Ended";
+  if (value === "current") return "Returning Series";
+  if (value === "upcoming") return "Upcoming";
+  if (value === "tba") return "TBA";
+  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+}
+
+function mapKitsuCertification(raw: unknown): string | undefined {
+  const value = typeof raw === "string" ? raw.trim().toUpperCase() : "";
+  if (value === "G" || value === "PG" || value === "PG-13" || value === "R") return value;
+  if (value === "R18") return "NC-17";
+  return undefined;
 }
 
 function readReleaseStartYear(meta: ObjectValue): number | undefined {
@@ -99,6 +157,38 @@ function isSameTitleScope(tmdbDate: string | undefined, mediaType: "movie" | "tv
   if (startYear !== undefined && tmdbYear === startYear) return true;
   if (ep1Ms !== undefined && Number.isFinite(tmdbMs) && Math.abs(tmdbMs - ep1Ms) <= 14 * 86_400_000) return true;
   return false;
+}
+
+function selectMatchingTmdbSeason(seasons: TmdbSeasonSummary[], subtype?: string, startDate?: string): number | undefined {
+  if (!seasons.length) return undefined;
+  if (subtype === "special" || subtype === "ova" || subtype === "music") {
+    return seasons.some((s) => s.seasonNumber === 0) ? 0 : undefined;
+  }
+  const candidates = seasons.filter((s) => s.seasonNumber > 1 && s.airDate && /^\d{4}-\d{2}-\d{2}/.test(s.airDate));
+  if (!candidates.length || !startDate || !/^\d{4}-\d{2}-\d{2}/.test(startDate)) return undefined;
+
+  const courMs = Date.parse(`${startDate.slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(courMs)) return undefined;
+
+  let closestNum: number | undefined;
+  let closestDiff = Infinity;
+  let latestPriorNum: number | undefined;
+  let latestPriorMs = -Infinity;
+
+  for (const season of candidates) {
+    const seasonMs = Date.parse(`${season.airDate!.slice(0, 10)}T00:00:00Z`);
+    if (!Number.isFinite(seasonMs)) continue;
+    const diff = Math.abs(seasonMs - courMs);
+    if (diff <= 35 * 86_400_000 && diff < closestDiff) {
+      closestDiff = diff;
+      closestNum = season.seasonNumber;
+    }
+    if (seasonMs <= courMs + 7 * 86_400_000 && seasonMs >= latestPriorMs) {
+      latestPriorMs = seasonMs;
+      latestPriorNum = season.seasonNumber;
+    }
+  }
+  return closestNum ?? latestPriorNum;
 }
 
 function extractUsCertification(data: ObjectValue, mediaType: "movie" | "tv"): string | undefined {
@@ -187,7 +277,7 @@ function extractTmdbTrailers(data: ObjectValue): ObjectValue[] {
   return trailers;
 }
 
-function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" | "tv"): TmdbEnrichmentData {
+function parseTmdbCredits(data: ObjectValue): TmdbSeasonCredits {
   const credits = object(data.credits);
   const rawCast = Array.isArray(credits?.cast) ? credits.cast.map(object).filter((x): x is ObjectValue => Boolean(x)) : [];
   const rawCrew = Array.isArray(credits?.crew) ? credits.crew.map(object).filter((x): x is ObjectValue => Boolean(x)) : [];
@@ -227,11 +317,35 @@ function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" |
     }
   }
 
+  return {
+    castNames,
+    directors: appDirectors.map((p) => p.name as string),
+    writers: appWriters.map((p) => p.name as string),
+    appCast,
+    appDirectors,
+    appWriters,
+    trailers: extractTmdbTrailers(data),
+  };
+}
+
+function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" | "tv"): TmdbEnrichmentData {
+  const baseCredits = parseTmdbCredits(data);
   const voteAverage = typeof data.vote_average === "number" && Number.isFinite(data.vote_average) && data.vote_average > 0
     ? data.vote_average.toFixed(1)
     : undefined;
+  const rawSeasons = Array.isArray(data.seasons) ? data.seasons.map(object).filter((x): x is ObjectValue => Boolean(x)) : [];
+  const seasons: TmdbSeasonSummary[] = [];
+  for (const season of rawSeasons) {
+    const seasonNumber = nonNegativeInt(season.season_number);
+    if (seasonNumber === undefined) continue;
+    seasons.push({
+      seasonNumber,
+      airDate: typeof season.air_date === "string" ? season.air_date.trim() : undefined,
+    });
+  }
 
   return {
+    ...baseCredits,
     tmdbId,
     imdbId: imdbString(object(data.external_ids)?.imdb_id) ?? imdbString(data.imdb_id),
     tvdbId: positiveInt(object(data.external_ids)?.tvdb_id),
@@ -245,22 +359,49 @@ function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" |
     language: typeof data.original_language === "string" && data.original_language.trim() ? data.original_language.trim() : undefined,
     certification: extractUsCertification(data, mediaType),
     imdbRating: voteAverage,
-    castNames,
-    directors: appDirectors.map((p) => p.name as string),
-    writers: appWriters.map((p) => p.name as string),
-    appCast,
-    appDirectors,
-    appWriters,
-    trailers: extractTmdbTrailers(data),
+    seasons,
   };
 }
 
+function applyDisplayFields(out: ObjectValue, fields: DisplayFallbackData, includeRating?: string): void {
+  const existingCastExtras = object(out.app_extras)?.cast;
+  const hasRichCast = Array.isArray(existingCastExtras) && existingCastExtras.length > 0;
+
+  if (!out.runtime && fields.runtime) out.runtime = fields.runtime;
+  if (!out.status && fields.status) out.status = fields.status;
+  if (!out.country && fields.country) out.country = fields.country;
+  if (!out.language && fields.language) out.language = fields.language;
+  if (!out.imdbRating && includeRating) out.imdbRating = includeRating;
+  if (!out.certification && fields.certification) out.certification = fields.certification;
+  if ((!Array.isArray(out.trailers) || !out.trailers.length) && fields.trailers.length) {
+    out.trailers = fields.trailers;
+  }
+  if ((!Array.isArray(out.director) || !out.director.length) && (!out.director || Array.isArray(out.director)) && fields.directors.length) {
+    out.director = fields.directors;
+  }
+  if (!out.writer && !out.writers && fields.writers.length) {
+    out.writer = fields.writers;
+  }
+  if ((!Array.isArray(out.cast) || !out.cast.length) && fields.castNames.length) {
+    out.cast = fields.castNames;
+  }
+  const prevExtras = object(out.app_extras) ?? {};
+  const nextExtras: ObjectValue = { ...prevExtras };
+  if (!nextExtras.certification && fields.certification) nextExtras.certification = fields.certification;
+  if (!hasRichCast && fields.appCast.length) nextExtras.cast = fields.appCast;
+  if ((!Array.isArray(nextExtras.directors) || !nextExtras.directors.length) && fields.appDirectors.length) {
+    nextExtras.directors = fields.appDirectors;
+  }
+  if ((!Array.isArray(nextExtras.writers) || !nextExtras.writers.length) && fields.appWriters.length) {
+    nextExtras.writers = fields.appWriters;
+  }
+  if (Object.keys(nextExtras).length) out.app_extras = nextExtras;
+}
+
 function mergeResolvedIntoMeta(meta: ObjectValue, resolved: ResolvedEnrichment): ObjectValue {
-  if (!resolved.verifiedMatch && !resolved.malId && !resolved.anilistId) return meta;
+  if (!resolved.verifiedMatch && !resolved.malId && !resolved.anilistId && !resolved.fallback) return meta;
   const out: ObjectValue = { ...meta };
   const ids = { ...object(meta.ids) };
-  const existingCastExtras = object(meta.app_extras)?.cast;
-  const hasRichCast = Array.isArray(existingCastExtras) && existingCastExtras.length > 0;
   const kitsuNum = typeof meta.id === "string" && meta.id.startsWith("kitsu:") ? positiveInt(meta.id.slice(6)) : undefined;
 
   if (kitsuNum && ids.kitsu === undefined) ids.kitsu = kitsuNum;
@@ -283,35 +424,11 @@ function mergeResolvedIntoMeta(meta: ObjectValue, resolved: ResolvedEnrichment):
       if (out.imdb_id === undefined) out.imdb_id = resolved.imdbId;
       if (ids.imdb === undefined) ids.imdb = resolved.imdbId;
     }
-
-    const tmdb = resolved.tmdb;
-    if (tmdb) {
-      if (!out.runtime && tmdb.runtime) out.runtime = tmdb.runtime;
-      if (!out.status && tmdb.status) out.status = tmdb.status;
-      if (!out.country && tmdb.country) out.country = tmdb.country;
-      if (!out.language && tmdb.language) out.language = tmdb.language;
-      if (!out.imdbRating && tmdb.imdbRating) out.imdbRating = tmdb.imdbRating;
-      if (!out.certification && tmdb.certification) out.certification = tmdb.certification;
-      if ((!Array.isArray(out.trailers) || !out.trailers.length) && tmdb.trailers.length) {
-        out.trailers = tmdb.trailers;
-      }
-      if (!out.director && (!Array.isArray(out.director) || !out.director.length) && tmdb.directors.length) {
-        out.director = tmdb.directors;
-      }
-      if (!out.writer && !out.writers && tmdb.writers.length) {
-        out.writer = tmdb.writers;
-      }
-      if ((!Array.isArray(out.cast) || !out.cast.length) && tmdb.castNames.length) {
-        out.cast = tmdb.castNames;
-      }
-      const prevExtras = object(out.app_extras) ?? {};
-      const nextExtras: ObjectValue = { ...prevExtras };
-      if (!nextExtras.certification && tmdb.certification) nextExtras.certification = tmdb.certification;
-      if (!hasRichCast && tmdb.appCast.length) nextExtras.cast = tmdb.appCast;
-      if (!Array.isArray(nextExtras.directors) && tmdb.appDirectors.length) nextExtras.directors = tmdb.appDirectors;
-      if (!Array.isArray(nextExtras.writers) && tmdb.appWriters.length) nextExtras.writers = tmdb.appWriters;
-      if (Object.keys(nextExtras).length) out.app_extras = nextExtras;
+    if (resolved.tmdb) {
+      applyDisplayFields(out, resolved.tmdb, resolved.tmdb.imdbRating);
     }
+  } else if (resolved.fallback) {
+    applyDisplayFields(out, resolved.fallback);
   }
 
   if (Object.keys(ids).length) out.ids = ids;
@@ -323,6 +440,9 @@ export function createMetaEnricher(
   now: () => number = Date.now,
 ) {
   const cache = new Map<string, { value: ResolvedEnrichment; expires: number }>();
+  const kitsuCache = new Map<number, { value: KitsuAnimeInfo; expires: number }>();
+  const tmdbCache = new Map<string, { value: TmdbEnrichmentData; expires: number }>();
+  const seasonCache = new Map<string, { value: TmdbSeasonCredits; expires: number }>();
   const inflight = new Map<string, Promise<ResolvedEnrichment | undefined>>();
 
   async function fetchJson(url: URL, signal: AbortSignal, accept = "application/json"): Promise<ObjectValue | undefined> {
@@ -344,64 +464,98 @@ export function createMetaEnricher(
     }
   }
 
-  function remember(key: string, value: ResolvedEnrichment, ttl: number) {
-    if (cache.size >= maxEnrichmentEntries && !cache.has(key)) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== undefined) cache.delete(oldest);
+  function remember<K, V>(store: Map<K, { value: V; expires: number }>, key: K, value: V, ttl: number) {
+    if (store.size >= maxEnrichmentEntries && !store.has(key)) {
+      const oldest = store.keys().next().value;
+      if (oldest !== undefined) store.delete(oldest);
     }
-    cache.set(key, { value, expires: now() + ttl });
+    store.set(key, { value, expires: now() + ttl });
   }
 
-  async function fetchKitsuMappings(kitsuId: number, signal: AbortSignal): Promise<KitsuMappings> {
-    const url = new URL(`https://kitsu.app/api/edge/anime/${kitsuId}/mappings`);
+  function readCached<K, V>(store: Map<K, { value: V; expires: number }>, key: K): V | undefined {
+    const entry = store.get(key);
+    if (!entry || entry.expires <= now()) return undefined;
+    store.delete(key);
+    store.set(key, entry);
+    return entry.value;
+  }
+
+  async function fetchKitsuAnime(kitsuId: number, signal: AbortSignal): Promise<KitsuAnimeInfo> {
+    const cached = readCached(kitsuCache, kitsuId);
+    if (cached) return cached;
+
+    const url = new URL(`https://kitsu.app/api/edge/anime/${kitsuId}?include=mappings`);
     const body = await fetchJson(url, signal, "application/vnd.api+json");
-    const data = Array.isArray(body?.data) ? body.data : [];
-    const mappings: KitsuMappings = {};
-    for (const raw of data) {
-      const attrs = object(object(raw)?.attributes);
-      const site = typeof attrs?.externalSite === "string" ? attrs.externalSite : "";
-      const extId = typeof attrs?.externalId === "string" ? attrs.externalId.trim() : String(attrs?.externalId ?? "");
-      if (site === "myanimelist/anime") mappings.malId = positiveInt(extId) ?? mappings.malId;
-      else if (site === "anilist/anime") mappings.anilistId = positiveInt(extId) ?? mappings.anilistId;
-      else if (site === "thetvdb/series") mappings.tvdbId = positiveInt(extId) ?? mappings.tvdbId;
+    const attrs = object(object(body?.data)?.attributes);
+    const included = Array.isArray(body?.included) ? body.included : [];
+    const epLen = positiveInt(attrs?.episodeLength);
+    const ytRaw = typeof attrs?.youtubeVideoId === "string" ? attrs.youtubeVideoId.trim() : "";
+
+    const info: KitsuAnimeInfo = {
+      subtype: typeof attrs?.subtype === "string" ? attrs.subtype.trim().toLowerCase() : undefined,
+      startDate: typeof attrs?.startDate === "string" ? attrs.startDate.trim() : undefined,
+      runtime: epLen ? `${epLen}min` : undefined,
+      status: mapKitsuStatus(attrs?.status),
+      certification: mapKitsuCertification(attrs?.ageRating),
+      trailerKey: ytKeyPattern.test(ytRaw) ? ytRaw : undefined,
+    };
+
+    for (const raw of included) {
+      const item = object(raw);
+      if (!item || item.type !== "mappings") continue;
+      const mapAttrs = object(item.attributes);
+      const site = typeof mapAttrs?.externalSite === "string" ? mapAttrs.externalSite : "";
+      const extId = typeof mapAttrs?.externalId === "string" ? mapAttrs.externalId.trim() : String(mapAttrs?.externalId ?? "");
+      if (site === "myanimelist/anime") info.malId = positiveInt(extId) ?? info.malId;
+      else if (site === "anilist/anime") info.anilistId = positiveInt(extId) ?? info.anilistId;
+      else if (site === "thetvdb/series") info.tvdbId = positiveInt(extId) ?? info.tvdbId;
       else if (site === "thetvdb") {
         const [seriesPart, seasonPart] = extId.split("/");
-        mappings.tvdbId = mappings.tvdbId ?? positiveInt(seriesPart);
+        info.tvdbId = info.tvdbId ?? positiveInt(seriesPart);
         const season = positiveInt(seasonPart);
-        if (season !== undefined) mappings.tvdbSeason = season;
+        if (season !== undefined) info.tvdbSeason = season;
       }
     }
-    return mappings;
+
+    if (body) remember(kitsuCache, kitsuId, info, enrichmentTTL);
+    return info;
   }
 
-  async function fetchTmdbDetails(
-    tmdbId: number,
+  async function fetchKitsuParentIds(kitsuId: number, signal: AbortSignal): Promise<number[]> {
+    const url = new URL(`https://kitsu.app/api/edge/anime/${kitsuId}/media-relationships?include=destination`);
+    const body = await fetchJson(url, signal, "application/vnd.api+json");
+    const items = Array.isArray(body?.data) ? body.data : [];
+    const parentCandidates: Array<{ id: number; rank: number }> = [];
+    for (const raw of items) {
+      const item = object(raw);
+      if (!item) continue;
+      const relAttrs = object(item.attributes);
+      const role = typeof relAttrs?.role === "string" ? relAttrs.role.trim().toLowerCase() : "";
+      const rank = kitsuParentRoleOrder.get(role);
+      const dest = object(object(object(item.relationships)?.destination)?.data);
+      if (rank !== undefined && dest?.type === "anime") {
+        const targetId = positiveInt(dest.id);
+        if (targetId && targetId !== kitsuId) parentCandidates.push({ id: targetId, rank });
+      }
+    }
+    parentCandidates.sort((a, b) => a.rank - b.rank);
+    return [...new Set(parentCandidates.map((entry) => entry.id))];
+  }
+
+  async function lookupTmdbFromMappings(
+    info: KitsuAnimeInfo,
     mediaType: "movie" | "tv",
-    apiKey: string,
+    keys: EnrichmentKeys,
     signal: AbortSignal,
-  ): Promise<TmdbEnrichmentData | undefined> {
-    const url = new URL(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}`);
-    url.searchParams.set("api_key", apiKey);
-    url.searchParams.set("language", "en-US");
-    url.searchParams.set("append_to_response", "credits,content_ratings,release_dates,videos,external_ids");
-    const body = await fetchJson(url, signal);
-    return body ? parseTmdbDetail(body, tmdbId, mediaType) : undefined;
-  }
+    initialTmdb?: number,
+    initialImdb?: string,
+  ): Promise<{ tmdbId?: number; imdbId?: string }> {
+    let candidateTmdb = initialTmdb;
+    let candidateImdb = initialImdb;
 
-  async function resolveKitsu(meta: ObjectValue, keys: EnrichmentKeys, signal: AbortSignal): Promise<ResolvedEnrichment | undefined> {
-    const id = typeof meta.id === "string" ? meta.id : "";
-    const kitsuNum = id.startsWith("kitsu:") ? positiveInt(id.slice(6)) : undefined;
-    if (!kitsuNum) return undefined;
-
-    const mediaType: "movie" | "tv" = meta.type === "movie" ? "movie" : "tv";
-    const mappings = await fetchKitsuMappings(kitsuNum, signal);
-    let candidateTmdb = positiveInt(meta.tmdbId ?? meta._tmdbId ?? object(meta.ids)?.tmdb);
-    let candidateImdb = imdbString(meta.imdb_id ?? meta.imdbId ?? meta._imdbId ?? object(meta.ids)?.imdb);
-    const candidateTvdb = mappings.tvdbId;
-
-    if (!candidateTmdb && mappings.malId && keys.mdblistApiKey) {
+    if (!candidateTmdb && info.malId && keys.mdblistApiKey) {
       const mdbType = mediaType === "movie" ? "movie" : "show";
-      const mdbUrl = new URL(`https://api.mdblist.com/mal/${mdbType}/${mappings.malId}`);
+      const mdbUrl = new URL(`https://api.mdblist.com/mal/${mdbType}/${info.malId}`);
       mdbUrl.searchParams.set("apikey", keys.mdblistApiKey);
       const mdbBody = await fetchJson(mdbUrl, signal);
       const mdbIds = object(mdbBody?.ids);
@@ -409,8 +563,8 @@ export function createMetaEnricher(
       candidateImdb = imdbString(mdbIds?.imdb) ?? candidateImdb;
     }
 
-    if (!candidateTmdb && keys.tmdbApiKey && (candidateTvdb || candidateImdb)) {
-      const externalId = candidateImdb ?? String(candidateTvdb);
+    if (!candidateTmdb && keys.tmdbApiKey && (info.tvdbId || candidateImdb)) {
+      const externalId = candidateImdb ?? String(info.tvdbId);
       const source = candidateImdb ? "imdb_id" : "tvdb_id";
       const findUrl = new URL(`https://api.themoviedb.org/3/find/${encodeURIComponent(externalId)}`);
       findUrl.searchParams.set("api_key", keys.tmdbApiKey);
@@ -422,32 +576,171 @@ export function createMetaEnricher(
       }
     }
 
+    return { tmdbId: candidateTmdb, imdbId: candidateImdb };
+  }
+
+  async function fetchTmdbDetails(
+    tmdbId: number,
+    mediaType: "movie" | "tv",
+    apiKey: string,
+    signal: AbortSignal,
+  ): Promise<TmdbEnrichmentData | undefined> {
+    const key = `${mediaType}:${tmdbId}`;
+    const cached = readCached(tmdbCache, key);
+    if (cached) return cached;
+
+    const url = new URL(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}`);
+    url.searchParams.set("api_key", apiKey);
+    url.searchParams.set("language", "en-US");
+    url.searchParams.set("append_to_response", "credits,content_ratings,release_dates,videos,external_ids");
+    const body = await fetchJson(url, signal);
+    if (!body) return undefined;
+    const parsed = parseTmdbDetail(body, tmdbId, mediaType);
+    remember(tmdbCache, key, parsed, enrichmentTTL);
+    return parsed;
+  }
+
+  async function fetchTmdbSeason(
+    tmdbId: number,
+    seasonNumber: number,
+    apiKey: string,
+    signal: AbortSignal,
+  ): Promise<TmdbSeasonCredits | undefined> {
+    const key = `${tmdbId}:s${seasonNumber}`;
+    const cached = readCached(seasonCache, key);
+    if (cached) return cached;
+
+    const url = new URL(`https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNumber}`);
+    url.searchParams.set("api_key", apiKey);
+    url.searchParams.set("language", "en-US");
+    url.searchParams.set("append_to_response", "credits,videos");
+    const body = await fetchJson(url, signal);
+    if (!body) return undefined;
+    const parsed = parseTmdbCredits(body);
+    remember(seasonCache, key, parsed, enrichmentTTL);
+    return parsed;
+  }
+
+  function kitsuFallbackOnly(info: KitsuAnimeInfo): DisplayFallbackData | undefined {
+    const trailers = info.trailerKey ? [{ source: info.trailerKey, type: "Trailer" }] : [];
+    if (!info.runtime && !info.status && !info.certification && !trailers.length) return undefined;
+    return {
+      runtime: info.runtime,
+      status: info.status,
+      certification: info.certification,
+      castNames: [],
+      directors: [],
+      writers: [],
+      appCast: [],
+      appDirectors: [],
+      appWriters: [],
+      trailers,
+    };
+  }
+
+  async function buildParentSeasonFallback(
+    info: KitsuAnimeInfo,
+    parentTmdb: TmdbEnrichmentData | undefined,
+    apiKey: string | undefined,
+    signal: AbortSignal,
+  ): Promise<DisplayFallbackData | undefined> {
+    if (!parentTmdb || !apiKey) return kitsuFallbackOnly(info);
+
+    const matchedSeason = parentTmdb.mediaType === "tv"
+      ? selectMatchingTmdbSeason(parentTmdb.seasons, info.subtype, info.startDate)
+      : undefined;
+    const seasonCredits = matchedSeason !== undefined
+      ? await fetchTmdbSeason(parentTmdb.tmdbId, matchedSeason, apiKey, signal)
+      : undefined;
+
+    const credits = seasonCredits && seasonCredits.appCast.length ? seasonCredits : parentTmdb;
+    const directors = seasonCredits && seasonCredits.appDirectors.length ? seasonCredits : parentTmdb;
+    const writers = seasonCredits && seasonCredits.appWriters.length ? seasonCredits : parentTmdb;
+    const trailers = info.trailerKey
+      ? [{ source: info.trailerKey, type: "Trailer" }]
+      : matchedSeason !== undefined && matchedSeason > 1 && seasonCredits?.trailers.length
+        ? seasonCredits.trailers
+        : [];
+
+    return {
+      runtime: info.runtime ?? parentTmdb.runtime,
+      status: info.status,
+      country: parentTmdb.country,
+      language: parentTmdb.language,
+      certification: info.certification ?? parentTmdb.certification,
+      castNames: credits.castNames,
+      directors: directors.directors,
+      writers: writers.writers,
+      appCast: credits.appCast,
+      appDirectors: directors.appDirectors,
+      appWriters: writers.appWriters,
+      trailers,
+    };
+  }
+
+  async function resolveKitsu(meta: ObjectValue, keys: EnrichmentKeys, signal: AbortSignal): Promise<ResolvedEnrichment | undefined> {
+    const id = typeof meta.id === "string" ? meta.id : "";
+    const kitsuNum = id.startsWith("kitsu:") ? positiveInt(id.slice(6)) : undefined;
+    if (!kitsuNum) return undefined;
+
+    const mediaType: "movie" | "tv" = meta.type === "movie" ? "movie" : "tv";
+    const info = await fetchKitsuAnime(kitsuNum, signal);
+    const metaTmdb = positiveInt(meta.tmdbId ?? meta._tmdbId ?? object(meta.ids)?.tmdb);
+    const metaImdb = imdbString(meta.imdb_id ?? meta.imdbId ?? meta._imdbId ?? object(meta.ids)?.imdb);
+
+    const direct = await lookupTmdbFromMappings(info, mediaType, keys, signal, metaTmdb, metaImdb);
+    let candidateTmdb = direct.tmdbId;
+    const candidateImdb = direct.imdbId;
+    let resolvedViaParent = false;
+
+    if (!candidateTmdb && (keys.tmdbApiKey || keys.mdblistApiKey)) {
+      const visited = new Set([kitsuNum]);
+      let frontier = await fetchKitsuParentIds(kitsuNum, signal);
+      for (let hop = 0; hop < maxParentHops && frontier.length && !candidateTmdb; hop += 1) {
+        const parentId = frontier.find((pid) => !visited.has(pid));
+        if (!parentId) break;
+        visited.add(parentId);
+        const parentInfo = await fetchKitsuAnime(parentId, signal);
+        const parentLookup = await lookupTmdbFromMappings(parentInfo, mediaType, keys, signal);
+        if (parentLookup.tmdbId) {
+          candidateTmdb = parentLookup.tmdbId;
+          resolvedViaParent = true;
+          break;
+        }
+        const nextParents = await fetchKitsuParentIds(parentId, signal);
+        frontier = nextParents.filter((pid) => !visited.has(pid));
+      }
+    }
+
     if (!candidateTmdb || !keys.tmdbApiKey) {
       return {
         verifiedMatch: false,
-        malId: mappings.malId,
-        anilistId: mappings.anilistId,
-        tvdbId: mappings.tvdbSeason && mappings.tvdbSeason > 1 ? undefined : candidateTvdb,
+        malId: info.malId,
+        anilistId: info.anilistId,
+        tvdbId: info.tvdbSeason && info.tvdbSeason > 1 ? undefined : info.tvdbId,
+        fallback: kitsuFallbackOnly(info),
       };
     }
 
     const tmdb = await fetchTmdbDetails(candidateTmdb, mediaType, keys.tmdbApiKey, signal);
-    if (!tmdb || !isSameTitleScope(tmdb.startDate, mediaType, meta, mappings.tvdbSeason)) {
+    if (!resolvedViaParent && tmdb && isSameTitleScope(tmdb.startDate, mediaType, meta, info.tvdbSeason)) {
       return {
-        verifiedMatch: false,
-        malId: mappings.malId,
-        anilistId: mappings.anilistId,
+        verifiedMatch: true,
+        malId: info.malId,
+        anilistId: info.anilistId,
+        tvdbId: tmdb.tvdbId ?? info.tvdbId,
+        tmdbId: tmdb.tmdbId,
+        imdbId: tmdb.imdbId ?? candidateImdb,
+        tmdb,
       };
     }
 
+    const fallback = await buildParentSeasonFallback(info, tmdb, keys.tmdbApiKey, signal);
     return {
-      verifiedMatch: true,
-      malId: mappings.malId,
-      anilistId: mappings.anilistId,
-      tvdbId: tmdb.tvdbId ?? candidateTvdb,
-      tmdbId: tmdb.tmdbId,
-      imdbId: tmdb.imdbId ?? candidateImdb,
-      tmdb,
+      verifiedMatch: false,
+      malId: info.malId,
+      anilistId: info.anilistId,
+      fallback,
     };
   }
 
@@ -490,13 +783,8 @@ export function createMetaEnricher(
       ? `kitsu:${id}:${mediaType}:${Boolean(keys.tmdbApiKey)}:${Boolean(keys.mdblistApiKey)}`
       : `tmdb:${existingTmdbId}:${mediaType}`;
 
-    const ts = now();
-    const cached = cache.get(cacheKey);
-    if (cached && cached.expires > ts) {
-      cache.delete(cacheKey);
-      cache.set(cacheKey, cached);
-      return mergeResolvedIntoMeta(meta, cached.value);
-    }
+    const cached = readCached(cache, cacheKey);
+    if (cached) return mergeResolvedIntoMeta(meta, cached);
 
     const task = async (): Promise<ResolvedEnrichment | undefined> => {
       const signal = AbortSignal.timeout(enrichmentBudgetMs);
@@ -504,7 +792,7 @@ export function createMetaEnricher(
         ? await resolveKitsu(meta, keys, signal)
         : await resolveExistingTmdb(meta, keys, signal);
       if (resolved) {
-        remember(cacheKey, resolved, resolved.verifiedMatch ? enrichmentTTL : negativeTTL);
+        remember(cache, cacheKey, resolved, resolved.verifiedMatch ? enrichmentTTL : negativeTTL);
       }
       return resolved;
     };

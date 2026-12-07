@@ -982,6 +982,18 @@ test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while block
       return { meta: { ...native, releaseInfo: "2004-2012" } };
     }
     if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A43078")) return { meta: tybw };
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A684")) {
+      return {
+        meta: {
+          id: "kitsu:684",
+          type: "series",
+          name: "Bleach: Memories in the Rain",
+          poster: "https://media.kitsu.app/ova684.jpg",
+          releaseInfo: "2005",
+          videos: [{ id: "kitsu:684:1", season: 1, episode: 1, title: "Episode 1", released: "2005-06-12T00:00:00Z" }],
+        },
+      };
+    }
     if (url.hostname === "aio.example" && url.pathname.includes("tt0434665")) {
       return {
         meta: {
@@ -991,20 +1003,47 @@ test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while block
         },
       };
     }
-    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/244/mappings") {
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/244") {
       return {
-        data: [
-          { attributes: { externalSite: "myanimelist/anime", externalId: "269" } },
-          { attributes: { externalSite: "thetvdb/series", externalId: "74796" } },
-          { attributes: { externalSite: "anilist/anime", externalId: "269" } },
+        data: {
+          attributes: { subtype: "tv", startDate: "2004-10-05", episodeLength: 24, status: "finished", ageRating: "PG" },
+        },
+        included: [
+          { type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "269" } },
+          { type: "mappings", attributes: { externalSite: "thetvdb/series", externalId: "74796" } },
+          { type: "mappings", attributes: { externalSite: "anilist/anime", externalId: "269" } },
         ],
       };
     }
-    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/43078/mappings") {
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/43078") {
+      return {
+        data: {
+          attributes: { subtype: "tv", startDate: "2022-10-10", episodeLength: 24, status: "finished", ageRating: "R", youtubeVideoId: "fzR82oXbjnY" },
+        },
+        included: [
+          { type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "41467" } },
+          { type: "mappings", attributes: { externalSite: "anilist/anime", externalId: "116674" } },
+        ],
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/684") {
+      return {
+        data: {
+          attributes: { subtype: "special", startDate: "2005-06-12", episodeLength: 29, status: "finished", ageRating: "PG" },
+        },
+        included: [
+          { type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "762" } },
+        ],
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/684/media-relationships") {
       return {
         data: [
-          { attributes: { externalSite: "myanimelist/anime", externalId: "41467" } },
-          { attributes: { externalSite: "anilist/anime", externalId: "116674" } },
+          {
+            type: "mediaRelationships",
+            attributes: { role: "parent_story" },
+            relationships: { destination: { data: { type: "anime", id: "244" } } },
+          },
         ],
       };
     }
@@ -1025,10 +1064,32 @@ test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while block
         vote_average: 8.4,
         external_ids: { imdb_id: "tt0434665", tvdb_id: 74796 },
         content_ratings: { results: [{ iso_3166_1: "US", rating: "TV-MA" }] },
+        seasons: [
+          { season_number: 0, air_date: "2004-12-18" },
+          { season_number: 1, air_date: "2004-10-05" },
+          { season_number: 2, air_date: "2022-10-11" },
+        ],
         videos: { results: [{ site: "YouTube", type: "Trailer", official: true, key: "oZ67d9XSjFs" }] },
         credits: {
           cast: [{ id: 81856, name: "Masakazu Morita", character: "Ichigo Kurosaki (voice)", profile_path: "/morita.jpg" }],
           crew: [{ id: 1001, name: "Noriyuki Abe", job: "Director" }, { id: 1002, name: "Masashi Sogo", department: "Writing", job: "Series Composition" }],
+        },
+      };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/30984/season/2") {
+      return {
+        credits: {
+          cast: [{ id: 81856, name: "Masakazu Morita", character: "Ichigo Kurosaki (voice)", profile_path: "/morita-s2.jpg" }],
+          crew: [{ id: 1003, name: "Tomohisa Taguchi", job: "Director" }],
+        },
+        videos: { results: [{ site: "YouTube", type: "Trailer", official: true, key: "s2fallback99" }] },
+      };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/30984/season/0") {
+      return {
+        credits: {
+          cast: [{ id: 81857, name: "Fumiko Orikasa", character: "Rukia Kuchiki (voice)", profile_path: "/orikasa.jpg" }],
+          crew: [],
         },
       };
     }
@@ -1065,7 +1126,7 @@ test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while block
   assert.equal(kitsuMeta.videos[0].id, "kitsu:244:64");
   assert.equal(kitsuMeta.videos[0].title, "[Filler] Example label");
 
-  // 2. Kitsu 43078 (TYBW 2022) blocks parent tt0434665 / tmdb:30984 collision
+  // 2. Kitsu 43078 (TYBW 2022) blocks parent tt0434665 / tmdb:30984 collision while supplying non-colliding display metadata
   const tybwRes = await h.request(`/${key}/meta/series/kitsu%3A43078.json`);
   assert.equal(tybwRes.status, 200);
   const tybwMeta = (await tybwRes.json()).meta;
@@ -1076,6 +1137,31 @@ test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while block
   assert.equal(tybwMeta.ids.kitsu, 43078);
   assert.equal(tybwMeta.ids.anilist, 116674);
   assert.equal(tybwMeta.poster, tybw.poster);
+  assert.equal(tybwMeta.runtime, "24min");
+  assert.equal(tybwMeta.status, "Ended");
+  assert.equal(tybwMeta.country, "JP");
+  assert.equal(tybwMeta.language, "ja");
+  assert.equal(tybwMeta.app_extras.certification, "R");
+  assert.equal(tybwMeta.app_extras.cast[0].name, "Masakazu Morita");
+  assert.equal(tybwMeta.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/morita-s2.jpg");
+  assert.deepEqual(tybwMeta.director, ["Tomohisa Taguchi"]);
+  assert.deepEqual(tybwMeta.trailers, [{ source: "fzR82oXbjnY", type: "Trailer" }]);
+
+  // 2b. Kitsu 684 (OVA special) walks parent_story without leaking parent tt0434665 / tmdb:30984
+  const ovaRes = await h.request(`/${key}/meta/series/kitsu%3A684.json`);
+  assert.equal(ovaRes.status, 200);
+  const ovaMeta = (await ovaRes.json()).meta;
+  assert.equal(ovaMeta.id, "kitsu:684");
+  assert.equal(ovaMeta.imdb_id, undefined);
+  assert.equal(ovaMeta.tmdbId, undefined);
+  assert.equal(ovaMeta.malId, 762);
+  assert.equal(ovaMeta.runtime, "29min");
+  assert.equal(ovaMeta.status, "Ended");
+  assert.equal(ovaMeta.country, "JP");
+  assert.equal(ovaMeta.language, "ja");
+  assert.equal(ovaMeta.app_extras.certification, "PG");
+  assert.equal(ovaMeta.app_extras.cast[0].name, "Fumiko Orikasa");
+  assert.equal(ovaMeta.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/orikasa.jpg");
 
   // 3. Case 1 AIOMetadata (tt0434665) enriches missing voice-cast photos, country, language & trailers while preserving PG cert
   const imdbRes = await h.request(`/${key}/meta/series/tt0434665.json`);
