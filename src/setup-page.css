@@ -7,14 +7,15 @@
   --color-ink: oklch(26% 0.032 195);
   --color-muted: oklch(44% 0.022 185);
   --color-rule: oklch(84% 0.014 170);
-  --color-input-border: oklch(77% 0.018 172);
+  --color-input-border: oklch(72% 0.02 174);
+  --color-btn-border: oklch(56% 0.028 178);
   --color-accent: oklch(43% 0.088 175);
   --color-accent-hover: oklch(34% 0.078 175);
-  --color-accent-soft: oklch(93% 0.032 170);
+  --color-accent-soft: oklch(92% 0.036 170);
   --color-danger: oklch(46% 0.145 25);
   --color-danger-bg: oklch(97% 0.018 25);
   --color-warn-bg: oklch(97% 0.024 85);
-  --color-warn-border: oklch(84% 0.075 80);
+  --color-warn-border: oklch(82% 0.075 80);
   --color-warn-ink: oklch(38% 0.088 65);
   --color-ok-bg: oklch(95% 0.032 165);
   --color-ok-ink: oklch(33% 0.082 172);
@@ -44,13 +45,248 @@
   }
 
   :focus-visible {
-    outline: 3px solid oklch(51% 0.095 175);
-    outline-offset: 3px;
+    outline: 2.5px solid oklch(49% 0.098 175);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Engineered button system grounded in font-relative sizing & optical alignment */
+  .btn {
+    --py: 0.625em;
+    --px: 1.125em;
+    --r: 0.5625em;
+    --edge: 0em;
+    --focus: oklch(49% 0.098 175);
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5em;
+    gap: max(var(--py), calc(var(--px) - (1lh - 1cap) / 2));
+
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.25;
+    min-block-size: 2.8125rem;
+    padding-block: var(--py);
+    padding-inline: var(--px);
+    border: 1px solid transparent;
+    border-radius: var(--r);
+    text-decoration: none;
+    white-space: nowrap;
+    user-select: none;
+    cursor: pointer;
+    transition:
+      background-color 150ms var(--ease-out),
+      border-color 150ms var(--ease-out),
+      color 150ms var(--ease-out),
+      transform 120ms var(--ease-out),
+      opacity 150ms var(--ease-out);
+  }
+
+  .btn--sm {
+    --py: 0.45em;
+    --px: 0.85em;
+    font-size: 0.8125rem;
+    min-block-size: 2.75rem;
+  }
+
+  .btn--pill {
+    --r: 9999px;
+    --r: calc(var(--py) + 0.5lh);
+    --edge: 0.25em;
+    --edge: calc(var(--r) * (1 - pi / 4));
+  }
+
+  .btn--rounded {
+    --r: 0.5625em;
+    --edge: 0em;
+  }
+
+  .btn-label-group {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: inherit;
+  }
+
+  .btn-icon {
+    inline-size: 1.25em;
+    block-size: 1.25em;
+    inline-size: 1lh;
+    block-size: 1lh;
+    flex: none;
+    pointer-events: none;
+  }
+
+  /* Variant spacing rules */
+  .btn--pill.btn--text {
+    padding-inline: 1.375em;
+    padding-inline: calc(var(--px) + var(--edge));
+  }
+
+  .btn--pill.btn--icon-start {
+    padding-inline: var(--px) 1.375em;
+    padding-inline: var(--px) calc(var(--px) + var(--edge));
+  }
+
+  .btn--pill.btn--icon-start .btn-icon {
+    margin-inline-start: calc(var(--py) - var(--px));
+  }
+
+  .btn--pill.btn--icon-end {
+    padding-inline: 1.375em var(--px);
+    padding-inline: calc(var(--px) + var(--edge)) var(--px);
+  }
+
+  .btn--pill.btn--icon-end .btn-icon {
+    margin-inline-end: calc(var(--py) - var(--px));
+  }
+
+  .btn--icon-only {
+    --py: 0.4375em;
+    padding: var(--py);
+    aspect-ratio: 1;
+    min-inline-size: 2.25rem;
+    min-block-size: 2.25rem;
+  }
+
+  .btn--compact::before {
+    content: "";
+    position: absolute;
+    inset: -0.25rem;
+  }
+
+  /* Visual hierarchy levels (WCAG >= 4.5:1 text contrast, >= 3:1 boundary contrast) */
+  .btn--primary {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+    color: #fffefb;
+  }
+
+  .btn--secondary {
+    background-color: var(--color-surface);
+    border-color: var(--color-btn-border);
+    color: var(--color-ink);
+  }
+
+  .btn--tertiary {
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--color-accent-hover);
+  }
+
+  .btn--dark-primary {
+    --focus: #9de0cf;
+    background-color: #9de0cf;
+    border-color: #9de0cf;
+    color: #0e2426;
+  }
+
+  .btn--dark-secondary {
+    --focus: #9de0cf;
+    background-color: rgba(157, 224, 207, 0.12);
+    border-color: rgba(157, 224, 207, 0.48);
+    color: #fffefb;
+  }
+
+  /* Hover states isolated cleanly to hover-capable pointers */
+  @media (hover: hover) {
+    .btn--primary:hover:not(:disabled):not([data-loading="true"]) {
+      background-color: var(--color-accent-hover);
+      border-color: var(--color-accent-hover);
+    }
+
+    .btn--secondary:hover:not(:disabled):not([data-loading="true"]) {
+      background-color: var(--color-canvas);
+      border-color: var(--color-ink);
+    }
+
+    .btn--tertiary:hover:not(:disabled):not([data-loading="true"]) {
+      background-color: var(--color-accent-soft);
+      color: var(--color-ink);
+    }
+
+    .btn--dark-primary:hover:not(:disabled):not([data-loading="true"]) {
+      background-color: #b7ebde;
+      border-color: #b7ebde;
+    }
+
+    .btn--dark-secondary:hover:not(:disabled):not([data-loading="true"]) {
+      background-color: rgba(157, 224, 207, 0.22);
+      border-color: rgba(157, 224, 207, 0.72);
+    }
+  }
+
+  .btn:active:not(:disabled):not([data-loading="true"]) {
+    transform: translateY(1px) scale(0.985);
+  }
+
+  .btn:focus-visible {
+    outline: 2.5px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .btn:disabled {
+    opacity: 0.56;
+    cursor: not-allowed;
+  }
+
+  /* Layout-locked loading state with non-shifting centered spinner */
+  .btn-spinner {
+    display: none;
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    inline-size: 1.25em;
+    block-size: 1.25em;
+    inline-size: 1lh;
+    block-size: 1lh;
+    border-radius: 9999px;
+    border: 2px solid currentColor;
+    border-inline-end-color: transparent;
+    pointer-events: none;
+  }
+
+  .btn[data-loading="true"] {
+    cursor: progress;
+  }
+
+  .btn[data-loading="true"] .btn-label-group {
+    visibility: hidden;
+  }
+
+  .btn[data-loading="true"] .btn-spinner {
+    display: block;
+    animation: btn-spin 550ms linear infinite;
+  }
+}
+
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
 [hidden] {
   display: none !important;
+}
+
+@media (forced-colors: active) {
+  .btn {
+    border: 1px solid ButtonText;
+  }
+  .btn:focus-visible {
+    outline: 2px solid Highlight;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

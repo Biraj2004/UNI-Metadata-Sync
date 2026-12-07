@@ -42,6 +42,10 @@ const submitBtn = document.querySelector<HTMLButtonElement>("#create-link")!;
 const inspectBtn = document.querySelector<HTMLButtonElement>("#inspect-catalogs")!;
 const applyCustomBtn = document.querySelector<HTMLButtonElement>("#apply-custom")!;
 const showBtn = document.querySelector<HTMLButtonElement>("#show-links")!;
+const showBtnText = document.querySelector<HTMLElement>("#show-links-text")!;
+const showBtnIcon = document.querySelector<SVGSVGElement>("#show-links-icon")!;
+const copyBtn = document.querySelector<HTMLButtonElement>("#copy-link")!;
+const copyBtnIcon = document.querySelector<SVGSVGElement>("#copy-link-icon")!;
 const inputs = fields.map((field) => document.querySelector<HTMLInputElement>(`#${field}`)!);
 const statusEl = document.querySelector<HTMLElement>("#setup-status")!;
 const resultEl = document.querySelector<HTMLElement>("#install-result")!;
@@ -116,16 +120,69 @@ function validateInputs() {
   return { primary, backup, anime };
 }
 
-function setBusy(busy: boolean, label?: string) {
-  submitBtn.disabled = busy;
-  inspectBtn.disabled = busy;
-  applyCustomBtn.disabled = busy;
+function setBusy(busy: boolean, active?: "setup" | "inspect" | "custom") {
+  const buttons: [HTMLButtonElement, "setup" | "inspect" | "custom"][] = [
+    [submitBtn, "setup"],
+    [inspectBtn, "inspect"],
+    [applyCustomBtn, "custom"],
+  ];
+  for (const [btn, kind] of buttons) {
+    btn.disabled = busy;
+    if (busy && active === kind) {
+      btn.dataset.loading = "true";
+      btn.setAttribute("aria-busy", "true");
+    } else {
+      delete btn.dataset.loading;
+      btn.removeAttribute("aria-busy");
+    }
+  }
   for (const input of inputs) input.readOnly = busy;
-  submitBtn.textContent = busy && label === "setup" ? "Checking links…" : "Verify & create install link";
-  inspectBtn.textContent = busy && label === "inspect" ? "Inspecting…" : "Inspect & customize catalogs";
-  applyCustomBtn.textContent = busy && label === "custom" ? "Generating…" : "Generate custom install link";
   if (busy) form.setAttribute("aria-busy", "true");
   else form.removeAttribute("aria-busy");
+}
+
+function createChevronSvg(direction: "up" | "down"): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "btn-icon");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", direction === "up" ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6");
+  svg.append(path);
+  return svg;
+}
+
+function setSvgPaths(svg: SVGSVGElement, dList: string[]) {
+  const ns = "http://www.w3.org/2000/svg";
+  svg.replaceChildren(...dList.map((d) => {
+    if (d.startsWith("circle:")) {
+      const [, cx, cy, r] = d.split(":");
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", cx);
+      c.setAttribute("cy", cy);
+      c.setAttribute("r", r);
+      return c;
+    }
+    if (d.startsWith("rect:")) {
+      const [, x, y, w, h, rx] = d.split(":");
+      const rEl = document.createElementNS(ns, "rect");
+      rEl.setAttribute("x", x);
+      rEl.setAttribute("y", y);
+      rEl.setAttribute("width", w);
+      rEl.setAttribute("height", h);
+      rEl.setAttribute("rx", rx);
+      return rEl;
+    }
+    const p = document.createElementNS(ns, "path");
+    p.setAttribute("d", d);
+    return p;
+  }));
 }
 
 function resetResult() {
@@ -174,6 +231,10 @@ function renderCatalogList() {
 
   const fragment = document.createDocumentFragment();
   for (const row of rows) {
+    const idx = discoveredRows.indexOf(row);
+    const prevIdx = findAdjacentVisibleIndex(idx, -1);
+    const nextIdx = findAdjacentVisibleIndex(idx, 1);
+
     const item = document.createElement("div");
     item.className = "flex flex-wrap items-center gap-2 rounded-lg border border-rule bg-surface px-3 py-2 text-xs sm:flex-nowrap";
 
@@ -207,16 +268,15 @@ function renderCatalogList() {
     });
 
     const controls = document.createElement("div");
-    controls.className = "flex shrink-0 items-center gap-1";
+    controls.className = "flex shrink-0 items-center gap-2.5";
 
     const upBtn = document.createElement("button");
     upBtn.type = "button";
-    upBtn.textContent = "Up";
+    upBtn.disabled = prevIdx < 0;
     upBtn.setAttribute("aria-label", `Move ${row.customName} up`);
-    upBtn.className = "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-rule bg-paper px-2.5 text-[11px] font-semibold text-ink hover:bg-canvas cursor-pointer";
+    upBtn.className = "btn btn--secondary btn--pill btn--icon-only btn--compact";
+    upBtn.append(createChevronSvg("up"));
     upBtn.addEventListener("click", () => {
-      const idx = discoveredRows.indexOf(row);
-      const prevIdx = findAdjacentVisibleIndex(idx, -1);
       if (prevIdx >= 0) {
         [discoveredRows[idx], discoveredRows[prevIdx]] = [discoveredRows[prevIdx], discoveredRows[idx]];
         hasCustomized = true;
@@ -226,12 +286,11 @@ function renderCatalogList() {
 
     const downBtn = document.createElement("button");
     downBtn.type = "button";
-    downBtn.textContent = "Down";
+    downBtn.disabled = nextIdx < 0;
     downBtn.setAttribute("aria-label", `Move ${row.customName} down`);
-    downBtn.className = "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-rule bg-paper px-2.5 text-[11px] font-semibold text-ink hover:bg-canvas cursor-pointer";
+    downBtn.className = "btn btn--secondary btn--pill btn--icon-only btn--compact";
+    downBtn.append(createChevronSvg("down"));
     downBtn.addEventListener("click", () => {
-      const idx = discoveredRows.indexOf(row);
-      const nextIdx = findAdjacentVisibleIndex(idx, 1);
       if (nextIdx >= 0) {
         [discoveredRows[idx], discoveredRows[nextIdx]] = [discoveredRows[nextIdx], discoveredRows[idx]];
         hasCustomized = true;
@@ -334,6 +393,8 @@ async function runInspect(links: { primary: string; backup: string; anime: strin
     optSearchRank.checked = true;
     hasCustomized = true;
     catalogPanel.hidden = false;
+    submitBtn.classList.remove("btn--primary");
+    submitBtn.classList.add("btn--secondary");
     renderCatalogList();
     catalogPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
     return true;
@@ -392,7 +453,13 @@ showBtn.addEventListener("click", () => {
   const visible = showBtn.getAttribute("aria-pressed") === "true";
   for (const input of inputs) input.type = visible ? "password" : "text";
   showBtn.setAttribute("aria-pressed", String(!visible));
-  showBtn.textContent = visible ? "Show links" : "Hide links";
+  showBtnText.textContent = visible ? "Show links" : "Hide links";
+  setSvgPaths(
+    showBtnIcon,
+    visible
+      ? ["M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z", "circle:12:12:2.5"]
+      : ["M3 3l18 18", "M10.6 10.6a2.5 2.5 0 0 0 3.4 3.4", "M9.9 5.1A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a16.8 16.8 0 0 1-3.2 4.3", "M6.2 6.2A16.7 16.7 0 0 0 2 12s3.5 7 10 7a10.4 10.4 0 0 0 4.3-.9"],
+  );
 });
 
 for (const [index, input] of inputs.entries()) {
@@ -488,11 +555,18 @@ resetCatalogsBtn.addEventListener("click", () => {
   renderCatalogList();
 });
 
-document.querySelector("#copy-link")!.addEventListener("click", async () => {
+let copyFeedbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+copyBtn.addEventListener("click", async () => {
   if (!installInput.value) return;
   try {
     await navigator.clipboard.writeText(installInput.value);
     copyStatusEl.textContent = "Private install link copied to clipboard.";
+    setSvgPaths(copyBtnIcon, ["M20 6L9 17l-5-5"]);
+    if (copyFeedbackTimer) clearTimeout(copyFeedbackTimer);
+    copyFeedbackTimer = setTimeout(() => {
+      setSvgPaths(copyBtnIcon, ["rect:9:9:11:11:2", "M5 15V6a2 2 0 0 1 2-2h9"]);
+    }, 2000);
   } catch {
     installInput.select();
     copyStatusEl.textContent = "Link selected. Copy it with Ctrl+C or your device copy menu.";
