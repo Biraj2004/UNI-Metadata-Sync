@@ -4,9 +4,26 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="Combine already-configured AIOMetadata (primary and backup) and AniSync manifests into one private, encrypted Stremio and Nuvio metadata addon.">
+    <meta name="author" content="Biraj Sarkar (Biraj2004)">
+    <meta name="theme-color" content="#17373a">
     <meta name="referrer" content="no-referrer">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="UnifiedMeta">
+    <meta property="og:title" content="UnifiedMeta — Bring Your Own Metadata Addons">
+    <meta property="og:description" content="Stateless Stremio and Nuvio metadata gateway combining configured Primary AIOMetadata, Backup AIOMetadata, and AniSync feeds with HKDF-SHA-256 + AES-256-GCM.">
+    <meta property="og:image" content="/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:creator" content="@birajdev2004">
+    <meta name="twitter:title" content="UnifiedMeta — Bring Your Own Metadata Addons">
+    <meta name="twitter:description" content="Combine pre-configured Primary AIOMetadata, Backup AIOMetadata, and AniSync feeds into one encrypted addon URL.">
+    <meta name="twitter:image" content="/twitter-image.png">
     <title>UnifiedMeta — Bring Your Own Metadata Addons</title>
+    <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/site.webmanifest">
     <script type="module" src="/src/setup-page.ts"></script>
   </head>
   <body class="bg-canvas text-ink antialiased">
@@ -16,12 +33,13 @@
 
     <header class="mx-auto flex w-full max-w-[1200px] items-center justify-between gap-3 border-b border-rule px-4 py-3.5 sm:px-8 lg:px-12">
       <a class="inline-flex min-h-[45px] shrink-0 items-center gap-2.5 text-base font-bold tracking-tight text-ink no-underline" href="/">
-        <img src="/favicon.svg" width="30" height="30" alt="" class="shrink-0 rounded-lg">
+        <img src="/brand-mark.svg" width="32" height="32" alt="UnifiedMeta mark" class="shrink-0">
         <span>UnifiedMeta</span>
       </a>
-      <nav aria-label="Page sections" class="flex items-center gap-1 sm:gap-5 text-xs sm:text-sm font-medium text-muted">
-        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#why">Why UnifiedMeta</a>
+      <nav aria-label="Page sections" class="flex items-center gap-1 sm:gap-4 text-xs sm:text-sm font-medium text-muted">
+        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#why">Why<span class="hidden sm:inline">&nbsp;UnifiedMeta</span></a>
         <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#how">How it works</a>
+        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#credits">Credits</a>
       </nav>
     </header>
 
@@ -357,11 +375,131 @@
           </ol>
         </div>
       </section>
+      <section id="credits" class="pt-4 scroll-mt-6">
+        <div class="rounded-2xl border border-rule bg-paper p-5 sm:p-8 shadow-[0_1px_2px_rgba(23,55,58,0.04)]">
+          <div class="flex flex-wrap items-end justify-between gap-4 border-b border-rule pb-5">
+            <div>
+              <p class="font-mono text-xs font-semibold tracking-widest uppercase text-accent">Credits &amp; Maintainer</p>
+              <h2 class="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-ink">Upstream creators and open ecosystem</h2>
+            </div>
+            <p class="text-xs sm:text-sm text-muted max-w-md">
+              UnifiedMeta forwards strictly through the manifests you configure. Credit and upstream ownership remain with the original creators and data maintainers below.
+            </p>
+          </div>
+
+          <div class="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,0.9fr)] lg:items-stretch">
+            <div class="grid gap-3.5 sm:grid-cols-2">
+              <article class="rounded-xl border border-rule bg-canvas/45 p-4 flex flex-col justify-between gap-2.5">
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-ink">AIOMetadata</h3>
+                    <span class="rounded-md border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-muted">Primary &amp; Backup</span>
+                  </div>
+                  <p class="mt-1.5 text-xs leading-relaxed text-muted">
+                    Core movie, TV, and watchlist provider architecture maintained by <strong class="font-semibold text-ink">cedya77</strong> (v4.2.3 upstream), earlier <strong class="font-semibold text-ink">FromDerik</strong> snapshot, and <strong class="font-semibold text-ink">ElfHosted</strong> docs.
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-3 text-xs font-medium">
+                  <a href="https://github.com/cedya77/aiometadata" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">cedya77/aiometadata</a>
+                  <a href="https://github.com/FromDerik/AIOMetadata" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">FromDerik snapshot</a>
+                  <a href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">ElfHosted docs</a>
+                </div>
+              </article>
+
+              <article class="rounded-xl border border-rule bg-canvas/45 p-4 flex flex-col justify-between gap-2.5">
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-ink">AniSync</h3>
+                    <span class="rounded-md border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-muted">Anime &amp; Sync</span>
+                  </div>
+                  <p class="mt-1.5 text-xs leading-relaxed text-muted">
+                    Real-time MyAnimeList and AniList catalog and ID-mapping addon created by <strong class="font-semibold text-ink">atharvkharbade</strong> under the MIT license.
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-3 text-xs font-medium">
+                  <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">atharvkharbade/anisync-addon</a>
+                </div>
+              </article>
+
+              <article class="rounded-xl border border-rule bg-canvas/45 p-4 flex flex-col justify-between gap-2.5">
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-ink">Stremio &amp; Nuvio</h3>
+                    <span class="rounded-md border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-muted">Clients &amp; Protocol</span>
+                  </div>
+                  <p class="mt-1.5 text-xs leading-relaxed text-muted">
+                    Transport contracts shaped by <strong class="font-semibold text-ink">Stremio Addon SDK</strong> &amp; <strong class="font-semibold text-ink">stremio-core</strong>, plus client behavior research from <strong class="font-semibold text-ink">NuvioMedia</strong> (Mobile &amp; TV).
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-3 text-xs font-medium">
+                  <a href="https://github.com/Stremio/stremio-addon-sdk" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">stremio-addon-sdk</a>
+                  <a href="https://github.com/NuvioMedia/NuvioMobile" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">NuvioMobile</a>
+                  <a href="https://github.com/NuvioMedia/NuvioTV" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">NuvioTV</a>
+                </div>
+              </article>
+
+              <article class="rounded-xl border border-rule bg-canvas/45 p-4 flex flex-col justify-between gap-2.5">
+                <div>
+                  <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-bold text-ink">ID Research &amp; Stack</h3>
+                    <span class="rounded-md border border-rule bg-paper px-2 py-0.5 font-mono text-[11px] text-muted">Open Tooling</span>
+                  </div>
+                  <p class="mt-1.5 text-xs leading-relaxed text-muted">
+                    Informed by <strong class="font-semibold text-ink">Fribb/anime-lists</strong>, <strong class="font-semibold text-ink">manami-project</strong> (ODbL), and <strong class="font-semibold text-ink">AniZip</strong> mappings; built with Cloudflare Workers, Tailwind CSS v4, and Vite+.
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-3 text-xs font-medium">
+                  <a href="https://github.com/Fribb/anime-lists" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">Fribb/anime-lists</a>
+                  <a href="https://github.com/manami-project/anime-offline-database" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">anime-offline-db</a>
+                  <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/CREDITS.md" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">Full CREDITS.md</a>
+                </div>
+              </article>
+            </div>
+
+            <aside class="h-full rounded-xl border border-ink bg-ink p-5 sm:p-6 text-paper flex flex-col justify-between gap-5">
+              <div>
+                <div class="flex items-center justify-between gap-3">
+                  <span class="font-mono text-[11px] font-semibold tracking-widest uppercase text-[#9de0cf]">Creator &amp; Maintainer</span>
+                  <span class="rounded-md border border-[#9de0cf]/30 bg-white/5 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#9de0cf]">BS · @Biraj2004</span>
+                </div>
+                <div class="mt-4 flex items-center gap-3.5">
+                  <img src="/favicon.svg" width="44" height="44" alt="UnifiedMeta tile mark" class="shrink-0 rounded-xl border border-[#9de0cf]/25">
+                  <div>
+                    <h3 class="text-lg font-bold tracking-tight text-white">Biraj Sarkar</h3>
+                    <p class="text-xs text-[#b8d4cd]">Designed, engineered &amp; maintained UnifiedMeta</p>
+                  </div>
+                </div>
+                <p class="mt-4 text-xs leading-relaxed text-[#c9dfd9]">
+                  Built to solve real metadata split-brain, failover, and episode-mapping headaches across Stremio and Nuvio without storing anyone's upstream addon links or personal history.
+                </p>
+              </div>
+
+              <div class="grid gap-2 sm:grid-cols-2">
+                <a href="https://iambiraj.vercel.app" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[45px] items-center justify-center rounded-lg bg-[#9de0cf] px-3.5 py-2 text-xs font-bold text-[#10282a] hover:bg-[#b7ebde] transition-colors">
+                  Portfolio · iambiraj
+                </a>
+                <a href="https://github.com/Biraj2004" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[45px] items-center justify-center rounded-lg border border-white/20 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 transition-colors">
+                  GitHub · Biraj2004
+                </a>
+                <a href="https://github.com/Biraj2004/UNI-Metadata-Sync" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[45px] items-center justify-center rounded-lg border border-white/20 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 transition-colors">
+                  Source Repo
+                </a>
+                <a href="https://x.com/birajdev2004" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[45px] items-center justify-center rounded-lg border border-white/20 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/10 transition-colors">
+                  X · @birajdev2004
+                </a>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
     </main>
 
     <footer class="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-4 border-t border-rule px-4 py-6 text-xs text-muted sm:px-8 lg:px-12">
-      <p>UnifiedMeta · Stateless metadata gateway for Stremio &amp; Nuvio</p>
-      <p>No tracking database · No stream hosting · Rotate keys anytime by generating a new link</p>
+      <div class="flex items-center gap-2.5">
+        <img src="/favicon.svg" width="22" height="22" alt="" class="shrink-0 rounded-md">
+        <p>UnifiedMeta · Stateless metadata gateway for Stremio &amp; Nuvio · Built by <a href="https://iambiraj.vercel.app" target="_blank" rel="noopener noreferrer" class="font-semibold text-ink hover:text-accent">Biraj Sarkar</a> (<a href="https://github.com/Biraj2004" target="_blank" rel="noopener noreferrer" class="font-mono text-accent hover:underline">@Biraj2004</a>)</p>
+      </div>
+      <p>No stored URLs · No stream hosting · <a href="#credits" class="font-medium text-ink hover:text-accent">Upstream Credits</a></p>
     </footer>
   </body>
 </html>

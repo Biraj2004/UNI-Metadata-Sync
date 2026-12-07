@@ -1,6 +1,10 @@
+<p>
+  <img src="assets/brand/unifiedmeta-symbol.svg" width="56" height="56" alt="UnifiedMeta mark" />
+</p>
+
 # UnifiedMeta
 
-Stateless, Cloudflare Free-ready metadata gateway and public setup website for Stremio and Nuvio. Combines three pre-configured manifests—**Primary AIOMetadata**, a **different Backup AIOMetadata**, and **AniSync**—into one encrypted installation URL.
+Stateless, Cloudflare Free-ready metadata gateway and public setup website for Stremio and Nuvio—created and maintained by **[Biraj Sarkar](https://iambiraj.vercel.app)** ([`@Biraj2004`](https://github.com/Biraj2004)). Combines three pre-configured manifests—**Primary AIOMetadata**, a **different Backup AIOMetadata**, and **AniSync**—into one encrypted installation URL.
 
 > **Important:** UnifiedMeta **does not configure** AIOMetadata or AniSync manifests for you. Configure your upstream providers, catalogs, API keys, and trackers on each addon's own website first, then paste the installation links they generate into UnifiedMeta.
 
@@ -58,6 +62,24 @@ UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, 
    ```
    *(Or deploy with a dedicated production secrets JSON/env file containing `PUBLIC_SETUP_KEY` via `npx cf deploy --secrets-file .prod.vars`.)*
 
+## Brand Assets
+
+- Primary vector symbol, small-size favicon cut, black/white/mono marks, and brand showcase live in [`assets/brand/`](assets/brand/) (see [`brand-kit-board.png`](assets/brand/brand-kit-board.png)).
+- Web PWA icons, dark-tile `favicon.svg`/`favicon.ico`, OpenGraph/Twitter social images (`og-image.png`, `twitter-image.png`), and the Stremio/Nuvio addon banner (`addon-background.png`) are served from [`public/`](public/) and exposed directly in the generated addon `manifest.json`.
+
+## Credits & Upstream Attribution
+
+UnifiedMeta depends on and honors the independent open-source addons, protocols, and research projects listed in full in [CREDITS.md](CREDITS.md):
+
+- **AIOMetadata** — [cedya77/aiometadata](https://github.com/cedya77/aiometadata) (v4.2.3 upstream), [FromDerik/AIOMetadata](https://github.com/FromDerik/AIOMetadata), and [ElfHosted docs](https://docs.elfhosted.com/app/aiometadata/)
+- **AniSync** — [atharvkharbade/anisync-addon](https://github.com/atharvkharbade/anisync-addon)
+- **Protocol & Clients** — [Stremio Addon SDK](https://github.com/Stremio/stremio-addon-sdk), [stremio-core](https://github.com/Stremio/stremio-core), [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile), and [NuvioTV](https://github.com/NuvioMedia/NuvioTV)
+- **ID Mapping References & Stack** — [Fribb/anime-lists](https://github.com/Fribb/anime-lists), [Anime-Lists/anime-lists](https://github.com/Anime-Lists/anime-lists), [anime-offline-database](https://github.com/manami-project/anime-offline-database), [AniZip](https://api.ani.zip), Cloudflare Workers, Tailwind CSS v4, and Vite+
+
+## Maintainer
+
+Built and maintained by **Biraj Sarkar** ([iambiraj.vercel.app](https://iambiraj.vercel.app) · [GitHub `@Biraj2004`](https://github.com/Biraj2004) · [X `@birajdev2004`](https://x.com/birajdev2004)).
+
 ## Documents
 
 - [Architecture and contracts](docs/ARCHITECTURE.md)
@@ -66,4 +88,5 @@ UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, 
 - [Local testing guide](docs/LOCAL-TESTING.md)
 - [Compatibility report](docs/COMPATIBILITY-REPORT.md)
 - [Current handoff](docs/HANDOFF.md)
+- [Credits and attribution](CREDITS.md)
 - [Configuration inputs](config/README.md)

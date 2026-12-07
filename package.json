@@ -1,6 +1,16 @@
 {
   "name": "unifiedmeta",
   "version": "0.1.0",
+  "description": "Stateless Stremio and Nuvio metadata gateway combining pre-configured AIOMetadata (primary and backup) and AniSync manifests with HKDF-SHA-256 + AES-256-GCM.",
+  "author": {
+    "name": "Biraj Sarkar",
+    "url": "https://iambiraj.vercel.app"
+  },
+  "homepage": "https://github.com/Biraj2004/UNI-Metadata-Sync#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Biraj2004/UNI-Metadata-Sync.git"
+  },
   "private": true,
   "type": "module",
   "engines": {
