@@ -93,7 +93,7 @@ const responseLimits = { manifest: 256 * 1024, catalog: 512 * 1024, meta: 2 * 10
 const capabilityTTL = 300_000;
 const capabilityFreshTTL = 60_000;
 const maxDataCacheEntries = 96;
-const maxDataCacheBytes = 6 * 1024 * 1024;
+const maxDataCacheBytes = 8 * 1024 * 1024;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
 const gatewayVersion = "0.5.0";
 const emptyMeta = { meta: {} };
@@ -637,7 +637,7 @@ export function createGateway(
 
   function storeData(key: string, entry: Omit<DataCacheEntry, "bytes">) {
     const approxBytes = JSON.stringify(entry.body).length * 2;
-    if (approxBytes > 1_600_000) return;
+    if (approxBytes > 2_200_000) return;
     const existing = dataCache.get(key);
     if (existing) {
       cachedBytes = Math.max(0, cachedBytes - existing.bytes);
@@ -838,6 +838,11 @@ export function createGateway(
   }
 
   async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe, env: GatewayEnv) {
+    const enrichmentKeys = {
+      tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
+      mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
+    };
+    const prewarm = id.startsWith("kitsu:") ? enrichMeta.prewarm(id, type, enrichmentKeys).catch(() => undefined) : undefined;
     const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta", true);
     const candidate = object(payload.meta);
     if (candidate && !Object.keys(candidate).length) return emptyMeta;
@@ -846,10 +851,8 @@ export function createGateway(
     if (!candidate || !rawCompatible || !matchesRequestedId(candidate, id)) throw new UpstreamError("invalid_payload");
     let enriched = candidate;
     try {
-      enriched = await enrichMeta(candidate, {
-        tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
-        mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
-      });
+      if (prewarm) await prewarm;
+      enriched = await enrichMeta(candidate, enrichmentKeys);
     } catch {
       diagnostic({ provider: provider.name, resource: "meta", reason: "unavailable" });
     }

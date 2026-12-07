@@ -1298,4 +1298,66 @@ test("uses aggregate_credits for sparse TV anime cast and movie fallback for OVA
   assert.equal(egg.app_extras.cast[0].name, "Mako Hyodo");
   assert.equal(egg.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/hyodo.jpg");
   assert.deepEqual(egg.trailers, [{ source: "eggTrailer9", type: "Trailer" }]);
+  assert.equal(h.calls.filter(({ url }) => url.hostname === "api.mdblist.com" && url.pathname === "/mal/show/40748").length, 1);
+
+  // Orphan 0-cast TMDB stub on split sequel rescues real parent cast via tvdb_id while keeping imdb_id/tmdbId omitted
+  const orphan = harness((url) => {
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A42422")) {
+      return {
+        meta: {
+          id: "kitsu:42422",
+          type: "series",
+          name: "Attack on Titan Final Season",
+          poster: "https://media.kitsu.app/aot.jpg",
+          releaseInfo: "2020-2021",
+          videos: [{ id: "kitsu:42422:1", season: 1, episode: 1, title: "The Other Side of the Sea", released: "2020-12-07T00:00:00Z" }],
+        },
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/42422") {
+      return {
+        data: { attributes: { subtype: "tv", startDate: "2020-12-07", episodeLength: 23, status: "finished", ageRating: "R" } },
+        included: [
+          { type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "40028" } },
+          { type: "mappings", attributes: { externalSite: "thetvdb/series", externalId: "267440" } },
+        ],
+      };
+    }
+    if (url.hostname === "api.mdblist.com" && url.pathname === "/mal/show/40028") {
+      return { ids: { imdb: "tt2560140", tmdb: 313024 } };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/313024") {
+      return { id: 313024, first_air_date: "2023-03-04", origin_country: ["JP"], original_language: "ja", seasons: [{ season_number: 1, air_date: "2023-03-04" }], credits: { cast: [], crew: [] } };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/313024/aggregate_credits") {
+      return { cast: [] };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/find/267440") {
+      return { tv_results: [{ id: 1429 }] };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/1429") {
+      return {
+        id: 1429,
+        first_air_date: "2013-04-07",
+        origin_country: ["JP"],
+        original_language: "ja",
+        seasons: [{ season_number: 1, air_date: "2013-04-07" }, { season_number: 4, air_date: "2020-12-07" }],
+        credits: { cast: [{ id: 1, name: "Yuki Kaji", character: "Eren Yeager (voice)", profile_path: "/kaji.jpg" }], crew: [] },
+      };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/1429/season/4") {
+      return {
+        credits: { cast: [{ id: 1, name: "Yuki Kaji", character: "Eren Yeager (voice)", profile_path: "/kaji-s4.jpg" }], crew: [] },
+      };
+    }
+    return undefined;
+  }, { TMDB_API_KEY: sampleTmdbKey, MDBLIST_API_KEY: sampleMdbKey });
+
+  const aot = (await (await orphan.request(`/${key}/meta/series/kitsu%3A42422.json`)).json()).meta;
+  assert.equal(aot.imdb_id, undefined);
+  assert.equal(aot.tmdbId, undefined);
+  assert.equal(aot.runtime, "23min");
+  assert.equal(aot.country, "JP");
+  assert.equal(aot.app_extras.cast[0].name, "Yuki Kaji");
+  assert.equal(aot.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/kaji-s4.jpg");
 });

@@ -450,6 +450,7 @@ export function createMetaEnricher(
 ) {
   const cache = new Map<string, { value: ResolvedEnrichment; expires: number }>();
   const kitsuCache = new Map<number, { value: KitsuAnimeInfo; expires: number }>();
+  const mdbCache = new Map<string, { value: { tmdbId?: number; imdbId?: string }; expires: number }>();
   const tmdbCache = new Map<string, { value: TmdbEnrichmentData; expires: number }>();
   const seasonCache = new Map<string, { value: TmdbSeasonCredits; expires: number }>();
   const inflight = new Map<string, Promise<ResolvedEnrichment | undefined>>();
@@ -561,6 +562,13 @@ export function createMetaEnricher(
   ): Promise<{ tmdbId?: number; imdbId?: string }> {
     let candidateTmdb = initialTmdb;
     let candidateImdb = initialImdb;
+    const mapKey = !candidateTmdb && (info.malId || info.tvdbId || candidateImdb)
+      ? `${mediaType}:${info.malId ?? ""}:${info.tvdbId ?? ""}:${candidateImdb ?? ""}:${Boolean(keys.mdblistApiKey)}:${Boolean(keys.tmdbApiKey)}`
+      : undefined;
+    if (mapKey) {
+      const cached = readCached(mdbCache, mapKey);
+      if (cached) return cached;
+    }
 
     if (!candidateTmdb && info.malId && keys.mdblistApiKey) {
       const mdbType = mediaType === "movie" ? "movie" : "show";
@@ -585,7 +593,11 @@ export function createMetaEnricher(
       }
     }
 
-    return { tmdbId: candidateTmdb, imdbId: candidateImdb };
+    const result = { tmdbId: candidateTmdb, imdbId: candidateImdb };
+    if (mapKey) {
+      remember(mdbCache, mapKey, result, result.tmdbId ? enrichmentTTL : negativeTTL);
+    }
+    return result;
   }
 
   async function fetchTmdbDetails(
@@ -782,7 +794,16 @@ export function createMetaEnricher(
       };
     }
 
-    const fallback = await buildParentSeasonFallback(info, tmdb, keys.tmdbApiKey, signal);
+    let fallbackTmdb = tmdb;
+    if (mediaType === "tv" && (!fallbackTmdb || fallbackTmdb.appCast.length === 0) && info.tvdbId) {
+      const tvdbFound = await lookupTmdbFromMappings({ tvdbId: info.tvdbId }, "tv", keys, signal);
+      if (tvdbFound.tmdbId && tvdbFound.tmdbId !== candidateTmdb) {
+        const rescued = await fetchTmdbDetails(tvdbFound.tmdbId, "tv", keys.tmdbApiKey, signal);
+        if (rescued && rescued.appCast.length > 0) fallbackTmdb = rescued;
+      }
+    }
+
+    const fallback = await buildParentSeasonFallback(info, fallbackTmdb, keys.tmdbApiKey, signal);
     return {
       verifiedMatch: false,
       malId: info.malId,
@@ -807,10 +828,39 @@ export function createMetaEnricher(
     };
   }
 
-  return async function enrichMetaPayload(
+  const runEnrichTask = async (
+    cacheKey: string,
+    id: string,
+    isKitsu: boolean,
     meta: ObjectValue,
     keys: EnrichmentKeys,
-  ): Promise<ObjectValue> {
+  ): Promise<ResolvedEnrichment | undefined> => {
+    const existingFlight = inflight.get(cacheKey);
+    if (existingFlight) return existingFlight;
+
+    const task = async (): Promise<ResolvedEnrichment | undefined> => {
+      const signal = AbortSignal.timeout(enrichmentBudgetMs);
+      const resolved = isKitsu
+        ? await resolveKitsu(meta, keys, signal)
+        : await resolveExistingTmdb(meta, keys, signal);
+      if (resolved) {
+        remember(cache, cacheKey, resolved, resolved.verifiedMatch ? enrichmentTTL : negativeTTL);
+      }
+      return resolved;
+    };
+
+    const promise = task().finally(() => {
+      if (inflight.get(cacheKey) === promise) inflight.delete(cacheKey);
+    });
+    inflight.set(cacheKey, promise);
+    void id;
+    return promise;
+  };
+
+  const enrichMetaPayload = async (
+    meta: ObjectValue,
+    keys: EnrichmentKeys,
+  ): Promise<ObjectValue> => {
     const id = typeof meta.id === "string" ? meta.id : "";
     if (!id) return meta;
 
@@ -833,24 +883,21 @@ export function createMetaEnricher(
     const cached = readCached(cache, cacheKey);
     if (cached) return mergeResolvedIntoMeta(meta, cached);
 
-    const task = async (): Promise<ResolvedEnrichment | undefined> => {
-      const signal = AbortSignal.timeout(enrichmentBudgetMs);
-      const resolved = isKitsu
-        ? await resolveKitsu(meta, keys, signal)
-        : await resolveExistingTmdb(meta, keys, signal);
-      if (resolved) {
-        remember(cache, cacheKey, resolved, resolved.verifiedMatch ? enrichmentTTL : negativeTTL);
-      }
-      return resolved;
-    };
-
-    const existingFlight = inflight.get(cacheKey);
-    const promise = existingFlight ?? task().finally(() => {
-      if (inflight.get(cacheKey) === promise) inflight.delete(cacheKey);
-    });
-    if (!existingFlight) inflight.set(cacheKey, promise);
-
-    const resolved = await promise;
+    const resolved = await runEnrichTask(cacheKey, id, isKitsu, meta, keys);
     return resolved ? mergeResolvedIntoMeta(meta, resolved) : meta;
   };
+
+  enrichMetaPayload.prewarm = async (id: string, type: string, keys: EnrichmentKeys): Promise<void> => {
+    if (!id.startsWith("kitsu:") || (!keys.tmdbApiKey && !keys.mdblistApiKey)) return;
+    const mediaType = type === "movie" ? "movie" : "tv";
+    const cacheKey = `kitsu:${id}:${mediaType}:${Boolean(keys.tmdbApiKey)}:${Boolean(keys.mdblistApiKey)}`;
+    if (readCached(cache, cacheKey)) return;
+    const preflightMeta: ObjectValue = { id, type: type === "movie" ? "movie" : "series" };
+    const resolved = await runEnrichTask(cacheKey, id, true, preflightMeta, keys);
+    // Clear preflight cache entry when verifiedMatch is false unless verified by full meta later;
+    // kitsu/tmdb/season caches remain hot so enrichMetaPayload merges in <1ms with exact releaseInfo/videos.
+    if (resolved && !resolved.verifiedMatch) cache.delete(cacheKey);
+  };
+
+  return enrichMetaPayload;
 }
