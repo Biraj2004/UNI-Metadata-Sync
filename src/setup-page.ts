@@ -113,7 +113,7 @@ void (async () => {
     if (!res.ok) throw new Error("unhealthy");
     const data = await res.json() as { ok?: boolean; setupReady?: boolean; version?: string };
     if (data.ok && data.setupReady) {
-      healthPillEl.textContent = `Ready · v${data.version ?? "0.2.0"}`;
+      healthPillEl.textContent = `Ready · v${data.version ?? "0.3.0"}`;
       healthPillEl.className = `${pillBase} border-accent/25 bg-ok-bg text-ok-ink`;
     } else if (data.ok) {
       healthPillEl.textContent = "Secret Key Pending";
