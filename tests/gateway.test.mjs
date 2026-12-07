@@ -77,7 +77,7 @@ test("supports OPTIONS CORS preflight, HEAD requests, and /api/health", async ()
   const health = await h.request("/api/health");
   assert.equal(health.status, 200);
   assert.equal(health.headers.get("access-control-allow-origin"), null);
-  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.4.0" });
+  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.5.0" });
 
   const preflight = await h.request(`/${key}/manifest.json`, { method: "OPTIONS" });
   assert.equal(preflight.status, 204);
@@ -99,7 +99,7 @@ test("publishes only implemented resources and known catalogs", async () => {
     "ani.anime.anisync_search_series",
     "ani.anime.anisync_search_movies",
   ]);
-  assert.equal(m.version, "0.4.0");
+  assert.equal(m.version, "0.5.0");
   assert.equal(m.logo, "http://localhost:8787/icon-512.png");
   assert.equal(m.background, "http://localhost:8787/addon-background.png");
   assert.equal(m.catalogs[1].name, "Search - Anime Series");
@@ -1188,4 +1188,114 @@ test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while block
   assert.equal(fallbackRes.status, 200);
   assert.equal(fallbackRes.headers.get("access-control-allow-origin"), "*");
   assert.equal((await fallbackRes.json()).meta.id, "kitsu:43078");
+});
+
+test("uses aggregate_credits for sparse TV anime cast and movie fallback for OVA films without ID collision", async () => {
+  const sampleTmdbKey = "tmdb-secret-value-xyz";
+  const sampleMdbKey = "mdblist-secret-value-xyz";
+  const h = harness((url) => {
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A42765")) {
+      return {
+        meta: {
+          id: "kitsu:42765",
+          type: "series",
+          name: "Jujutsu Kaisen",
+          poster: "https://media.kitsu.app/jjk.jpg",
+          releaseInfo: "2020-2021",
+          videos: [{ id: "kitsu:42765:1", season: 1, episode: 1, title: "Ryomen Sukuna", released: "2020-10-03T00:00:00Z" }],
+        },
+      };
+    }
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A785")) {
+      return {
+        meta: {
+          id: "kitsu:785",
+          type: "series",
+          name: "Angel's Egg",
+          poster: "https://media.kitsu.app/egg.jpg",
+          releaseInfo: "1985",
+          videos: [{ id: "kitsu:785:1", season: 1, episode: 1, title: "Episode 1", released: "1985-12-15T00:00:00Z" }],
+        },
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/42765") {
+      return {
+        data: { attributes: { subtype: "tv", startDate: "2020-10-03", episodeLength: 24, status: "current", ageRating: "R" } },
+        included: [{ type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "40748" } }],
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/785") {
+      return {
+        data: { attributes: { subtype: "ova", startDate: "1985-12-15", episodeLength: 71, status: "finished", ageRating: "PG" } },
+        included: [{ type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "885" } }],
+      };
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/785/media-relationships") {
+      return { data: [] };
+    }
+    if (url.hostname === "api.mdblist.com" && url.pathname === "/mal/show/40748") {
+      return { ids: { imdb: "tt12343534", tmdb: 95479 } };
+    }
+    if (url.hostname === "api.mdblist.com" && url.pathname === "/mal/movie/885") {
+      return { ids: { imdb: "tt0208502", tmdb: 15916 } };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/95479") {
+      return {
+        id: 95479,
+        first_air_date: "2020-10-03",
+        episode_run_time: [24],
+        status: "Returning Series",
+        origin_country: ["JP"],
+        original_language: "ja",
+        external_ids: { imdb_id: "tt12343534" },
+        credits: { cast: [], crew: [] },
+      };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/95479/aggregate_credits") {
+      return {
+        cast: [
+          { id: 1606164, name: "Junya Enoki", profile_path: "/enoki.jpg", roles: [{ character: "Yuji Itadori (voice)" }] },
+          { id: 1606165, name: "Yuma Uchida", profile_path: "/uchida.jpg", roles: [{ character: "Megumi Fushiguro (voice)" }] },
+        ],
+      };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/movie/15916") {
+      return {
+        id: 15916,
+        release_date: "1985-12-15",
+        runtime: 71,
+        status: "Released",
+        origin_country: ["JP"],
+        original_language: "ja",
+        external_ids: { imdb_id: "tt0208502" },
+        videos: { results: [{ site: "YouTube", type: "Trailer", official: true, key: "eggTrailer9" }] },
+        credits: {
+          cast: [{ id: 1201, name: "Mako Hyodo", character: "Girl (voice)", profile_path: "/hyodo.jpg" }],
+          crew: [{ id: 1202, name: "Mamoru Oshii", job: "Director" }],
+        },
+      };
+    }
+    return undefined;
+  }, {
+    TMDB_API_KEY: sampleTmdbKey,
+    MDBLIST_API_KEY: sampleMdbKey,
+  });
+
+  const jjk = (await (await h.request(`/${key}/meta/series/kitsu%3A42765.json`)).json()).meta;
+  assert.equal(jjk.imdb_id, "tt12343534");
+  assert.equal(jjk.tmdbId, 95479);
+  assert.equal(jjk.app_extras.cast.length, 2);
+  assert.equal(jjk.app_extras.cast[0].name, "Junya Enoki");
+  assert.equal(jjk.app_extras.cast[0].character, "Yuji Itadori (voice)");
+  assert.equal(jjk.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/enoki.jpg");
+
+  const egg = (await (await h.request(`/${key}/meta/series/kitsu%3A785.json`)).json()).meta;
+  assert.equal(egg.imdb_id, undefined);
+  assert.equal(egg.tmdbId, undefined);
+  assert.equal(egg.runtime, "71min");
+  assert.equal(egg.country, "JP");
+  assert.equal(egg.language, "ja");
+  assert.equal(egg.app_extras.cast[0].name, "Mako Hyodo");
+  assert.equal(egg.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/hyodo.jpg");
+  assert.deepEqual(egg.trailers, [{ source: "eggTrailer9", type: "Trailer" }]);
 });

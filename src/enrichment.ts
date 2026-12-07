@@ -241,7 +241,11 @@ function toAppPerson(entry: ObjectValue, role?: string): ObjectValue | undefined
   const name = typeof entry.name === "string" ? entry.name.trim() : "";
   if (!name) return undefined;
   const person: ObjectValue = { name };
-  const character = role ?? (typeof entry.character === "string" ? entry.character.trim() : "");
+  let character = role ?? (typeof entry.character === "string" ? entry.character.trim() : "");
+  if (!character && Array.isArray(entry.roles)) {
+    const firstRole = object(entry.roles[0]);
+    if (typeof firstRole?.character === "string") character = firstRole.character.trim();
+  }
   if (character) person.character = character.slice(0, 160);
   if (typeof entry.profile_path === "string" && entry.profile_path.startsWith("/")) {
     person.photo = `${tmdbImageW500}${entry.profile_path}`;
@@ -249,6 +253,11 @@ function toAppPerson(entry: ObjectValue, role?: string): ObjectValue | undefined
   const id = positiveInt(entry.id);
   if (id) person.tmdbId = id;
   return person;
+}
+
+function parseAggregateCast(data: ObjectValue): ObjectValue[] {
+  const rawCast = Array.isArray(data.cast) ? data.cast.map(object).filter((x): x is ObjectValue => Boolean(x)) : [];
+  return rawCast.map((item) => toAppPerson(item)).filter((x): x is ObjectValue => Boolean(x)).slice(0, 20);
 }
 
 function extractTmdbTrailers(data: ObjectValue): ObjectValue[] {
@@ -596,6 +605,19 @@ export function createMetaEnricher(
     const body = await fetchJson(url, signal);
     if (!body) return undefined;
     const parsed = parseTmdbDetail(body, tmdbId, mediaType);
+    if (mediaType === "tv" && parsed.appCast.length < 3) {
+      const aggUrl = new URL(`https://api.themoviedb.org/3/tv/${tmdbId}/aggregate_credits`);
+      aggUrl.searchParams.set("api_key", apiKey);
+      aggUrl.searchParams.set("language", "en-US");
+      const aggBody = await fetchJson(aggUrl, signal);
+      if (aggBody) {
+        const aggCast = parseAggregateCast(aggBody);
+        if (aggCast.length > parsed.appCast.length) {
+          parsed.appCast = aggCast;
+          parsed.castNames = aggCast.map((item) => item.name as string);
+        }
+      }
+    }
     remember(tmdbCache, key, parsed, enrichmentTTL);
     return parsed;
   }
@@ -617,6 +639,19 @@ export function createMetaEnricher(
     const body = await fetchJson(url, signal);
     if (!body) return undefined;
     const parsed = parseTmdbCredits(body);
+    if (parsed.appCast.length < 3) {
+      const aggUrl = new URL(`https://api.themoviedb.org/3/tv/${tmdbId}/season/${seasonNumber}/aggregate_credits`);
+      aggUrl.searchParams.set("api_key", apiKey);
+      aggUrl.searchParams.set("language", "en-US");
+      const aggBody = await fetchJson(aggUrl, signal);
+      if (aggBody) {
+        const aggCast = parseAggregateCast(aggBody);
+        if (aggCast.length > parsed.appCast.length) {
+          parsed.appCast = aggCast;
+          parsed.castNames = aggCast.map((item) => item.name as string);
+        }
+      }
+    }
     remember(seasonCache, key, parsed, enrichmentTTL);
     return parsed;
   }
@@ -658,9 +693,11 @@ export function createMetaEnricher(
     const writers = seasonCredits && seasonCredits.appWriters.length ? seasonCredits : parentTmdb;
     const trailers = info.trailerKey
       ? [{ source: info.trailerKey, type: "Trailer" }]
-      : matchedSeason !== undefined && matchedSeason > 1 && seasonCredits?.trailers.length
-        ? seasonCredits.trailers
-        : [];
+      : parentTmdb.mediaType === "movie" && isSameTitleScope(parentTmdb.startDate, "movie", { type: "movie", releaseInfo: info.startDate }) && parentTmdb.trailers.length
+        ? parentTmdb.trailers
+        : matchedSeason !== undefined && matchedSeason > 1 && seasonCredits?.trailers.length
+          ? seasonCredits.trailers
+          : [];
 
     return {
       runtime: info.runtime ?? parentTmdb.runtime,
@@ -712,6 +749,16 @@ export function createMetaEnricher(
       }
     }
 
+    let tmdbMediaType: "movie" | "tv" = mediaType;
+    if (!candidateTmdb && mediaType === "tv" && (info.subtype === "ova" || info.subtype === "movie" || info.subtype === "special") && (keys.tmdbApiKey || keys.mdblistApiKey)) {
+      const movieLookup = await lookupTmdbFromMappings(info, "movie", keys, signal);
+      if (movieLookup.tmdbId) {
+        candidateTmdb = movieLookup.tmdbId;
+        tmdbMediaType = "movie";
+        resolvedViaParent = true;
+      }
+    }
+
     if (!candidateTmdb || !keys.tmdbApiKey) {
       return {
         verifiedMatch: false,
@@ -722,7 +769,7 @@ export function createMetaEnricher(
       };
     }
 
-    const tmdb = await fetchTmdbDetails(candidateTmdb, mediaType, keys.tmdbApiKey, signal);
+    const tmdb = await fetchTmdbDetails(candidateTmdb, tmdbMediaType, keys.tmdbApiKey, signal);
     if (!resolvedViaParent && tmdb && isSameTitleScope(tmdb.startDate, mediaType, meta, info.tvdbSeason)) {
       return {
         verifiedMatch: true,
