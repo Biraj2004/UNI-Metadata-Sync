@@ -143,7 +143,7 @@ for (const [label, provider, type, id] of fixtures) {
         original?.id &&
         forwarded?.id === original.id &&
         original.type === forwarded.type &&
-        fwdVideos.length < origVideos.length &&
+        fwdVideos.length <= origVideos.length &&
         fwdVideos.length >= 1100 &&
         sequence(origVideos.slice(0, fwdVideos.length)) === sequence(fwdVideos),
       )

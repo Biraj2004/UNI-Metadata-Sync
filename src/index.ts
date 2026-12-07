@@ -546,7 +546,39 @@ export function createGateway(
   const cache = new Map<string, CapabilityCache>();
   const dataCache = new Map<string, DataCacheEntry>();
   const inflight = new Map<string, Promise<unknown>>();
+  const primaryCooldown = new Map<string, number>();
   let cachedBytes = 0;
+
+  function isPrimaryCoolingDown(scope: string): boolean {
+    const until = primaryCooldown.get(scope);
+    if (until === undefined) return false;
+    if (now() >= until) {
+      primaryCooldown.delete(scope);
+      return false;
+    }
+    return true;
+  }
+
+  function notePrimaryFailure(scope: string, error: unknown) {
+    if (primaryCooldown.size >= 64 && !primaryCooldown.has(scope)) {
+      const oldest = primaryCooldown.keys().next().value;
+      if (oldest !== undefined) primaryCooldown.delete(oldest);
+    }
+    const ts = now();
+    if (error instanceof UpstreamError && error.reason === "rate_limited") {
+      const retrySec = error.retryAfter ? Number(error.retryAfter) : 45;
+      const waitMs = Number.isFinite(retrySec) ? Math.min(120_000, Math.max(15_000, retrySec * 1000)) : 45_000;
+      primaryCooldown.set(scope, ts + waitMs);
+      return;
+    }
+    if (error instanceof UpstreamError && error.reason === "unavailable") {
+      primaryCooldown.set(scope, ts + 20_000);
+    }
+  }
+
+  function clearPrimaryCooldown(scope: string) {
+    primaryCooldown.delete(scope);
+  }
 
   function remember(key: string, model: Capabilities) {
     if (cache.size >= 64 && !cache.has(key)) {
@@ -605,13 +637,17 @@ export function createGateway(
     const key = scope + ":" + provider.slot;
     const ts = now();
     const current = cache.get(key);
+    if (provider.slot === "aio" && (!current || current.expires <= ts) && isPrimaryCoolingDown(scope)) {
+      return undefined;
+    }
     const refresh = () => coalesce(`cap:${key}`, async () => {
       const model = capabilities(await readUpstream(fetchUpstream, provider.manifest, "manifest"), provider, safe);
       remember(key, model);
+      if (provider.slot === "aio") clearPrimaryCooldown(scope);
       return model;
     });
     if (current && current.expires > ts) {
-      if (ts > current.freshUntil && ctx) {
+      if (ts > current.freshUntil && ctx && !(provider.slot === "aio" && isPrimaryCoolingDown(scope))) {
         ctx.waitUntil(refresh().catch(() => undefined));
       }
       return current.model;
@@ -619,6 +655,7 @@ export function createGateway(
     try {
       return await refresh();
     } catch (error) {
+      if (provider.slot === "aio") notePrimaryFailure(scope, error);
       diagnostic({ provider: provider.name, resource: "manifest", reason: error instanceof UpstreamError ? error.reason : "unavailable" });
       return undefined;
     }
@@ -797,15 +834,17 @@ export function createGateway(
     return refineCatalogMetas(filtered, parsedExtras.get("search"), parsedExtras.has("skip"), true);
   }
 
-  function cacheMetaResult(cacheKey: string, data: { meta?: ObjectValue } | typeof emptyMeta): string {
+  function cacheMetaResult(cacheKey: string, data: { meta?: ObjectValue } | typeof emptyMeta, failover = false): string {
     if (data === emptyMeta || !data.meta) return "private, no-store";
     const ts = now();
     const { dynamic, nextReleaseMs } = isDynamicMeta(data.meta, ts);
-    const freshMs = dynamic ? 120_000 : 900_000;
-    const staleMs = dynamic ? 600_000 : 3_600_000;
-    const header = dynamic
-      ? "private, max-age=90, stale-while-revalidate=300"
-      : "private, max-age=600, stale-while-revalidate=1800";
+    const freshMs = failover ? 30_000 : dynamic ? 120_000 : 900_000;
+    const staleMs = failover ? 90_000 : dynamic ? 600_000 : 3_600_000;
+    const header = failover
+      ? "private, max-age=30, stale-while-revalidate=90"
+      : dynamic
+        ? "private, max-age=90, stale-while-revalidate=300"
+        : "private, max-age=600, stale-while-revalidate=1800";
     storeData(cacheKey, {
       body: data,
       header,
@@ -823,12 +862,13 @@ export function createGateway(
     upstreamId: string,
     parsedExtras: Map<string, string>,
     isWatchlist: boolean,
+    failover = false,
   ): string {
     if (!metas.length || isWatchlist) return "private, no-store";
     const ts = now();
-    const volatile = parsedExtras.has("search") || liveCatalogPattern.test(upstreamId);
-    const freshMs = volatile ? 45_000 : 180_000;
-    const staleMs = volatile ? 180_000 : 900_000;
+    const volatile = failover || parsedExtras.has("search") || liveCatalogPattern.test(upstreamId);
+    const freshMs = failover ? 30_000 : volatile ? 45_000 : 180_000;
+    const staleMs = failover ? 90_000 : volatile ? 180_000 : 900_000;
     const header = volatile
       ? "private, max-age=30, stale-while-revalidate=90"
       : "private, max-age=120, stale-while-revalidate=600";
@@ -905,8 +945,9 @@ export function createGateway(
         if (!models[0] && primary && backup) {
           const standby = await getCapabilities(backup, safe, scope, ctx);
           if (standby) {
-            const backupMovieCatalogs = standby.catalogs.filter((row) => row.type === "movie");
-            catalogs = [...backupMovieCatalogs, ...catalogs];
+            // Restore matching movie & series discovery/search rows from Backup while keeping series meta locked.
+            const backupCatalogs = standby.catalogs.filter((row) => row.type === "movie" || row.type === "series");
+            catalogs = [...backupCatalogs, ...catalogs];
             const moviePrefixes = ["tt", "tmdb:"].filter((prefix) => supportsMeta(standby, "movie", `${prefix}1`));
             if (moviePrefixes.length) {
               meta.unshift({ name: "meta", types: ["movie"], idPrefixes: moviePrefixes });
@@ -962,19 +1003,22 @@ export function createGateway(
         const runMeta = async () => coalesce(metaCacheKey, async () => {
           let failure = new UpstreamError("unavailable", 503);
           let missed = false;
-          if (model && supportsMeta(model, type, id)) {
+          const skipPrimaryForCooldown = Boolean(fallback && isPrimaryCoolingDown(scope));
+          if (!skipPrimaryForCooldown && model && supportsMeta(model, type, id)) {
             try {
               const data = await fetchMeta(provider, type, id, safe);
               if (data !== emptyMeta || !fallback) {
+                clearPrimaryCooldown(scope);
                 const header = cacheMetaResult(metaCacheKey, data);
                 return { body: data, status: 200, header };
               }
               missed = true;
             } catch (error) {
               if (error instanceof UpstreamError) failure = error;
+              notePrimaryFailure(scope, error);
               diagnostic({ provider: providerName, resource, reason: failure.reason });
             }
-          } else if (model) {
+          } else if (!skipPrimaryForCooldown && model) {
             return { body: empty, status: 404, header: "private, no-store" };
           }
           if (fallback) {
@@ -993,11 +1037,13 @@ export function createGateway(
                       }))) {
                     throw new UpstreamError("invalid_payload");
                   }
-                  const header = cacheMetaResult(metaCacheKey, data);
+                  const header = cacheMetaResult(metaCacheKey, data, true);
                   return { body: data, status: 200, header };
                 }
-              } catch {
-                diagnostic({ provider: fallback.name, resource, reason: "unavailable" });
+              } catch (error) {
+                const backupFailure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
+                if (backupFailure.retryAfter && !failure.retryAfter) failure = backupFailure;
+                diagnostic({ provider: fallback.name, resource, reason: backupFailure.reason });
               }
             }
           }
@@ -1020,7 +1066,8 @@ export function createGateway(
         return finishHead(json(resolved.body, resolved.status, extraHeaders), request.method);
       }
 
-      const activeModel = model ?? (providerName === "aio" && type === "movie" && backup ? await getCapabilities(backup, safe, scope, ctx) : undefined);
+      const canCatalogFailover = providerName === "aio" && (type === "movie" || type === "series") && Boolean(backup);
+      const activeModel = model ?? (canCatalogFailover && backup ? await getCapabilities(backup, safe, scope, ctx) : undefined);
       if (!activeModel) return finishHead(json(empty, 503), request.method);
       let row = activeModel.catalogs.find((entry) => entry.id === id && entry.type === type);
       if (!row && providerName === "ani" && id === "ani.anime.anisync_search") {
@@ -1062,7 +1109,8 @@ export function createGateway(
       };
       const runCatalog = async () => coalesce(catalogCacheKey, async () => {
         let failure = new UpstreamError("unavailable", 503);
-        if (model) {
+        const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
+        if (!skipPrimaryForCooldown && model) {
           let primaryRow = model.catalogs.find((entry) => entry.id === id && entry.type === type);
           if (!primaryRow && providerName === "ani" && id === "ani.anime.anisync_search") {
             const base = model.catalogs.find((entry) => entry.upstreamId === "anisync_search" && entry.type === type);
@@ -1071,27 +1119,30 @@ export function createGateway(
           if (primaryRow) {
             try {
               const rawMetas = await loadRawPrimary(provider, primaryRow.upstreamId);
+              if (providerName === "aio") clearPrimaryCooldown(scope);
               const metas = filterAndRankCatalog(rawMetas, parsedExtras, primaryRow.mediaTypeFilter);
               const header = cacheCatalogResult(catalogCacheKey, metas, primaryRow.upstreamId, parsedExtras, isWatchlist);
               return { body: { metas }, status: 200, header };
             } catch (error) {
               if (error instanceof UpstreamError) failure = error;
+              if (providerName === "aio") notePrimaryFailure(scope, error);
               diagnostic({ provider: providerName, resource, reason: failure.reason });
             }
           }
         }
 
-        if (backup && providerName === "aio" && type === "movie") {
+        if (canCatalogFailover && backup) {
           const standby = await getCapabilities(backup, safe, scope, ctx);
-          const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === "movie");
+          const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === type);
           if (backupRow && parseExtras(extra, backupRow.extra)) {
             try {
               const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe);
               const metas = filterAndRankCatalog(rawMetas, parsedExtras);
-              const header = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false);
+              const header = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false, true);
               return { body: { metas }, status: 200, header };
             } catch (error) {
               const backupFailure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
+              if (backupFailure.retryAfter && !failure.retryAfter) failure = backupFailure;
               diagnostic({ provider: backup.name, resource, reason: backupFailure.reason });
             }
           }

@@ -840,3 +840,80 @@ test("uses AIOMETADATA_BACKUP_ORIGIN for cross-host single-tenant movie failover
   });
   assert.equal(blockedRes.status, 503);
 });
+
+test("fast-fails to Backup during Primary 429 cooldown, fails over matching catalogs, and recovers when Primary heals", async () => {
+  let clock = Date.parse("2026-12-07T18:00:00Z");
+  let primaryStatus = 200;
+  const aioFull = {
+    ...aio,
+    catalogs: [
+      { type: "movie", id: "search.movie", name: "Movies", extra: [{ name: "search", isRequired: true }] },
+      { type: "series", id: "search.series", name: "Series", extra: [{ name: "search", isRequired: true }] },
+    ],
+  };
+  let primaryCalls = 0;
+  let backupCalls = 0;
+  const diagnostics = [];
+  const h = createGateway((url) => {
+    if (url.hostname === "aio.example") {
+      if (url.pathname.endsWith("/manifest.json")) return Promise.resolve(Response.json(aioFull));
+      primaryCalls++;
+      if (primaryStatus === 429) {
+        return Promise.resolve(new Response(null, { status: 429, headers: { "retry-after": "30" } }));
+      }
+      if (url.pathname.includes("/meta/movie/tt1375666.json")) {
+        return Promise.resolve(Response.json({ meta: { id: "tt1375666", type: "movie", name: "Inception (Primary)" } }));
+      }
+      return Promise.resolve(Response.json({ metas: [{ id: "tt0903747", type: "series", name: "Breaking Bad" }] }));
+    }
+    if (url.hostname === "backup-aio.example") {
+      backupCalls++;
+      if (url.pathname.endsWith("/manifest.json")) return Promise.resolve(Response.json(aioFull));
+      if (url.pathname.includes("/meta/movie/tt1375666.json")) {
+        return Promise.resolve(Response.json({ meta: { id: "tt1375666", type: "movie", name: "Inception (Backup)" } }));
+      }
+      if (url.pathname.includes("/catalog/movie/")) {
+        return Promise.resolve(Response.json({ metas: [{ id: "tt1375666", type: "movie", name: "Inception" }] }));
+      }
+      if (url.pathname.includes("/catalog/series/")) {
+        return Promise.resolve(Response.json({ metas: [{ id: "tt0903747", type: "series", name: "Breaking Bad" }] }));
+      }
+    }
+    return Promise.resolve(Response.json(ani));
+  }, (event) => diagnostics.push(event), () => clock);
+
+  const testEnv = {
+    ...env,
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup-aio.example/stremio/backup-profile/manifest.json",
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup-aio.example",
+  };
+
+  // Warm Primary manifest capabilities before rate limit starts
+  assert.equal((await h.fetch(new Request(`http://localhost:8787/${key}/manifest.json`), testEnv)).status, 200);
+
+  // Primary starts returning 429 Retry-After: 30
+  primaryStatus = 429;
+  const movieRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt1375666.json`), testEnv);
+  assert.equal(movieRes.status, 200);
+  assert.equal((await movieRes.json()).meta.name, "Inception (Backup)");
+  assert.equal(movieRes.headers.get("cache-control"), "private, max-age=30, stale-while-revalidate=90");
+  const primaryCallsAtCooldown = primaryCalls;
+
+  // During 30s cooldown, movie & series catalogs fast-failover to Backup with 0 extra hits against rate-limited Primary
+  const catMovie = await h.fetch(new Request(`http://localhost:8787/${key}/catalog/movie/aio.movie.search.movie/search=Inception.json`), testEnv);
+  const catSeries = await h.fetch(new Request(`http://localhost:8787/${key}/catalog/series/aio.series.search.series/search=Breaking.json`), testEnv);
+  assert.equal(catMovie.status, 200);
+  assert.equal(catSeries.status, 200);
+  assert.equal((await catSeries.json()).metas[0].id, "tt0903747");
+  assert.equal(primaryCalls, primaryCallsAtCooldown);
+  assert.equal(backupCalls >= 3, true);
+  assert.ok(diagnostics.some((d) => d.provider === "aio" && d.reason === "rate_limited"));
+
+  // After 30s cooldown & 90s failover stale window expire, Primary recovers and serves again
+  primaryStatus = 200;
+  clock += 95_000;
+  const recovered = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt1375666.json`), testEnv);
+  assert.equal(recovered.status, 200);
+  assert.equal((await recovered.json()).meta.name, "Inception (Primary)");
+  assert.equal(primaryCalls, primaryCallsAtCooldown + 1);
+});

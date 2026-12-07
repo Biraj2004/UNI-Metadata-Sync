@@ -46,40 +46,51 @@
     <main class="mx-auto w-full max-w-[1200px] px-4 sm:px-8 lg:px-12">
       <section class="grid grid-cols-1 items-start gap-7 py-7 sm:py-12 lg:grid-cols-12 lg:gap-x-12 lg:gap-y-7 lg:py-14" aria-label="UnifiedMeta setup">
         <div class="order-1 lg:col-span-5 lg:pt-2">
-          <p class="inline-flex items-center rounded-full border border-rule bg-paper px-3 py-1 font-mono text-[11px] font-semibold tracking-wider uppercase text-accent">
-            Stateless BYO Gateway &middot; HKDF + AES-256-GCM
-          </p>
-          <h1 class="mt-3.5 text-4xl font-bold tracking-tight leading-[1.05] text-ink sm:text-5xl">
-            Three manifests.<br>One clean addon.
-          </h1>
-          <p class="mt-4 max-w-[40ch] text-base leading-relaxed text-muted sm:text-lg">
-            Combine your configured AIOMetadata and AniSync links for Stremio or Nuvio while keeping anime identity, filler labels, and episode order intact.
-          </p>
+            <span class="inline-flex items-center gap-1.5 rounded-full border border-rule bg-paper px-3 py-1 font-mono text-[11px] font-semibold tracking-wider uppercase text-accent">
+              Stateless BYO Gateway &middot; HKDF + AES-256-GCM
+            </span>
+            <h1 class="mt-3.5 text-4xl font-bold tracking-tight leading-[1.05] text-ink sm:text-5xl">
+              Three manifests.<br>One clean addon.
+            </h1>
+            <p class="mt-4 max-w-[40ch] text-base leading-relaxed text-muted sm:text-lg">
+              Combine your configured AIOMetadata and AniSync links for Stremio or Nuvio while keeping anime identity, filler labels, and episode order intact.
+            </p>
 
-          <aside class="mt-6 rounded-xl border border-warn-border bg-warn-bg p-4 text-sm leading-relaxed text-warn-ink" aria-label="Pre-configuration requirement">
-            <div class="flex items-start gap-3">
-              <svg class="mt-0.5 size-5 shrink-0 text-warn-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-                <circle cx="12" cy="12" r="9"></circle>
-                <path d="M12 8v5"></path>
-                <circle cx="12" cy="16.5" r="0.7" fill="currentColor" stroke="none"></circle>
-              </svg>
-              <div>
-                <p class="font-semibold">Pre-configured manifests required</p>
-                <p class="mt-1">
-                  UnifiedMeta <strong>does not configure</strong> AIOMetadata or AniSync for you. Configure your catalogs, API keys, and preferences on each addon's own website first, then paste the installation links they generate here.
-                </p>
-                <p class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
-                  <a class="underline underline-offset-4 hover:opacity-80" href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer">AIOMetadata guide</a>
-                  <a class="underline underline-offset-4 hover:opacity-80" href="https://anisync.qzz.io/" target="_blank" rel="noopener noreferrer">AniSync setup</a>
-                </p>
+            <aside class="mt-6 rounded-xl border border-warn-border bg-warn-bg p-4 text-sm leading-relaxed text-warn-ink" aria-label="Pre-configuration requirement">
+              <div class="flex items-start gap-3">
+                <svg class="mt-0.5 size-5 shrink-0 text-warn-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9"></circle>
+                  <path d="M12 8v5"></path>
+                  <circle cx="12" cy="16.5" r="0.7" fill="currentColor" stroke="none"></circle>
+                </svg>
+                <div>
+                  <p class="font-semibold">Pre-configured manifests required</p>
+                  <p class="mt-1">
+                    UnifiedMeta <strong>does not configure</strong> AIOMetadata or AniSync for you. Configure your catalogs, API keys, and preferences on each addon's own website first, then paste the installation links they generate here.
+                  </p>
+                  <p class="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
+                    <a class="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer">
+                      <span>AIOMetadata guide</span>
+                      <span aria-hidden="true">&#8599;</span>
+                    </a>
+                    <a class="inline-flex items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://anisync.qzz.io/" target="_blank" rel="noopener noreferrer">
+                      <span>AniSync setup</span>
+                      <span aria-hidden="true">&#8599;</span>
+                    </a>
+                  </p>
+                </div>
               </div>
-            </div>
-          </aside>
+            </aside>
         </div>
 
         <section class="order-2 lg:col-span-7 lg:row-span-2 rounded-2xl border border-rule bg-paper p-5 shadow-xs sm:p-8" aria-labelledby="setup-heading">
           <div class="border-b border-rule pb-5">
-            <h2 id="setup-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Configure UnifiedMeta</h2>
+            <div class="flex flex-wrap items-center justify-between gap-2.5">
+              <h2 id="setup-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Configure UnifiedMeta</h2>
+              <span id="health-pill" class="inline-flex items-center gap-1.5 rounded-full border border-rule bg-surface px-2.5 py-1 font-mono text-[11px] font-semibold text-muted" aria-live="polite">
+                Checking gateway…
+              </span>
+            </div>
             <p id="setup-note" class="mt-2 text-sm leading-relaxed text-muted">
               Open for public use: bring your own configured <code class="font-mono text-xs bg-surface px-1.5 py-0.5 rounded border border-rule">https://</code> or <code class="font-mono text-xs bg-surface px-1.5 py-0.5 rounded border border-rule">stremio://</code> manifest URLs from any public or self-hosted instance.
             </p>
@@ -87,7 +98,10 @@
 
           <form id="setup-form" class="mt-6 space-y-5" aria-describedby="setup-note" novalidate>
             <div class="space-y-1.5">
-              <label for="primary" class="block text-sm font-semibold text-ink">Primary AIOMetadata manifest link</label>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="primary" class="text-sm font-semibold text-ink">Primary AIOMetadata manifest link</label>
+                <span id="primary-badge" class="font-mono text-[11px] font-medium text-muted">Movies &amp; TV</span>
+              </div>
               <input
                 id="primary"
                 name="primary"
@@ -106,7 +120,10 @@
             </div>
 
             <div class="space-y-1.5">
-              <label for="backup" class="block text-sm font-semibold text-ink">Backup AIOMetadata manifest link</label>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="backup" class="text-sm font-semibold text-ink">Backup AIOMetadata manifest link</label>
+                <span id="backup-badge" class="font-mono text-[11px] font-medium text-muted">Outage &amp; 429 Failover</span>
+              </div>
               <input
                 id="backup"
                 name="backup"
@@ -125,7 +142,10 @@
             </div>
 
             <div class="space-y-1.5">
-              <label for="anime" class="block text-sm font-semibold text-ink">AniSync manifest link</label>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <label for="anime" class="text-sm font-semibold text-ink">AniSync manifest link</label>
+                <span id="anime-badge" class="font-mono text-[11px] font-medium text-muted">Kitsu Anime &amp; Search Split</span>
+              </div>
               <input
                 id="anime"
                 name="anime"
@@ -139,7 +159,7 @@
                 required
                 class="block h-12 w-full min-w-0 rounded-lg border border-input-border bg-surface px-3.5 text-base sm:text-sm text-ink placeholder:text-muted/75 focus:border-accent aria-[invalid=true]:border-danger transition-colors"
               >
-              <p class="text-xs text-muted" id="anime-hint">Configured AniSync link for Kitsu anime, seasonal/schedule catalogs, and optional watchlists.</p>
+              <p class="text-xs text-muted" id="anime-hint">Configured AniSync link for Kitsu anime, segregated Anime Movies/Series search, and schedules.</p>
               <p class="text-xs font-medium text-danger" id="anime-error" role="alert" hidden></p>
             </div>
 
@@ -230,20 +250,34 @@
           </section>
         </section>
 
-        <dl class="order-3 lg:col-span-5 border-t border-rule text-sm">
-          <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
-            <dt class="font-semibold text-ink">Primary AIOMetadata</dt>
-            <dd class="text-muted">Movies, regular TV series, TMDB/TVDB metadata, and your custom discovery catalogs.</dd>
+        <div class="order-3 lg:col-span-5 space-y-5">
+          <dl class="border-t border-rule text-sm">
+            <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt class="font-semibold text-ink">Primary AIOMetadata</dt>
+              <dd class="text-muted">Movies, regular TV series, TMDB/TVDB metadata, and your custom discovery catalogs.</dd>
+            </div>
+            <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt class="font-semibold text-ink">Backup AIOMetadata</dt>
+              <dd class="text-muted">Must differ from Primary. Automatically serves movies &amp; catalogs if Primary fails or hits 429 rate limits.</dd>
+            </div>
+            <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt class="font-semibold text-ink">AniSync</dt>
+              <dd class="text-muted">Native Kitsu anime, Anime Movies &amp; Anime Series search split, filler labels, and opt-in watchlists.</dd>
+            </div>
+          </dl>
+
+          <div class="rounded-xl border border-rule bg-paper/75 p-4 text-xs">
+            <p class="font-mono text-[11px] font-semibold tracking-wider uppercase text-accent">Applied automatically on every install</p>
+            <ul class="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 text-muted">
+              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>AIO first &rarr; AniSync second order</span></li>
+              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>Anime Movies / Series search split</span></li>
+              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>#1 exact title search ranking</span></li>
+              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>Outage &amp; 429 Backup cooldown</span></li>
+              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>TBA anime stub pruning</span></li>
+              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>Midnight-safe isolate SWR cache</span></li>
+            </ul>
           </div>
-          <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
-            <dt class="font-semibold text-ink">Backup AIOMetadata</dt>
-            <dd class="text-muted">Must differ from Primary. Recovers exact IMDb/TMDB movies and movie catalogs on outage.</dd>
-          </div>
-          <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
-            <dt class="font-semibold text-ink">AniSync</dt>
-            <dd class="text-muted">Native Kitsu anime, split cours, filler labels, release calendar, and opt-in watchlists.</dd>
-          </div>
-        </dl>
+        </div>
       </section>
 
       <section id="why" class="border-t border-rule py-10 sm:py-14" aria-labelledby="why-heading">
@@ -334,9 +368,9 @@
                   </p>
                 </div>
                 <div class="flex flex-wrap gap-3 text-xs font-medium">
-                  <a href="https://github.com/cedya77/aiometadata" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">cedya77/aiometadata</a>
-                  <a href="https://github.com/FromDerik/AIOMetadata" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">FromDerik snapshot</a>
-                  <a href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">ElfHosted docs</a>
+                  <a href="https://github.com/cedya77/aiometadata" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-accent hover:underline">cedya77/aiometadata <span aria-hidden="true">&#8599;</span></a>
+                  <a href="https://github.com/FromDerik/AIOMetadata" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-muted hover:text-ink">FromDerik snapshot <span aria-hidden="true">&#8599;</span></a>
+                  <a href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-muted hover:text-ink">ElfHosted docs <span aria-hidden="true">&#8599;</span></a>
                 </div>
               </article>
 
@@ -351,7 +385,7 @@
                   </p>
                 </div>
                 <div class="flex flex-wrap gap-3 text-xs font-medium">
-                  <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">atharvkharbade/anisync-addon</a>
+                  <a href="https://github.com/atharvkharbade/anisync-addon" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-accent hover:underline">atharvkharbade/anisync-addon <span aria-hidden="true">&#8599;</span></a>
                 </div>
               </article>
 
@@ -366,9 +400,9 @@
                   </p>
                 </div>
                 <div class="flex flex-wrap gap-3 text-xs font-medium">
-                  <a href="https://github.com/Stremio/stremio-addon-sdk" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">stremio-addon-sdk</a>
-                  <a href="https://github.com/NuvioMedia/NuvioMobile" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">NuvioMobile</a>
-                  <a href="https://github.com/NuvioMedia/NuvioTV" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">NuvioTV</a>
+                  <a href="https://github.com/Stremio/stremio-addon-sdk" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-accent hover:underline">stremio-addon-sdk <span aria-hidden="true">&#8599;</span></a>
+                  <a href="https://github.com/NuvioMedia/NuvioMobile" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-muted hover:text-ink">NuvioMobile <span aria-hidden="true">&#8599;</span></a>
+                  <a href="https://github.com/NuvioMedia/NuvioTV" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-muted hover:text-ink">NuvioTV <span aria-hidden="true">&#8599;</span></a>
                 </div>
               </article>
 
@@ -383,9 +417,9 @@
                   </p>
                 </div>
                 <div class="flex flex-wrap gap-3 text-xs font-medium">
-                  <a href="https://github.com/Fribb/anime-lists" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-accent hover:underline">Fribb/anime-lists</a>
-                  <a href="https://github.com/manami-project/anime-offline-database" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">anime-offline-db</a>
-                  <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/CREDITS.md" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[36px] items-center text-muted hover:text-ink">Full CREDITS.md</a>
+                  <a href="https://github.com/Fribb/anime-lists" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-accent hover:underline">Fribb/anime-lists <span aria-hidden="true">&#8599;</span></a>
+                  <a href="https://github.com/manami-project/anime-offline-database" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-muted hover:text-ink">anime-offline-db <span aria-hidden="true">&#8599;</span></a>
+                  <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/CREDITS.md" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center gap-1 text-muted hover:text-ink">Full CREDITS.md <span aria-hidden="true">&#8599;</span></a>
                 </div>
               </article>
             </div>
@@ -453,15 +487,15 @@
         <img src="/favicon.svg" width="22" height="22" alt="" class="shrink-0 rounded-md">
         <p>UnifiedMeta · Stateless metadata gateway for Stremio &amp; Nuvio · Built by <a href="https://iambiraj.vercel.app" target="_blank" rel="noopener noreferrer" class="font-semibold text-ink hover:text-accent">Biraj Sarkar</a> (<a href="https://github.com/Biraj2004" target="_blank" rel="noopener noreferrer" class="font-mono text-accent hover:underline">@Biraj2004</a>)</p>
       </div>
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>No stored URLs · No stream hosting</span>
         <span aria-hidden="true">·</span>
-        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync" target="_blank" rel="noopener noreferrer" class="font-medium text-ink hover:text-accent">Source</a>
-        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="font-medium text-ink hover:text-accent">AGPL-3.0</a>
-        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="font-medium text-ink hover:text-accent">Privacy</a>
-        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/TERMS.md" target="_blank" rel="noopener noreferrer" class="font-medium text-ink hover:text-accent">Terms</a>
-        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" class="font-medium text-ink hover:text-accent">Security</a>
-        <a href="#credits" class="font-medium text-ink hover:text-accent">Credits</a>
+        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center px-1.5 font-medium text-ink hover:text-accent">Source &#8599;</a>
+        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center px-1.5 font-medium text-ink hover:text-accent">AGPL-3.0 &#8599;</a>
+        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center px-1.5 font-medium text-ink hover:text-accent">Privacy &#8599;</a>
+        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/TERMS.md" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center px-1.5 font-medium text-ink hover:text-accent">Terms &#8599;</a>
+        <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/SECURITY.md" target="_blank" rel="noopener noreferrer" class="inline-flex min-h-[44px] items-center px-1.5 font-medium text-ink hover:text-accent">Security &#8599;</a>
+        <a href="#credits" class="inline-flex min-h-[44px] items-center px-1.5 font-medium text-ink hover:text-accent">Credits</a>
       </div>
     </footer>
   </body>

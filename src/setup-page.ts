@@ -30,6 +30,13 @@ const installInput = document.querySelector<HTMLInputElement>("#install-url")!;
 const expiryEl = document.querySelector<HTMLElement>("#expiry")!;
 const stremioLink = document.querySelector<HTMLAnchorElement>("#open-stremio")!;
 const copyStatusEl = document.querySelector<HTMLElement>("#copy-status")!;
+const healthPillEl = document.querySelector<HTMLElement>("#health-pill")!;
+const badges = fields.map((field) => document.querySelector<HTMLElement>(`#${field}-badge`)!);
+const defaultBadgeLabels: Record<Field, string> = {
+  primary: "Movies & TV",
+  backup: "Outage & 429 Failover",
+  anime: "Kitsu Anime & Search Split",
+};
 
 const messages: Record<string, string> = {
   invalid_manifest_link: "Use a valid HTTPS (or stremio://) configured installation link ending in /manifest.json.",
@@ -56,6 +63,50 @@ function canonicalLink(value: string) {
   return url?.protocol === "https:" && url.pathname.endsWith("/manifest.json") &&
     !url.hash && !url.search && !url.username && !url.password && !url.port ? url.href : undefined;
 }
+
+function updateFieldBadges() {
+  const canonicals = inputs.map((input) => canonicalLink(input.value));
+  for (const [index, field] of fields.entries()) {
+    const raw = inputs[index].value.trim();
+    const parsed = canonicals[index];
+    const badge = badges[index];
+    if (!raw) {
+      badge.textContent = defaultBadgeLabels[field];
+      badge.className = "font-mono text-[11px] font-medium text-muted";
+      continue;
+    }
+    if (!parsed) {
+      badge.textContent = "Needs https://…/manifest.json";
+      badge.className = "font-mono text-[11px] font-semibold text-danger";
+      continue;
+    }
+    const host = new URL(parsed).hostname;
+    if (field === "backup" && canonicals[0] && parsed === canonicals[0]) {
+      badge.textContent = "Same as Primary";
+      badge.className = "font-mono text-[11px] font-semibold text-danger";
+      continue;
+    }
+    badge.textContent = field === "backup" ? `✓ Distinct · ${host}` : `✓ ${host}`;
+    badge.className = "font-mono text-[11px] font-semibold text-ok-ink";
+  }
+}
+
+void (async () => {
+  try {
+    const res = await fetch("/api/health", { signal: AbortSignal.timeout(4_000) });
+    if (!res.ok) throw new Error("unhealthy");
+    const data = await res.json() as { ok?: boolean; setupReady?: boolean; version?: string };
+    if (data.ok && data.setupReady) {
+      healthPillEl.textContent = `Ready · v${data.version ?? "0.2.0"}`;
+      healthPillEl.className = "inline-flex items-center gap-1.5 rounded-full border border-accent/25 bg-ok-bg px-2.5 py-1 font-mono text-[11px] font-semibold text-ok-ink";
+    } else if (data.ok) {
+      healthPillEl.textContent = "Secret Key Pending";
+      healthPillEl.className = "inline-flex items-center gap-1.5 rounded-full border border-warn-border bg-warn-bg px-2.5 py-1 font-mono text-[11px] font-semibold text-warn-ink";
+    }
+  } catch {
+    healthPillEl.textContent = "Gateway status unknown";
+  }
+})();
 
 function validateInputs() {
   statusEl.textContent = "";
@@ -204,6 +255,7 @@ for (const [index, input] of inputs.entries()) {
     const p = canonicalLink(inputs[0].value);
     const b = canonicalLink(inputs[1].value);
     if (p && b && p === b) fieldError("backup", messages.duplicate_backup);
+    updateFieldBadges();
     statusEl.textContent = "";
     resetResult();
   });
