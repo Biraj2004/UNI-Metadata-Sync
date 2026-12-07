@@ -38,9 +38,9 @@ Tested `http://127.0.0.1:8787/` in Chromium across Desktop (`1440x900`), Tablet 
 
 - Zero console/CSP errors and zero failed network requests across static assets (`/`, `/brand-mark.svg`, `/favicon.svg`, `/site.webmanifest`, CSS/JS modules).
 - Zero horizontal overflow at `1440x900`, `768x1024`, and `375x812`; single-line mobile header links (`Why`, `How it works`, `Credits`); form positioned above routing reference on mobile/tablet while keeping desktop 2-column layout.
-- Verified `#credits` section (`AIOMetadata`, `AniSync`, `Stremio & Nuvio`, `ID Research & Stack`), flush dark-pine Creator & Maintainer card (`Biraj Sarkar` / `@Biraj2004`, top `1994.71 px`, bottom `2456.30 px`), and colophon footer (`AGPL-3.0`, `Privacy`, `Terms`, `Security`, `Credits`).
-- Touch targets measured `45px` on buttons/nav links/Maintainer CTA links and `48px` on inputs.
-- Verified pre-configuration disclaimer visibility, Show/Hide link toggle (`aria-pressed`), empty-submit `aria-invalid="true"` alerts, duplicate Primary/Backup detection, and SSRF loopback rejection (`HTTP 400` inline error on `primary`).
+- Verified `#credits` section (`AIOMetadata`, `AniSync`, `Stremio & Nuvio`, `ID Research & Stack`), flush dark-pine Creator & Maintainer card (`Biraj Sarkar` / `@Biraj2004`, top `1994.71 px`, bottom `2456.30 px`, engineered `.btn--dark-primary`/`.btn--dark-secondary` pills), and colophon footer (`Source`, `AGPL-3.0`, `Privacy`, `Terms`, `Security`, `Credits`).
+- Verified engineered button system (`src/setup-page.css`, `index.html`, `src/setup-page.ts`): single-row desktop action alignment (`Create install link`, `Customize catalogs`, `Show links` at `y = 653.4 px`, `h = 45 px`), exact pill optical compensation (`padding-inline: 15.75 px / 19.51 px`), zero button-width shift under `data-loading="true"` (`168.64 px` & `182.47 px` unchanged), `Show/Hide` SVG eye toggle, automatic single-primary CTA demotion when `#catalog-panel` opens, and `36 px` icon-only arrow buttons with `44 px` non-overlapping hit areas and boundary disabled states.
+- Verified pre-configuration disclaimer visibility, duplicate Primary/Backup detection (`aria-invalid="true"`), and SSRF loopback rejection (`HTTP 400` inline error on `primary`).
 
 ## Nuvio Web Enhanced & open client checks
 
