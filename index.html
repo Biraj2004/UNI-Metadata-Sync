@@ -61,7 +61,7 @@
             },
             "featureList": [
               "AIOMetadata first and AniSync second catalog ordering with duplicate removal",
-              "Segregated Anime Movies and Anime Series search using one coalesced AniSync query",
+              "Segregated Search - Anime Series and Search - Anime Movies rows using one coalesced AniSync query",
               "Primary 429 cooldown and Backup AIOMetadata failover for movies and matching catalogs",
               "Continuous Kitsu anime episodes, filler labels, and unannounced TBA placeholder trimming",
               "Stateless HKDF-SHA-256 and AES-256-GCM encrypted u2 install URLs"
@@ -109,7 +109,7 @@
                 "name": "If I only enabled specific catalogs in AniSync, will UnifiedMeta display only those?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, MAL, or Simkl. Your checked AniSync Search splits into Anime Movies and Anime Series, and your enabled AniList, MAL, or Simkl watchlists appear when Forward AniSync watchlists is checked (on by default) during setup."
+                  "text": "Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, MAL, or Simkl. Your checked AniSync Search splits into Search - Anime Series and Search - Anime Movies, and your enabled AniList, MAL, or Simkl watchlists appear when Forward AniSync watchlists is checked (on by default) during setup."
                 }
               },
               {
@@ -157,7 +157,7 @@
                 "name": "Why was manual catalog customization removed, and in what order do catalogs appear?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Catalog customization was removed so every install loads reliably without brittle manual overrides: AIOMetadata movie and series catalogs always load first (same-type duplicates suppressed), AniSync search/discovery load second (Anime Movies, Anime Series, Weekly Release Calendar, Seasonal Showcase), and opted-in watchlists load last."
+                  "text": "Catalog customization was removed so every install loads reliably without brittle manual overrides: AIOMetadata movie and series catalogs always load first (same-type duplicates suppressed), AniSync search/discovery load second (Search - Anime Series, Search - Anime Movies, Weekly Release Calendar, Seasonal Showcase), and opted-in watchlists load last."
                 }
               },
               {
@@ -317,7 +317,7 @@
                 required
                 class="block h-12 w-full min-w-0 rounded-lg border border-input-border bg-surface px-3.5 text-base sm:text-sm text-ink placeholder:text-muted/75 focus:border-accent aria-[invalid=true]:border-danger transition-colors"
               >
-              <p class="text-xs text-muted" id="anime-hint">Configured AniSync link for Kitsu anime, segregated Anime Movies/Series search, and schedules.</p>
+              <p class="text-xs text-muted" id="anime-hint">Configured AniSync link for Kitsu anime, Search - Anime Series / Movies rows, and schedules.</p>
               <p class="text-xs font-medium text-danger" id="anime-error" role="alert" hidden></p>
             </div>
 
@@ -422,7 +422,7 @@
             </div>
             <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
               <dt class="font-semibold text-ink">AniSync</dt>
-              <dd class="text-muted">Native Kitsu anime, Anime Movies &amp; Anime Series search split, filler labels, and opt-in watchlists.</dd>
+              <dd class="text-muted">Native Kitsu anime, Search - Anime Series &amp; Search - Anime Movies split, filler labels, and opt-in watchlists.</dd>
             </div>
           </dl>
 
@@ -430,7 +430,7 @@
             <p class="font-mono text-[11px] font-semibold tracking-wider uppercase text-accent">Applied automatically on every install</p>
             <ul class="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 text-muted">
               <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>AIO first &rarr; AniSync second order</span></li>
-              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>Anime Movies / Series search split</span></li>
+              <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>Search - Anime Series / Movies split</span></li>
               <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>#1 exact title search ranking</span></li>
               <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>Outage &amp; 429 Backup cooldown</span></li>
               <li class="flex items-center gap-2"><span class="text-accent font-bold">&#10003;</span><span>TBA anime stub pruning</span></li>
@@ -464,7 +464,7 @@
           <article class="rounded-xl border border-rule bg-paper p-5">
             <h3 class="text-base font-bold text-ink">AIOMetadata First, AniSync Second</h3>
             <p class="mt-1.5 text-sm leading-relaxed text-muted">
-              Loads your configured AIOMetadata movie and series catalogs first (deduplicated) followed by AniSync anime catalogs and segregated <strong class="font-semibold text-ink">Anime Movies</strong> &amp; <strong class="font-semibold text-ink">Anime Series</strong> search—no manual catalog setup needed.
+              Loads your configured AIOMetadata movie and series catalogs first (deduplicated) followed by AniSync anime catalogs and segregated <strong class="font-semibold text-ink">Search - Anime Series</strong> &amp; <strong class="font-semibold text-ink">Search - Anime Movies</strong> rows—no manual catalog setup needed.
             </p>
           </article>
           <article class="rounded-xl border border-rule bg-paper p-5">
@@ -554,7 +554,7 @@
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, Highest Rated, Most Popular, Recommendations, MAL, or Simkl. Your checked Search row splits automatically into <strong class="font-semibold text-ink">Anime Movies</strong> and <strong class="font-semibold text-ink">Anime Series</strong> (using 1 shared AniSync call), and <strong class="font-semibold text-ink">Forward AniSync watchlists</strong> is enabled by default so your checked AniList watchlists appear too (uncheck to hide them).
+                Yes. UnifiedMeta reads only the catalogs emitted inside your generated AniSync manifest and never injects unchecked lists such as Spotlight, Top Airing, Highest Rated, Most Popular, Recommendations, MAL, or Simkl. Your checked Search row splits automatically into <strong class="font-semibold text-ink">Search - Anime Series</strong> and <strong class="font-semibold text-ink">Search - Anime Movies</strong> (using 1 shared AniSync call), and <strong class="font-semibold text-ink">Forward AniSync watchlists</strong> is enabled by default so your checked AniList watchlists appear too (uncheck to hide them).
               </div>
             </details>
 
@@ -614,7 +614,7 @@
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                Manual catalog overrides added configuration complexity and brittle mismatch states. Instead, UnifiedMeta always applies the recommended layout cleanly: your configured AIOMetadata catalogs load first (with same-type duplicates removed), AniSync discovery and segregated <strong class="font-semibold text-ink">Anime Movies</strong> / <strong class="font-semibold text-ink">Anime Series</strong> search load second, and opted-in AniSync watchlists load last.
+                Manual catalog overrides added configuration complexity and brittle mismatch states. Instead, UnifiedMeta always applies the recommended layout cleanly: your configured AIOMetadata catalogs load first (with same-type duplicates removed), AniSync discovery and segregated <strong class="font-semibold text-ink">Search - Anime Series</strong> / <strong class="font-semibold text-ink">Search - Anime Movies</strong> rows load second, and opted-in AniSync watchlists load last.
               </div>
             </details>
 

@@ -326,12 +326,12 @@ function capabilities(payload: ObjectValue, provider: Provider, safe: Safe): Cap
       const row = catalogEntry(raw, provider, safe);
       if (!row || catalogs.has(row.id)) continue;
       if (provider.name === "ani" && row.extra.some((e) => e.name === "search")) {
-        const movieId = `${row.id}_movies`;
         const seriesId = `${row.id}_series`;
-        const movieName = row.upstreamId === "anisync_search" ? "Anime Movies" : `${row.name} (Movies)`;
-        const seriesName = row.upstreamId === "anisync_search" ? "Anime Series" : `${row.name} (Series)`;
-        if (!catalogs.has(movieId)) catalogs.set(movieId, { ...row, id: movieId, name: movieName, mediaTypeFilter: "movie" });
+        const movieId = `${row.id}_movies`;
+        const seriesName = row.upstreamId === "anisync_search" ? "Search - Anime Series" : `${row.name} (Series)`;
+        const movieName = row.upstreamId === "anisync_search" ? "Search - Anime Movies" : `${row.name} (Movies)`;
         if (!catalogs.has(seriesId)) catalogs.set(seriesId, { ...row, id: seriesId, name: seriesName, mediaTypeFilter: "series" });
+        if (!catalogs.has(movieId)) catalogs.set(movieId, { ...row, id: movieId, name: movieName, mediaTypeFilter: "movie" });
         continue;
       }
       const sig = `${row.type}:${row.name.trim().toLowerCase()}:${row.extra.map((e) => e.name).join(",")}`;

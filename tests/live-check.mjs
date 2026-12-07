@@ -84,8 +84,9 @@ if (firstAniIdx >= 0 && lastAioIdx > firstAniIdx) {
   console.error(`Catalog order failure: last AIO catalog (${lastAioIdx}) after first AniSync (${firstAniIdx}).`);
   process.exit(1);
 }
-if (!manifestCatalogs.some((c) => c.id === "ani.anime.anisync_search_movies" && c.name === "Anime Movies") ||
-    !manifestCatalogs.some((c) => c.id === "ani.anime.anisync_search_series" && c.name === "Anime Series") ||
+const animeSeriesIdx = manifestCatalogs.findIndex((c) => c.id === "ani.anime.anisync_search_series" && c.name === "Search - Anime Series");
+const animeMoviesIdx = manifestCatalogs.findIndex((c) => c.id === "ani.anime.anisync_search_movies" && c.name === "Search - Anime Movies");
+if (animeSeriesIdx < 0 || animeMoviesIdx < 0 || animeSeriesIdx > animeMoviesIdx ||
     manifestCatalogs.some((c) => c.id === "ani.anime.anisync_search")) {
   console.error("Anime search segregation failure in manifest.json.");
   process.exit(1);
@@ -222,8 +223,10 @@ if (AIOMETADATA_BACKUP_MANIFEST_URL && AIOMETADATA_BACKUP_MANIFEST_URL !== AIOME
   const publicManifest = setupData?.manifestPath ? await read(local + setupData.manifestPath) : null;
   const publicHead = setupData?.manifestPath ? await read(local + setupData.manifestPath, "HEAD") : null;
   const publicCatalogs = publicManifest?.payload?.catalogs ?? [];
-  const hasAnimeMovies = publicCatalogs.some((c) => c.id === "ani.anime.anisync_search_movies" && c.name === "Anime Movies");
-  const hasAnimeSeries = publicCatalogs.some((c) => c.id === "ani.anime.anisync_search_series" && c.name === "Anime Series");
+  const publicSeriesIdx = publicCatalogs.findIndex((c) => c.id === "ani.anime.anisync_search_series" && c.name === "Search - Anime Series");
+  const publicMoviesIdx = publicCatalogs.findIndex((c) => c.id === "ani.anime.anisync_search_movies" && c.name === "Search - Anime Movies");
+  const hasAnimeSeries = publicSeriesIdx >= 0;
+  const hasAnimeMovies = publicMoviesIdx >= 0 && publicSeriesIdx < publicMoviesIdx;
   const publicFirstAni = publicCatalogs.findIndex((c) => c.id.startsWith("ani."));
   const publicLastAio = publicCatalogs.reduce((acc, c, i) => (c.id.startsWith("aio.") ? i : acc), -1);
   const publicOk = Boolean(

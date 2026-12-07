@@ -4,7 +4,7 @@ Checked locally on 7 December 2026. UnifiedMeta ran with `cf` 1.0.0-rc.7 (`worke
 
 ## Gateway and configured upstreams
 
-`npm run test:live` tested `/api/health` (`v0.2.0`), the single-tenant gateway (`52` catalogs with segregated `Anime Movies` + `Anime Series`), live Backup AIOMetadata movie endpoint (`tt1375666` `200 OK`), and the public 3-link `/api/setup` (`u2.` token, `55` active catalogs) against live configured upstreams (`AIOMetadata v4.2.3` primary and backup, `AniSync v1.5.3`).
+`npm run test:live` tested `/api/health` (`v0.2.0`), the single-tenant gateway (`52` catalogs with segregated `Search - Anime Series` + `Search - Anime Movies`), live Backup AIOMetadata movie endpoint (`tt1375666` `200 OK`), and the public 3-link `/api/setup` (`u2.` token, `55` active catalogs) against live configured upstreams (`AIOMetadata v4.2.3` primary and backup, `AniSync v1.5.3`).
 
 All 22 metadata routes returned HTTP 200 with client-scoped `Cache-Control: private, max-age=..., stale-while-revalidate=...` (`90s/300s` for ongoing/recent titles, `600s/1800s` for completed titles), exact `meta.id` and `type` parity, poster/background/thumbnail parity, and filler tag preservation. Ongoing shows automatically trimmed synthetic unannounced trailing placeholder stubs while keeping aired, announced, and next TBA preview slots:
 

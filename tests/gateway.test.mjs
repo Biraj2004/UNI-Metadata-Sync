@@ -96,16 +96,16 @@ test("publishes only implemented resources and known catalogs", async () => {
   const m = await response.json();
   assert.deepEqual(m.catalogs.map(({ id }) => id), [
     "aio.series.search.series",
-    "ani.anime.anisync_search_movies",
     "ani.anime.anisync_search_series",
+    "ani.anime.anisync_search_movies",
   ]);
   assert.equal(m.version, "0.2.0");
   assert.equal(m.logo, "http://localhost:8787/icon-512.png");
   assert.equal(m.background, "http://localhost:8787/addon-background.png");
-  assert.equal(m.catalogs[1].name, "Anime Movies");
+  assert.equal(m.catalogs[1].name, "Search - Anime Series");
   assert.equal(m.catalogs[1].posterShape, "landscape");
   assert.deepEqual(m.catalogs[1].extraRequired, ["search"]);
-  assert.equal(m.catalogs[2].name, "Anime Series");
+  assert.equal(m.catalogs[2].name, "Search - Anime Movies");
   assert.deepEqual(new Set(m.resources.map((resource) => typeof resource === "string" ? resource : resource.name)), new Set(["catalog", "meta"]));
   const metaResources = m.resources.filter((resource) => typeof resource === "object" && resource.name === "meta");
   assert.equal(metaResources.length, 1);
@@ -142,8 +142,8 @@ test("discovers custom AIOMetadata catalogs and compressed config URLs while exc
     "aio.movie.mdblist.126135",
     "aio.movie.streaming.nfx_movie",
     "aio.movie.aiom.similar",
-    "ani.anime.anisync_search_movies",
     "ani.anime.anisync_search_series",
+    "ani.anime.anisync_search_movies",
   ]);
 });
 
@@ -390,8 +390,8 @@ test("creates a private v2 installation after verifying three configured manifes
   assert.equal(h.calls.length, 3);
   assert.deepEqual((await manifest.json()).catalogs.map(({ id }) => id), [
     "aio.series.search.series",
-    "ani.anime.anisync_search_movies",
     "ani.anime.anisync_search_series",
+    "ani.anime.anisync_search_movies",
   ]);
   const invalid = manifestPath.replace(/u2\.([A-Za-z0-9_-])/, (_, c) => "u2." + (c === "A" ? "B" : "A"));
   assert.notEqual(invalid, manifestPath);
@@ -435,8 +435,8 @@ test("ignores catalog customization overrides, keeps AIO first then AniSync, and
   assert.deepEqual(m.catalogs.map(({ id, name }) => [id, name]), [
     ["aio.movie.tmdb.trending", "TMDB Trending"],
     ["aio.series.search.series", "Series search"],
-    ["ani.anime.anisync_search_movies", "Anime Movies"],
-    ["ani.anime.anisync_search_series", "Anime Series"],
+    ["ani.anime.anisync_search_series", "Search - Anime Series"],
+    ["ani.anime.anisync_search_movies", "Search - Anime Movies"],
     ["ani.anime.combined_watching", "Watchlist"],
   ]);
 });
@@ -696,8 +696,8 @@ test("deduplicates AIOMetadata catalogs, keeps AIOMetadata before AniSync, and r
     "aio.movie.tmdb.trending",
     "aio.series.tmdb.trending",
     "aio.series.search.series",
-    "ani.anime.anisync_search_movies",
     "ani.anime.anisync_search_series",
+    "ani.anime.anisync_search_movies",
     "ani.anime.anisync_schedule",
     "ani.anime.combined_watching",
   ]);
