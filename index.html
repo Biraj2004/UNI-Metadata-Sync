@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Combine already-configured AIOMetadata (primary and backup) and AniSync manifests into one private, encrypted Stremio and Nuvio metadata addon.">
+    <meta name="referrer" content="no-referrer">
+    <title>UnifiedMeta — Bring Your Own Metadata Addons</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <script type="module" src="/src/setup-page.ts"></script>
+  </head>
+  <body class="bg-canvas text-ink antialiased">
+    <a href="#setup-form" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white">
+      Skip to setup form
+    </a>
+
+    <header class="mx-auto flex w-full max-w-[1200px] items-center justify-between gap-3 border-b border-rule px-4 py-3.5 sm:px-8 lg:px-12">
+      <a class="inline-flex min-h-[45px] shrink-0 items-center gap-2.5 text-base font-bold tracking-tight text-ink no-underline" href="/">
+        <img src="/favicon.svg" width="30" height="30" alt="" class="shrink-0 rounded-lg">
+        <span>UnifiedMeta</span>
+      </a>
+      <nav aria-label="Page sections" class="flex items-center gap-1 sm:gap-5 text-xs sm:text-sm font-medium text-muted">
+        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#why">Why UnifiedMeta</a>
+        <a class="inline-flex min-h-[45px] items-center whitespace-nowrap px-2 sm:px-2.5 rounded-lg hover:text-ink transition-colors" href="#how">How it works</a>
+      </nav>
+    </header>
+
+    <main class="mx-auto w-full max-w-[1200px] px-4 sm:px-8 lg:px-12">
+      <section class="grid grid-cols-1 items-start gap-7 py-7 sm:py-12 lg:grid-cols-12 lg:gap-x-12 lg:gap-y-7 lg:py-14" aria-label="UnifiedMeta setup">
+        <div class="order-1 lg:col-span-5 lg:pt-2">
+          <h1 class="text-4xl font-bold tracking-tight leading-[1.05] text-ink sm:text-5xl">
+            Three manifests.<br>One clean addon.
+          </h1>
+          <p class="mt-4 max-w-[40ch] text-base leading-relaxed text-muted sm:text-lg">
+            Combine your configured AIOMetadata and AniSync links for Stremio or Nuvio while keeping anime identity, filler labels, and episode order intact.
+          </p>
+
+          <aside class="mt-6 rounded-xl border border-warn-border bg-warn-bg p-4 text-sm leading-relaxed text-warn-ink" aria-label="Pre-configuration requirement">
+            <div class="flex items-start gap-3">
+              <svg class="mt-0.5 size-5 shrink-0 text-warn-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"></circle>
+                <path d="M12 8v5"></path>
+                <circle cx="12" cy="16.5" r="0.7" fill="currentColor" stroke="none"></circle>
+              </svg>
+              <div>
+                <p class="font-semibold">Pre-configured manifests required</p>
+                <p class="mt-1">
+                  UnifiedMeta <strong>does not configure</strong> AIOMetadata or AniSync for you. Configure your catalogs, API keys, and preferences on each addon's own website first, then paste the installation links they generate here.
+                </p>
+                <p class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
+                  <a class="underline underline-offset-4 hover:opacity-80" href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer">AIOMetadata guide</a>
+                  <a class="underline underline-offset-4 hover:opacity-80" href="https://anisync.qzz.io/" target="_blank" rel="noopener noreferrer">AniSync setup</a>
+                </p>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <section class="order-2 lg:col-span-7 lg:row-span-2 rounded-2xl border border-rule bg-paper p-5 shadow-xs sm:p-8" aria-labelledby="setup-heading">
+          <div class="border-b border-rule pb-5">
+            <h2 id="setup-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Configure UnifiedMeta</h2>
+            <p id="setup-note" class="mt-2 text-sm leading-relaxed text-muted">
+              Open for public use: bring your own configured <code class="font-mono text-xs bg-surface px-1.5 py-0.5 rounded border border-rule">https://</code> or <code class="font-mono text-xs bg-surface px-1.5 py-0.5 rounded border border-rule">stremio://</code> manifest URLs from any public or self-hosted instance.
+            </p>
+          </div>
+
+          <form id="setup-form" class="mt-6 space-y-5" aria-describedby="setup-note" novalidate>
+            <div class="space-y-1.5">
+              <label for="primary" class="block text-sm font-semibold text-ink">Primary AIOMetadata manifest link</label>
+              <input
+                id="primary"
+                name="primary"
+                type="password"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="1536"
+                placeholder="https://example-host/stremio/.../manifest.json"
+                aria-describedby="primary-hint primary-error"
+                required
+                class="block h-12 w-full min-w-0 rounded-lg border border-input-border bg-surface px-3.5 text-base sm:text-sm text-ink placeholder:text-muted/75 focus:border-accent aria-[invalid=true]:border-danger transition-colors"
+              >
+              <p class="text-xs text-muted" id="primary-hint">Must be an already-configured AIOMetadata link ending in <code class="font-mono">/manifest.json</code>.</p>
+              <p class="text-xs font-medium text-danger" id="primary-error" role="alert" hidden></p>
+            </div>
+
+            <div class="space-y-1.5">
+              <label for="backup" class="block text-sm font-semibold text-ink">Backup AIOMetadata manifest link</label>
+              <input
+                id="backup"
+                name="backup"
+                type="password"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="1536"
+                placeholder="https://different-host/stremio/.../manifest.json"
+                aria-describedby="backup-hint backup-error"
+                required
+                class="block h-12 w-full min-w-0 rounded-lg border border-input-border bg-surface px-3.5 text-base sm:text-sm text-ink placeholder:text-muted/75 focus:border-accent aria-[invalid=true]:border-danger transition-colors"
+              >
+              <p class="text-xs text-muted" id="backup-hint">Must be a <strong>different</strong> configured AIOMetadata link from your Primary (another host or profile).</p>
+              <p class="text-xs font-medium text-danger" id="backup-error" role="alert" hidden></p>
+            </div>
+
+            <div class="space-y-1.5">
+              <label for="anime" class="block text-sm font-semibold text-ink">AniSync manifest link</label>
+              <input
+                id="anime"
+                name="anime"
+                type="password"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="1536"
+                placeholder="https://anisync.qzz.io/.../manifest.json"
+                aria-describedby="anime-hint anime-error"
+                required
+                class="block h-12 w-full min-w-0 rounded-lg border border-input-border bg-surface px-3.5 text-base sm:text-sm text-ink placeholder:text-muted/75 focus:border-accent aria-[invalid=true]:border-danger transition-colors"
+              >
+              <p class="text-xs text-muted" id="anime-hint">Configured AniSync link for Kitsu anime, seasonal/schedule catalogs, and optional watchlists.</p>
+              <p class="text-xs font-medium text-danger" id="anime-error" role="alert" hidden></p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="submit"
+                id="create-link"
+                class="inline-flex min-h-[45px] items-center justify-center gap-2 rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover active:translate-y-px disabled:cursor-wait disabled:opacity-70 transition-colors cursor-pointer"
+              >
+                Verify &amp; create install link
+              </button>
+              <button
+                type="button"
+                id="inspect-catalogs"
+                class="inline-flex min-h-[45px] items-center justify-center gap-2 rounded-lg border border-input-border bg-surface px-4 py-2.5 text-sm font-semibold text-ink hover:bg-canvas active:translate-y-px disabled:cursor-wait disabled:opacity-70 transition-colors cursor-pointer"
+              >
+                Inspect &amp; customize catalogs
+              </button>
+              <button
+                type="button"
+                id="show-links"
+                aria-pressed="false"
+                class="inline-flex min-h-[45px] items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold text-accent-hover underline underline-offset-4 hover:bg-surface transition-colors cursor-pointer"
+              >
+                Show links
+              </button>
+            </div>
+
+            <p class="text-sm font-medium text-danger empty:hidden" id="setup-status" role="status" aria-live="polite"></p>
+          </form>
+
+          <section id="catalog-panel" class="mt-6 border-t border-rule pt-6" aria-labelledby="catalog-panel-heading" hidden>
+            <div class="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 id="catalog-panel-heading" class="text-lg font-bold tracking-tight text-ink">Customize catalogs &amp; search</h3>
+                <p id="provider-versions" class="mt-1 text-xs font-medium text-muted"></p>
+              </div>
+              <button
+                type="button"
+                id="reset-catalogs"
+                class="inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-semibold text-accent-hover underline underline-offset-4 hover:bg-surface cursor-pointer"
+              >
+                Reset to recommended
+              </button>
+            </div>
+
+            <div class="mt-4 grid grid-cols-1 gap-2.5 rounded-xl border border-rule bg-surface p-3.5 text-sm">
+              <label class="flex min-h-[44px] cursor-pointer items-center gap-3">
+                <input id="opt-watchlists" type="checkbox" class="size-4 accent-accent rounded">
+                <span class="flex-1">
+                  <span class="font-semibold text-ink">Include AniSync watchlists</span>
+                  <span id="watchlist-hint" class="block text-xs text-muted">Opt in to expose your configured AniList, MAL, or Simkl watchlist catalogs.</span>
+                </span>
+              </label>
+              <label class="flex min-h-[44px] cursor-pointer items-center gap-3">
+                <input id="opt-search-rank" type="checkbox" checked class="size-4 accent-accent rounded">
+                <span class="flex-1">
+                  <span class="font-semibold text-ink">Smart exact-title search ranking</span>
+                  <span class="block text-xs text-muted">Places exact title matches ahead of unrelated results on page 1 while keeping pagination intact.</span>
+                </span>
+              </label>
+              <label class="flex min-h-[44px] cursor-pointer items-center gap-3">
+                <input id="opt-aio-anime" type="checkbox" class="size-4 accent-accent rounded">
+                <span class="flex-1">
+                  <span class="font-semibold text-ink">Include AIOMetadata anime catalogs</span>
+                  <span class="block text-xs text-muted">Off by default so AniSync owns anime rows without duplicates.</span>
+                </span>
+              </label>
+            </div>
+
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+              <label for="catalog-filter" class="sr-only">Filter discovered catalogs</label>
+              <input
+                id="catalog-filter"
+                type="search"
+                placeholder="Filter catalogs by name or type…"
+                class="h-11 min-w-[200px] flex-1 rounded-lg border border-input-border bg-surface px-3 text-sm text-ink placeholder:text-muted/75"
+              >
+              <div class="flex items-center gap-2">
+                <button type="button" id="enable-visible" class="inline-flex min-h-[44px] items-center rounded-lg border border-rule bg-surface px-3 text-xs font-semibold text-ink hover:bg-canvas cursor-pointer">
+                  Enable visible
+                </button>
+                <button type="button" id="disable-visible" class="inline-flex min-h-[44px] items-center rounded-lg border border-rule bg-surface px-3 text-xs font-semibold text-ink hover:bg-canvas cursor-pointer">
+                  Hide visible
+                </button>
+              </div>
+            </div>
+
+            <div id="catalog-list" class="mt-3 max-h-[340px] space-y-2 overflow-y-auto pr-1" role="region" aria-label="Discovered catalogs"></div>
+
+            <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <p id="catalog-count" class="text-xs font-medium text-muted"></p>
+              <button
+                type="button"
+                id="apply-custom"
+                class="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-accent px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-hover active:translate-y-px disabled:cursor-wait disabled:opacity-70 transition-colors cursor-pointer"
+              >
+                Generate custom install link
+              </button>
+            </div>
+          </section>
+
+          <section id="install-result" class="mt-6 border-t border-rule pt-6" aria-labelledby="install-heading" hidden>
+            <div class="rounded-xl border border-accent/25 bg-ok-bg p-4 sm:p-5">
+              <div class="flex items-start gap-3">
+                <svg class="mt-0.5 size-5 shrink-0 text-ok-ink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M20 6L9 17l-5-5"></path>
+                </svg>
+                <div class="min-w-0 flex-1">
+                  <h3 id="install-heading" tabindex="-1" class="text-lg font-bold tracking-tight text-ok-ink">Your private addon is ready</h3>
+                  <p id="result-summary" class="mt-1 text-xs font-medium text-ok-ink/90"></p>
+                </div>
+              </div>
+
+              <p class="mt-3 text-xs leading-relaxed text-ink">
+                Treat this URL like a password: it contains your AES-256-GCM encrypted manifest links. Nothing is stored in a database—anyone with this link can query through your gateway.
+              </p>
+
+              <label class="sr-only" for="install-url">Private install link</label>
+              <input
+                readonly
+                id="install-url"
+                aria-describedby="expiry"
+                autocomplete="off"
+                spellcheck="false"
+                class="mt-3 block h-11 w-full min-w-0 rounded-lg border border-input-border bg-paper px-3 font-mono text-xs text-ink select-all"
+              >
+
+              <div class="mt-3 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  id="copy-link"
+                  class="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-white hover:bg-accent-hover active:translate-y-px cursor-pointer"
+                >
+                  Copy install link
+                </button>
+                <a
+                  id="open-stremio"
+                  href="/"
+                  hidden
+                  class="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-accent bg-paper px-4 py-2 text-sm font-semibold text-accent-hover no-underline hover:bg-accent-soft"
+                >
+                  Open in Stremio
+                </a>
+                <button
+                  type="button"
+                  id="edit-custom"
+                  class="inline-flex min-h-[44px] items-center justify-center rounded-lg px-3 py-2 text-sm font-semibold text-accent-hover underline underline-offset-4 hover:bg-paper cursor-pointer"
+                >
+                  Customize catalogs
+                </button>
+              </div>
+
+              <p class="mt-2.5 text-xs text-muted" id="expiry"></p>
+              <p class="mt-1.5 text-xs font-semibold text-ok-ink empty:hidden" id="copy-status" role="status" aria-live="polite"></p>
+            </div>
+          </section>
+        </section>
+
+        <dl class="order-3 lg:col-span-5 border-t border-rule text-sm">
+          <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+            <dt class="font-semibold text-ink">Primary AIOMetadata</dt>
+            <dd class="text-muted">Movies, regular TV series, TMDB/TVDB metadata, and your custom discovery catalogs.</dd>
+          </div>
+          <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+            <dt class="font-semibold text-ink">Backup AIOMetadata</dt>
+            <dd class="text-muted">Must differ from Primary. Recovers exact IMDb/TMDB movies and movie catalogs on outage.</dd>
+          </div>
+          <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+            <dt class="font-semibold text-ink">AniSync</dt>
+            <dd class="text-muted">Native Kitsu anime, split cours, filler labels, release calendar, and opt-in watchlists.</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section id="why" class="border-t border-rule py-10 sm:py-14" aria-labelledby="why-heading">
+        <div class="max-w-[60ch]">
+          <h2 id="why-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">Why UnifiedMeta instead of separate addons?</h2>
+          <p class="mt-2.5 text-sm leading-relaxed text-muted sm:text-base">
+            Installing AIOMetadata and AniSync side-by-side causes ID collisions, flattened anime seasons, lost filler tags, and unguarded fallback failures. UnifiedMeta solves those protocol flaws at one gateway.
+          </p>
+        </div>
+
+        <div class="mt-7 grid grid-cols-1 gap-5 md:grid-cols-2">
+          <article class="rounded-xl border border-rule bg-paper p-5">
+            <h3 class="text-base font-bold text-ink">Native Anime Structure Preserved</h3>
+            <p class="mt-1.5 text-sm leading-relaxed text-muted">
+              Long-running shows like Bleach (366 episodes) and One Piece retain continuous Kitsu episode lists, filler/mixed labels, and separate sequel cours (TYBW, Demon Slayer arcs, Mugen Train movie vs. TV recut) instead of being rewritten into conflicting IMDb season trees.
+            </p>
+          </article>
+          <article class="rounded-xl border border-rule bg-paper p-5">
+            <h3 class="text-base font-bold text-ink">Movie Failover Without Episode Drift</h3>
+            <p class="mt-1.5 text-sm leading-relaxed text-muted">
+              When Primary AIOMetadata goes down or hits rate limits, Backup recovers exact IMDb/TMDB movies and movie discovery catalogs automatically—while locking regular TV series to Primary so mismatched episode rosters never break playback tracking.
+            </p>
+          </article>
+          <article class="rounded-xl border border-rule bg-paper p-5">
+            <h3 class="text-base font-bold text-ink">All Your Catalogs &amp; Safe Artwork</h3>
+            <p class="mt-1.5 text-sm leading-relaxed text-muted">
+              Keeps your MDBList, streaming service, schedule, and opt-in AniSync watchlist rows with custom ordering and labels, strips embedded playback fields, and drops or extracts safe fallback URLs if an upstream image contains a private profile token.
+            </p>
+          </article>
+          <article class="rounded-xl border border-rule bg-paper p-5">
+            <h3 class="text-base font-bold text-ink">Zero Database &amp; Encrypted Links</h3>
+            <p class="mt-1.5 text-sm leading-relaxed text-muted">
+              Your three manifest links and catalog preferences are compressed and sealed with HKDF-SHA-256 + AES-256-GCM directly into your private install URL. Requests run statelessly on Cloudflare Free with <code class="font-mono text-xs">private, no-store</code> headers and disabled telemetry.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="how" class="border-t border-rule py-10 sm:py-14" aria-labelledby="how-heading">
+        <div class="grid grid-cols-1 gap-8 lg:grid-cols-12">
+          <div class="lg:col-span-4">
+            <h2 id="how-heading" class="text-2xl font-bold tracking-tight text-ink sm:text-3xl">How setup &amp; rollback work</h2>
+            <p class="mt-2.5 text-sm leading-relaxed text-muted">
+              UnifiedMeta handles discovery and metadata only. Stremio, Nuvio, and your stream or tracker addons keep ownership of playback, watch progress, and history sync.
+            </p>
+          </div>
+          <ol class="lg:col-span-8 grid grid-cols-1 gap-4 sm:grid-cols-3 text-sm">
+            <li class="rounded-xl border border-rule bg-paper p-4">
+              <p class="font-mono text-xs font-bold text-accent">01 · Upstream Setup</p>
+              <p class="mt-1.5 font-semibold text-ink">Configure each addon first</p>
+              <p class="mt-1 text-muted leading-relaxed">Configure Primary AIOMetadata, a second Backup AIOMetadata link, and AniSync on their own dashboards.</p>
+            </li>
+            <li class="rounded-xl border border-rule bg-paper p-4">
+              <p class="font-mono text-xs font-bold text-accent">02 · Verify &amp; Seal</p>
+              <p class="mt-1.5 font-semibold text-ink">Generate your encrypted link</p>
+              <p class="mt-1 text-muted leading-relaxed">UnifiedMeta verifies HTTPS, SSRF safety, and configured manifests, then returns one encrypted install URL.</p>
+            </li>
+            <li class="rounded-xl border border-rule bg-paper p-4">
+              <p class="font-mono text-xs font-bold text-accent">03 · Safe Rollout</p>
+              <p class="mt-1.5 font-semibold text-ink">Test one client at a time</p>
+              <p class="mt-1 text-muted leading-relaxed">Install in Stremio or Nuvio. Keep your old individual addons disabled (not deleted) until verified.</p>
+            </li>
+          </ol>
+        </div>
+      </section>
+    </main>
+
+    <footer class="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-4 border-t border-rule px-4 py-6 text-xs text-muted sm:px-8 lg:px-12">
+      <p>UnifiedMeta · Stateless metadata gateway for Stremio &amp; Nuvio</p>
+      <p>No tracking database · No stream hosting · Rotate keys anytime by generating a new link</p>
+    </footer>
+  </body>
+</html>
