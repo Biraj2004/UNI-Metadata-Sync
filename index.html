@@ -165,7 +165,7 @@
                 "name": "Does UnifiedMeta store my addon URLs, API keys, or watch history?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. UnifiedMeta uses zero database storage and disabled Cloudflare telemetry. Your three manifest links and watchlist opt-in preference are sealed client-invisible inside your private u2. URL using HKDF-SHA-256 and AES-256-GCM, and SSRF/redirect guards block private IPs and cross-origin leaks."
+                  "text": "No. UnifiedMeta uses zero database storage and disabled Cloudflare telemetry. Your three manifest links and watchlist opt-in preference are sealed client-invisible inside your private u2. URL using HKDF-SHA-256 and AES-256-GCM (valid for 1 year or until PUBLIC_SETUP_KEY or upstream link rotation), and SSRF/redirect guards block private IPs and cross-origin leaks."
                 }
               },
               {
@@ -331,26 +331,31 @@
               </label>
             </div>
 
-            <div class="flex flex-wrap items-center gap-2.5 pt-2">
-              <button type="submit" id="create-link" class="btn btn--primary btn--pill btn--icon-start">
-                <span class="btn-spinner" aria-hidden="true"></span>
-                <span class="btn-label-group">
-                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"></path>
-                    <path d="M9.5 12l1.8 1.8L15 10"></path>
-                  </svg>
-                  <span>Create install link</span>
-                </span>
-              </button>
-              <button type="button" id="show-links" aria-pressed="false" class="btn btn--tertiary btn--pill btn--icon-start sm:ml-auto">
-                <span class="btn-label-group">
-                  <svg id="show-links-icon" class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path>
-                    <circle cx="12" cy="12" r="2.5"></circle>
-                  </svg>
-                  <span id="show-links-text">Show links</span>
-                </span>
-              </button>
+            <div class="space-y-2.5 pt-2">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button type="submit" id="create-link" aria-describedby="link-lifetime-note" class="btn btn--primary btn--pill btn--icon-start">
+                  <span class="btn-spinner" aria-hidden="true"></span>
+                  <span class="btn-label-group">
+                    <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"></path>
+                      <path d="M9.5 12l1.8 1.8L15 10"></path>
+                    </svg>
+                    <span>Create install link</span>
+                  </span>
+                </button>
+                <button type="button" id="show-links" aria-pressed="false" class="btn btn--tertiary btn--pill btn--icon-start sm:ml-auto">
+                  <span class="btn-label-group">
+                    <svg id="show-links-icon" class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"></path>
+                      <circle cx="12" cy="12" r="2.5"></circle>
+                    </svg>
+                    <span id="show-links-text">Show links</span>
+                  </span>
+                </button>
+              </div>
+              <p id="link-lifetime-note" class="text-xs leading-relaxed text-muted">
+                Each generated <code class="font-mono text-[11px] text-ink">u2.</code> link remains valid for <strong class="font-semibold text-ink">1 year</strong> (unless <code class="font-mono text-[11px] text-ink">PUBLIC_SETUP_KEY</code> or your upstream links rotate). Re-create anytime to renew.
+              </p>
             </div>
 
             <p class="min-h-[1.25rem] text-sm font-medium leading-5 text-danger" id="setup-status" role="status" aria-live="polite"></p>
@@ -369,7 +374,7 @@
               </div>
 
               <p class="mt-3 text-xs leading-relaxed text-ink">
-                Treat this URL like a password: it contains your AES-256-GCM encrypted manifest links. Nothing is stored in a database—anyone with this link can query through your gateway. On HTTPS deployments click <strong class="font-semibold">Open in Stremio</strong>, or copy this HTTPS link directly into Stremio or Nuvio <strong class="font-semibold">Settings → Addons</strong>.
+                Treat this URL like a password: it contains your AES-256-GCM encrypted manifest links. Nothing is stored in a database—anyone holding this full install link can query through your gateway until its 1-year expiry, operator <code class="font-mono text-[11px]">PUBLIC_SETUP_KEY</code> rotation, or until you rotate your upstream AIOMetadata/AniSync links. On HTTPS deployments click <strong class="font-semibold">Open in Stremio</strong>, or copy this HTTPS link directly into Stremio or Nuvio <strong class="font-semibold">Settings → Addons</strong>.
               </p>
 
               <p id="parity-status" class="mt-3 rounded-lg px-3 py-2 text-xs font-medium" role="status" aria-live="polite" hidden></p>
@@ -624,7 +629,7 @@
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                UnifiedMeta has zero database storage and disables Worker telemetry. Your three manifest URLs and watchlist opt-in choice are deflated and encrypted with HKDF-SHA-256 + AES-256-GCM directly into your private <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">u2.</code> install path, protected by canonical base64url checks, strict CSP headers, and SSRF guards blocking private IP ranges, loopback hosts, and HTTP redirects.
+                UnifiedMeta has zero database storage and disables Worker telemetry. Your three manifest URLs and watchlist opt-in choice are deflated and encrypted with HKDF-SHA-256 + AES-256-GCM directly into your private <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">u2.</code> install path (valid for 1 year, until <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">PUBLIC_SETUP_KEY</code> rotation, or until you rotate upstream links), protected by canonical base64url checks, strict CSP headers, and SSRF guards blocking private IP ranges, loopback hosts, and HTTP redirects.
               </div>
             </details>
 

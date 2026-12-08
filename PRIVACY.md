@@ -32,7 +32,7 @@ UnifiedMeta forwards catalog and metadata queries only to the **upstream AIOMeta
 
 ## 5. Revocation & Key Control
 
-- **Replace install links anytime:** Generate a new UnifiedMeta link to supersede older setup choices or rotated upstream manifest links cleanly in your client.
+- **Replace or revoke install links:** Generating a new UnifiedMeta link supersedes old setup choices in your client. Because UnifiedMeta is stateless, anyone holding an earlier `u2.` URL can still query through it until its **1-year expiry** unless you rotate/reset your upstream AIOMetadata or AniSync profile links on their own dashboards, or the gateway operator rotates `PUBLIC_SETUP_KEY`.
 - **Global invalidation (self-hosters / operators):** Rotating the `PUBLIC_SETUP_KEY` Worker secret immediately invalidates all previously issued `u1.` and `u2.` install URLs.
 
 ## 6. Contact
