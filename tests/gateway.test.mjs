@@ -1361,3 +1361,101 @@ test("uses aggregate_credits for sparse TV anime cast and movie fallback for OVA
   assert.equal(aot.app_extras.cast[0].name, "Yuki Kaji");
   assert.equal(aot.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w500/kaji-s4.jpg");
 });
+
+test("arms Primary cooldown on raw network or timeout rejections and fast-fails subsequent requests to Backup", async () => {
+  let clock = Date.parse("2026-12-08T08:00:00Z");
+  let primaryCalls = 0;
+  let backupCalls = 0;
+  const h = createGateway((url) => {
+    if (url.hostname === "aio.example") {
+      if (url.pathname.endsWith("/manifest.json")) return Promise.resolve(Response.json(aio));
+      primaryCalls++;
+      return Promise.reject(new TypeError("network down"));
+    }
+    if (url.hostname === "backup-aio.example") {
+      backupCalls++;
+      if (url.pathname.endsWith("/manifest.json")) return Promise.resolve(Response.json(aio));
+      return Promise.resolve(Response.json({
+        meta: { id: url.pathname.includes("tt1375666") ? "tt1375666" : "tt0816692", type: "movie", name: "Backup Movie" },
+      }));
+    }
+    return Promise.resolve(Response.json(ani));
+  }, () => undefined, () => clock);
+
+  const testEnv = {
+    ...env,
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup-aio.example/stremio/backup-profile/manifest.json",
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup-aio.example",
+  };
+
+  assert.equal((await h.fetch(new Request(`http://localhost:8787/${key}/manifest.json`), testEnv)).status, 200);
+  const first = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt1375666.json`), testEnv);
+  assert.equal(first.status, 200);
+  assert.equal(primaryCalls, 1);
+
+  clock += 5_000;
+  const second = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt0816692.json`), testEnv);
+  assert.equal(second.status, 200);
+  assert.equal(primaryCalls, 1);
+  assert.equal(backupCalls >= 3, true);
+});
+
+test("preserves catalogs with optional unknown extras and filters single unsupported catalog items without failing the page", async () => {
+  const customAio = {
+    ...aio,
+    catalogs: [
+      { type: "movie", id: "tmdb.popular", name: "Popular", extra: [{ name: "skip" }, { name: "sort" }] },
+      { type: "movie", id: "tmdb.strict", name: "Strict Unknown", extra: [{ name: "sort", isRequired: true }] },
+    ],
+  };
+  let mode = "mixed";
+  const h = harness((url) => {
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return customAio;
+    if (url.pathname.includes("/catalog/movie/tmdb.popular")) {
+      return mode === "mixed"
+        ? {
+            metas: [
+              { id: "tt1375666", type: "movie", name: "Inception" },
+              { id: "mal:99999", type: "movie", name: "Unsupported Prefix" },
+            ],
+          }
+        : { metas: [{ id: "mal:99999", type: "movie", name: "Only Invalid" }] };
+    }
+    return undefined;
+  });
+
+  const manifestRes = await h.request(`/${key}/manifest.json`);
+  assert.equal(manifestRes.status, 200);
+  const manifest = await manifestRes.json();
+  assert.ok(manifest.catalogs.some((c) => c.id === "aio.movie.tmdb.popular"));
+  assert.equal(manifest.catalogs.some((c) => c.id === "aio.movie.tmdb.strict"), false);
+
+  const mixedRes = await h.request(`/${key}/catalog/movie/aio.movie.tmdb.popular.json`);
+  assert.equal(mixedRes.status, 200);
+  const mixedJson = await mixedRes.json();
+  assert.deepEqual(mixedJson.metas.map(({ id }) => id), ["tt1375666"]);
+
+  mode = "all_invalid";
+  const bypassCacheRes = await h.request(`/${key}/catalog/movie/aio.movie.tmdb.popular/skip=20.json`);
+  assert.equal(bypassCacheRes.status, 502);
+});
+
+test("reserves AniSync discovery and search catalogs even when AIOMetadata declares over 150 catalogs", async () => {
+  const manyAio = {
+    ...aio,
+    catalogs: Array.from({ length: 155 }, (_, i) => ({
+      type: i % 2 === 0 ? "movie" : "series",
+      id: `custom.list.${i}`,
+      name: `Custom List ${i}`,
+    })),
+  };
+  const h = harness((url) => url.hostname === "aio.example" ? manyAio : undefined);
+  const res = await h.request(`/${key}/manifest.json`);
+  assert.equal(res.status, 200);
+  const manifest = await res.json();
+  assert.equal(manifest.catalogs.length, 150);
+  assert.ok(manifest.catalogs.some((c) => c.id === "ani.anime.anisync_search_series"));
+  assert.ok(manifest.catalogs.some((c) => c.id === "ani.anime.anisync_search_movies"));
+  assert.equal(manifest.catalogs.at(-2).id, "ani.anime.anisync_search_series");
+  assert.equal(manifest.catalogs.at(-1).id, "ani.anime.anisync_search_movies");
+});

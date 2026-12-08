@@ -249,7 +249,10 @@ function protectedValues(token: string, sources: (Provider | undefined)[], env?:
       const parts = source?.manifest.pathname.split("/").filter(Boolean) ?? [];
       if (parts.length < 2) return [];
       const values = parts.slice(source?.name === "aio" ? 1 : 0, -1).filter((part) => part.length >= 6);
-      return values;
+      return values.flatMap((part) => {
+        const decoded = decode(part);
+        return decoded && decoded !== part && decoded.length >= 6 ? [part, decoded] : [part];
+      });
     }),
   ];
 }
@@ -282,8 +285,16 @@ function catalogEntry(value: unknown, provider: Provider, safe: Safe): Catalog |
     ? row.extra : [...new Set([...supported, ...required])].map((name) => ({ name }));
   for (const declaration of declarations) {
     const field = object(declaration);
-    if (!field || typeof field.name !== "string" || !allowedExtras.has(field.name) ||
-        extra.some((known) => known.name === field.name)) return;
+    if (!field || typeof field.name !== "string") {
+      if (field?.isRequired === true) return;
+      continue;
+    }
+    const isReq = field.isRequired === true || required.includes(field.name);
+    if (!allowedExtras.has(field.name)) {
+      if (isReq) return;
+      continue;
+    }
+    if (extra.some((known) => known.name === field.name)) continue;
     const input: CatalogExtra = { name: field.name };
     if (typeof field.isRequired === "boolean") input.isRequired = field.isRequired;
     else if (required.includes(field.name)) input.isRequired = true;
@@ -462,21 +473,37 @@ function orderCatalogs(catalogs: Catalog[]): Catalog[] {
     seen.add(key);
     uniqueCatalogs.push(row);
   }
-  const rank = (row: Catalog) => row.id.startsWith("aio.") ? 0 : row.watchlist ? 2 : 1;
-  return [...uniqueCatalogs]
-    .sort((a, b) => rank(a) - rank(b))
-    .slice(0, 150)
+  const aioRows: Catalog[] = [];
+  const aniDiscoveryRows: Catalog[] = [];
+  const aniWatchlistRows: Catalog[] = [];
+  for (const row of uniqueCatalogs) {
+    if (row.id.startsWith("aio.")) aioRows.push(row);
+    else if (row.watchlist) aniWatchlistRows.push(row);
+    else aniDiscoveryRows.push(row);
+  }
+  const maxCatalogs = 150;
+  const keptAniDiscovery = aniDiscoveryRows.slice(0, maxCatalogs);
+  const keptAio = aioRows.slice(0, Math.max(0, maxCatalogs - keptAniDiscovery.length));
+  const remaining = Math.max(0, maxCatalogs - keptAniDiscovery.length - keptAio.length);
+  const keptAniWatchlist = aniWatchlistRows.slice(0, remaining);
+  return [...keptAio, ...keptAniDiscovery, ...keptAniWatchlist]
     .map(({ watchlist: _watchlist, mediaTypeFilter: _mediaTypeFilter, ...publicRow }) => publicRow);
 }
 
 async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Resource, bypassCache = false) {
   const signal = AbortSignal.timeout(resource === "manifest" ? 7_500 : resource === "meta" ? 12_000 : 8_000);
-  const response = await fetchUpstream(url, {
-    redirect: "manual",
-    ...(bypassCache ? { cache: "no-store" as const } : {}),
-    headers: bypassCache ? { accept: "application/json", "cache-control": "no-store" } : { accept: "application/json" },
-    signal,
-  });
+  let response: Response;
+  try {
+    response = await fetchUpstream(url, {
+      redirect: "manual",
+      ...(bypassCache ? { cache: "no-store" as const } : {}),
+      headers: bypassCache ? { accept: "application/json", "cache-control": "no-store" } : { accept: "application/json" },
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof UpstreamError) throw error;
+    throw new UpstreamError("unavailable", 503);
+  }
   if (!response.ok) {
     await response.body?.cancel();
     if (response.status >= 300 && response.status < 400) throw new UpstreamError("redirect");
@@ -746,7 +773,7 @@ export function createGateway(
     if (primary.manifest.href === backup.manifest.href) {
       return { ok: false as const, error: json({ error: "duplicate_backup", field: "backup" }, 400, {}, true) };
     }
-    const safe = privacyFilter(protectedValues("", [primary, backup, anime]));
+    const safe = privacyFilter(protectedValues("", [primary, backup, anime], env));
     const checked = await Promise.all(([
       ["primary", primary], ["backup", backup], ["anime", anime],
     ] as const).map(async ([field, provider]) => {
@@ -878,9 +905,10 @@ export function createGateway(
     const ts = now();
     for (const candidate of payload.metas) {
       const meta = titleEntry(candidate, safe, false, ts);
-      if (!meta || (type !== "anime" && meta.type !== type)) throw new UpstreamError("invalid_payload");
+      if (!meta || (type !== "anime" && meta.type !== type)) continue;
       metas.push(meta);
     }
+    if (payload.metas.length > 0 && !metas.length) throw new UpstreamError("invalid_payload");
     return metas;
   }
 
@@ -991,7 +1019,7 @@ export function createGateway(
       }
 
       const { primary, backup, anime } = install
-        ? publicProviders(install, env, install.prefs)
+        ? publicProviders(install, env, install.prefs, url.origin)
         : {
             primary: configuredProvider("aio", env),
             backup: configuredBackupProvider(env),

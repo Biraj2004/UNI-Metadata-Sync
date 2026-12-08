@@ -80,6 +80,7 @@ interface ResolvedEnrichment {
 const enrichmentTTL = 6 * 3_600_000;
 const negativeTTL = 15 * 60_000;
 const maxEnrichmentEntries = 128;
+const maxEnrichmentBytes = 1_048_576;
 const enrichmentBudgetMs = 2_800;
 const maxParentHops = 2;
 const ytKeyPattern = /^[A-Za-z0-9_-]{11}$/;
@@ -463,12 +464,37 @@ export function createMetaEnricher(
         redirect: "manual",
         signal,
       });
-      if (!response.ok || (response.status >= 300 && response.status < 400)) {
+      if (!response.ok || (response.status >= 300 && response.status < 400) ||
+          Number(response.headers.get("content-length")) > maxEnrichmentBytes) {
         await response.body?.cancel().catch(() => undefined);
         return undefined;
       }
-      const body = await response.json();
-      return object(body);
+      const contentType = response.headers.get("content-type") ?? "";
+      if (contentType && !/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(contentType)) {
+        await response.body?.cancel().catch(() => undefined);
+        return undefined;
+      }
+      if (!response.body) return object(await response.json());
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+      let bytes = 0;
+      let text = "";
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          bytes += chunk.value.byteLength;
+          if (bytes > maxEnrichmentBytes) {
+            await reader.cancel().catch(() => undefined);
+            return undefined;
+          }
+          text += decoder.decode(chunk.value, { stream: true });
+        }
+        return object(JSON.parse(text + decoder.decode()));
+      } catch {
+        await reader.cancel().catch(() => undefined);
+        return undefined;
+      }
     } catch {
       return undefined;
     }
