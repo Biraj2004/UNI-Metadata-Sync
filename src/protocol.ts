@@ -152,11 +152,27 @@ function displayFields(input: ObjectValue, safe: Safe): ObjectValue {
   return output;
 }
 
+const videoFileExtension = /\.(?:mkv|mp4|avi|m4v|webm|ts)$/i;
+const releaseLabel = /\bs\d{1,3}e\d{1,4}\b/i;
+const encodeLabel = /\b(?:\d{3,4}p|blu[ .-]?ray|web[ .-]?(?:dl|rip)|x26[45]|hevc)\b/i;
+
+function episodeLabel(value: unknown, safe: Safe): string | undefined {
+  if (!text(value, safe) || !value.trim()) return undefined;
+  if (videoFileExtension.test(value.trim()) || (releaseLabel.test(value) && encodeLabel.test(value))) return undefined;
+  return value;
+}
+
 function videoEntry(value: unknown, safe: Safe) {
   const entry = object(value);
   if (!entry || typeof entry.id !== "string" || !videoPattern.test(entry.id) || !safe(entry.id)) return;
   const video: ObjectValue = { id: entry.id, ...displayFields(entry, safe) };
-  if (text(entry.name, safe)) video.name = entry.name;
+  const title = episodeLabel(entry.title, safe);
+  const name = episodeLabel(entry.name, safe);
+  if (title) video.title = title;
+  else if (name && typeof entry.title === "string") video.title = name;
+  else delete video.title;
+  if (name) video.name = name;
+  else if (title && typeof entry.name === "string") video.name = title;
   for (const field of ["season", "episode", "number"]) {
     const position = entry[field];
     if (position === undefined || position === null) continue;
@@ -244,7 +260,7 @@ export function matchesRequestedId(meta: ObjectValue, requestedId: string): bool
   return false;
 }
 
-export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs = Date.now()) {
+export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs = Date.now(), onMalformedVideo?: () => void) {
   const entry = object(value);
   if (!entry || typeof entry.id !== "string" || !titleId(entry.id) || !safe(entry.id) ||
       typeof entry.type !== "string" || !titleTypes.has(entry.type) ||
@@ -294,17 +310,24 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
   const appExtras = safeAppExtras(entry.app_extras, safe);
   if (appExtras) result.app_extras = appExtras;
 
-  const videos = new Set<unknown>();
   if (entry.videos !== undefined && entry.videos !== null) {
     if (!Array.isArray(entry.videos)) return;
-    const accepted: ObjectValue[] = [];
+    const videos = new Map<unknown, ObjectValue>();
     for (const value of entry.videos) {
       const video = videoEntry(value, safe);
-      if (!video || videos.has(video.id)) return;
-      videos.add(video.id);
-      accepted.push(video);
+      if (!video) {
+        onMalformedVideo?.();
+        continue;
+      }
+      const previous = videos.get(video.id);
+      if (previous) {
+        if (JSON.stringify(previous) !== JSON.stringify(video)) return;
+        continue;
+      }
+      videos.set(video.id, video);
     }
-    result.videos = pruneUnreleasedPlaceholders(accepted, nowMs);
+    if (entry.videos.length && !videos.size) return;
+    result.videos = pruneUnreleasedPlaceholders([...videos.values()], nowMs);
   }
   const keptVideoIds = new Set(Array.isArray(result.videos) ? result.videos.map((v) => object(v)?.id) : []);
   const rawHints = object(entry.behaviorHints);

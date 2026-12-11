@@ -25,7 +25,7 @@ export interface GatewayEnv {
 type ProviderName = "aio" | "ani";
 type ProviderSlot = ProviderName | "backup";
 type Resource = "manifest" | "catalog" | "meta";
-type Reason = "configuration" | "capabilities" | "unavailable" | "rate_limited" | "redirect" | "oversize" | "invalid_payload";
+type Reason = "configuration" | "capabilities" | "unavailable" | "timeout" | "rate_limited" | "redirect" | "oversize" | "invalid_payload";
 type Diagnostic = { provider: ProviderName; resource: Resource; reason: Reason };
 type UpstreamFetch = (url: URL, init: RequestInit) => Promise<Response>;
 
@@ -92,6 +92,8 @@ const ipv4Pattern = /^(?:\d{1,3}\.){3}\d{1,3}$|^0x[0-9a-f]+$|^\d+$/i;
 const responseLimits = { manifest: 256 * 1024, catalog: 512 * 1024, meta: 2 * 1024 * 1024 };
 const capabilityTTL = 300_000;
 const capabilityFreshTTL = 60_000;
+const foregroundTimeoutMs = 5_000;
+const primaryAttemptMs = 3_200;
 const maxDataCacheEntries = 96;
 const maxDataCacheBytes = 8 * 1024 * 1024;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
@@ -490,10 +492,13 @@ function orderCatalogs(catalogs: Catalog[]): Catalog[] {
     .map(({ watchlist: _watchlist, mediaTypeFilter: _mediaTypeFilter, ...publicRow }) => publicRow);
 }
 
-async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Resource, bypassCache = false) {
-  const signal = AbortSignal.timeout(resource === "manifest" ? 7_500 : resource === "meta" ? 12_000 : 8_000);
+async function readUpstream(
+  fetchUpstream: UpstreamFetch, url: URL, resource: Resource, bypassCache = false,
+  signal = AbortSignal.timeout(7_500),
+) {
   let response: Response;
   try {
+    signal.throwIfAborted();
     response = await fetchUpstream(url, {
       redirect: "manual",
       ...(bypassCache ? { cache: "no-store" as const } : {}),
@@ -501,6 +506,7 @@ async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Re
       signal,
     });
   } catch (error) {
+    if (signal.aborted) throw new UpstreamError("timeout", 503);
     if (error instanceof UpstreamError) throw error;
     throw new UpstreamError("unavailable", 503);
   }
@@ -516,8 +522,23 @@ async function readUpstream(fetchUpstream: UpstreamFetch, url: URL, resource: Re
   try {
     return await readJsonBody(response, responseLimits[resource]);
   } catch (error) {
-    if (signal.aborted) throw new UpstreamError("unavailable", 503);
+    if (signal.aborted) throw new UpstreamError("timeout", 503);
     throw error;
+  }
+}
+
+// Coalesced work can have been started by a request with a different budget.
+async function awaitWithin<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let abort: (() => void) | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    abort = () => reject(new UpstreamError("timeout", 503));
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
   }
 }
 
@@ -706,7 +727,7 @@ export function createGateway(
     return promise;
   }
 
-  async function getCapabilities(provider: Provider, safe: Safe, scope: string, ctx?: ExecutionContext) {
+  async function getCapabilities(provider: Provider, safe: Safe, scope: string, signal: AbortSignal, ctx?: ExecutionContext) {
     const key = scope + ":" + provider.slot;
     const ts = now();
     const current = cache.get(key);
@@ -714,7 +735,7 @@ export function createGateway(
       return undefined;
     }
     const refresh = () => coalesce(`cap:${key}`, async () => {
-      const model = capabilities(await readUpstream(fetchUpstream, provider.manifest, "manifest"), provider, safe);
+      const model = capabilities(await readUpstream(fetchUpstream, provider.manifest, "manifest", false, signal), provider, safe);
       remember(key, model);
       if (provider.slot === "aio") clearPrimaryCooldown(scope);
       return model;
@@ -726,7 +747,7 @@ export function createGateway(
       return current.model;
     }
     try {
-      return await refresh();
+      return await awaitWithin(refresh(), signal);
     } catch (error) {
       if (provider.slot === "aio") notePrimaryFailure(scope, error);
       diagnostic({ provider: provider.name, resource: "manifest", reason: error instanceof UpstreamError ? error.reason : "unavailable" });
@@ -864,13 +885,13 @@ export function createGateway(
     }, 201, {}, true);
   }
 
-  async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe, env: GatewayEnv) {
+  async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe, env: GatewayEnv, signal: AbortSignal) {
     const enrichmentKeys = {
       tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
       mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
     };
-    const prewarm = id.startsWith("kitsu:") ? enrichMeta.prewarm(id, type, enrichmentKeys).catch(() => undefined) : undefined;
-    const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta", true);
+    const prewarm = id.startsWith("kitsu:") ? enrichMeta.prewarm(id, type, enrichmentKeys, signal).catch(() => undefined) : undefined;
+    const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta", true, signal);
     const candidate = object(payload.meta);
     if (candidate && !Object.keys(candidate).length) return emptyMeta;
     const rawCompatible = candidate &&
@@ -878,15 +899,17 @@ export function createGateway(
     if (!candidate || !rawCompatible || !matchesRequestedId(candidate, id)) throw new UpstreamError("invalid_payload");
     let enriched = candidate;
     try {
-      if (prewarm) await prewarm;
-      enriched = await enrichMeta(candidate, enrichmentKeys);
-    } catch {
-      diagnostic({ provider: provider.name, resource: "meta", reason: "unavailable" });
+      if (prewarm) await awaitWithin(prewarm, signal);
+      if (!signal.aborted) enriched = await awaitWithin(enrichMeta(candidate, enrichmentKeys, signal), signal);
+    } catch (error) {
+      diagnostic({ provider: provider.name, resource: "meta", reason: error instanceof UpstreamError ? error.reason : "unavailable" });
     }
-    const meta = titleEntry(enriched, safe, true, now());
+    let malformedVideo = false;
+    const meta = titleEntry(enriched, safe, true, now(), () => { malformedVideo = true; });
     const compatible = meta?.type === type || (type === "anime" && (meta?.type === "series" || meta?.type === "movie"));
     if (!meta || !compatible || !matchesRequestedId(meta, id)) throw new UpstreamError("invalid_payload");
-    return { meta };
+    if (malformedVideo) diagnostic({ provider: provider.name, resource: "meta", reason: "invalid_payload" });
+    return { meta, cacheable: !malformedVideo && !signal.aborted };
   }
 
   async function fetchRawCatalogPage(
@@ -896,10 +919,11 @@ export function createGateway(
     extra: string,
     parsedExtras: Map<string, string>,
     safe: Safe,
+    signal: AbortSignal,
   ): Promise<ObjectValue[]> {
     const bypass = parsedExtras.has("search");
     const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
-    const payload = await readUpstream(fetchUpstream, upstream, "catalog", bypass);
+    const payload = await readUpstream(fetchUpstream, upstream, "catalog", bypass, signal);
     if (!Array.isArray(payload.metas)) throw new UpstreamError("invalid_payload");
     const metas: ObjectValue[] = [];
     const ts = now();
@@ -925,8 +949,8 @@ export function createGateway(
     return refineCatalogMetas(filtered, parsedExtras.get("search"), parsedExtras.has("skip"), true);
   }
 
-  function cacheMetaResult(cacheKey: string, data: { meta?: ObjectValue } | typeof emptyMeta, failover = false): string {
-    if (data === emptyMeta || !data.meta) return "private, no-store";
+  function cacheMetaResult(cacheKey: string, data: { meta?: ObjectValue; cacheable?: boolean }, failover = false): string {
+    if (!data.meta || !data.cacheable) return "private, no-store";
     const ts = now();
     const { dynamic, nextReleaseMs } = isDynamicMeta(data.meta, ts);
     const freshMs = failover ? 30_000 : dynamic ? 120_000 : 900_000;
@@ -937,7 +961,7 @@ export function createGateway(
         ? "private, max-age=90, stale-while-revalidate=300"
         : "private, max-age=600, stale-while-revalidate=1800";
     storeData(cacheKey, {
-      body: data,
+      body: { meta: data.meta },
       header,
       freshUntil: ts + freshMs,
       staleUntil: ts + staleMs,
@@ -1031,11 +1055,16 @@ export function createGateway(
       const safe = privacyFilter(protectedValues(key, [primary, backup, anime], env));
 
       if (segments.length === 1 && segments[0] === "manifest.json") {
-        const models = await Promise.all([primary, anime].map((provider) => provider && getCapabilities(provider, safe, scope, ctx)));
+        const deadline = AbortSignal.timeout(foregroundTimeoutMs);
+        const primaryDeadline = backup ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
+        const models = await Promise.all([
+          primary && getCapabilities(primary, safe, scope, primaryDeadline, ctx),
+          anime && getCapabilities(anime, safe, scope, deadline, ctx),
+        ]);
         let catalogs = models.flatMap((model) => model?.catalogs ?? []);
         const meta = models.flatMap((model) => model?.meta ?? []);
         if (!models[0] && primary && backup) {
-          const standby = await getCapabilities(backup, safe, scope, ctx);
+          const standby = await getCapabilities(backup, safe, scope, deadline);
           if (standby) {
             // Restore matching movie & series discovery/search rows from Backup while keeping series meta locked.
             const backupCatalogs = standby.catalogs.filter((row) => row.type === "movie" || row.type === "series");
@@ -1087,38 +1116,39 @@ export function createGateway(
         diagnostic({ provider: providerName, resource, reason: "configuration" });
         return finishHead(json(empty, 503), request.method);
       }
-      const model = await getCapabilities(provider, safe, scope, ctx);
-
       if (resource === "meta") {
         const fallback = backup && providerName === "aio" && type === "movie" && (id.startsWith("tt") || id.startsWith("tmdb:"))
           ? backup : undefined;
         const metaCacheKey = `meta:${scope}:${providerName}:${type}:${id}`;
         const runMeta = async () => coalesce(metaCacheKey, async () => {
+          const deadline = AbortSignal.timeout(foregroundTimeoutMs);
+          const primaryDeadline = fallback ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
+          const model = await getCapabilities(provider, safe, scope, primaryDeadline);
           let failure = new UpstreamError("unavailable", 503);
           let missed = false;
           const skipPrimaryForCooldown = Boolean(fallback && isPrimaryCoolingDown(scope));
           if (!skipPrimaryForCooldown && model && supportsMeta(model, type, id)) {
             try {
-              const data = await fetchMeta(provider, type, id, safe, env);
+              const data = await fetchMeta(provider, type, id, safe, env, primaryDeadline);
               if (data !== emptyMeta || !fallback) {
-                clearPrimaryCooldown(scope);
+                if (providerName === "aio") clearPrimaryCooldown(scope);
                 const header = cacheMetaResult(metaCacheKey, data);
-                return { body: data, status: 200, header };
+                return { body: { meta: data.meta }, status: 200, header };
               }
               missed = true;
             } catch (error) {
               if (error instanceof UpstreamError) failure = error;
-              notePrimaryFailure(scope, error);
+              if (providerName === "aio") notePrimaryFailure(scope, error);
               diagnostic({ provider: providerName, resource, reason: failure.reason });
             }
           } else if (!skipPrimaryForCooldown && model) {
             return { body: empty, status: 404, header: "private, no-store" };
           }
           if (fallback) {
-            const standby = await getCapabilities(fallback, safe, scope, ctx);
+            const standby = await getCapabilities(fallback, safe, scope, deadline);
             if (standby && supportsMeta(standby, type, id)) {
               try {
-                const data = await fetchMeta(fallback, type, id, safe, env);
+                const data = await fetchMeta(fallback, type, id, safe, env, deadline);
                 if (data !== emptyMeta) {
                   const fallbackMeta = object(data.meta);
                   if (!fallbackMeta) throw new UpstreamError("invalid_payload");
@@ -1131,7 +1161,7 @@ export function createGateway(
                     throw new UpstreamError("invalid_payload");
                   }
                   const header = cacheMetaResult(metaCacheKey, data, true);
-                  return { body: data, status: 200, header };
+                  return { body: { meta: data.meta }, status: 200, header };
                 }
               } catch (error) {
                 const backupFailure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
@@ -1160,55 +1190,56 @@ export function createGateway(
       }
 
       const canCatalogFailover = providerName === "aio" && (type === "movie" || type === "series") && Boolean(backup);
-      const activeModel = model ?? (canCatalogFailover && backup ? await getCapabilities(backup, safe, scope, ctx) : undefined);
-      if (!activeModel) return finishHead(json(empty, 503), request.method);
-      let row = activeModel.catalogs.find((entry) => entry.id === id && entry.type === type);
-      if (!row && providerName === "ani" && id === "ani.anime.anisync_search") {
-        const base = activeModel.catalogs.find((entry) => entry.upstreamId === "anisync_search" && entry.type === type);
-        if (base) row = { ...base, id, mediaTypeFilter: undefined };
-      }
-      if (!row) return finishHead(json(empty, 404), request.method);
       const extra = rawExtra?.slice(0, -5) ?? "";
       if (!safe(extra)) return finishHead(json(empty, 400), request.method);
-      const parsedExtras = parseExtras(extra, row.extra);
-      if (!parsedExtras) return finishHead(json(empty, 400), request.method);
-
       const catalogCacheKey = `cat:${scope}:${providerName}:${type}:${id}:${extra}`;
-      const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
-      const isWatchlist = Boolean(row.watchlist);
-      const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string) => {
-        if (!isWatchlist && row.mediaTypeFilter) {
-          const cachedRaw = readDataCache(rawCacheKey, now());
-          if (cachedRaw.hit) {
-            const rawBody = object(cachedRaw.hit.body);
-            if (Array.isArray(rawBody?.metas)) {
-              if (cachedRaw.stale && ctx) {
-                ctx.waitUntil(coalesce(rawCacheKey, async () => {
-                  const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe);
-                  cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false);
-                  return fresh;
-                }).catch(() => undefined));
-              }
-              return rawBody.metas as ObjectValue[];
-            }
-          }
-          return coalesce(rawCacheKey, async () => {
-            const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe);
-            cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false);
-            return rawMetas;
-          });
-        }
-        return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe);
-      };
       const runCatalog = async () => coalesce(catalogCacheKey, async () => {
+        const deadline = AbortSignal.timeout(foregroundTimeoutMs);
+        const primaryDeadline = canCatalogFailover ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
+        const model = await getCapabilities(provider, safe, scope, primaryDeadline);
+        const activeModel = model ?? (canCatalogFailover && backup ? await getCapabilities(backup, safe, scope, deadline) : undefined);
+        const unavailable = { body: empty, header: "private, no-store" };
+        if (!activeModel) return { ...unavailable, status: 503 };
+        function findCatalog(capabilities: Capabilities) {
+          const direct = capabilities.catalogs.find((entry) => entry.id === id && entry.type === type);
+          if (direct || providerName !== "ani" || id !== "ani.anime.anisync_search") return direct;
+          const base = capabilities.catalogs.find((entry) => entry.upstreamId === "anisync_search" && entry.type === type);
+          return base && { ...base, id, mediaTypeFilter: undefined };
+        }
+        const row = findCatalog(activeModel);
+        if (!row) return { ...unavailable, status: 404 };
+        const parsedExtras = parseExtras(extra, row.extra);
+        if (!parsedExtras) return { ...unavailable, status: 400 };
+        const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
+        const isWatchlist = Boolean(row.watchlist);
+        const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string) => {
+          if (!isWatchlist && row.mediaTypeFilter) {
+            const cachedRaw = readDataCache(rawCacheKey, now());
+            if (cachedRaw.hit) {
+              const rawBody = object(cachedRaw.hit.body);
+              if (Array.isArray(rawBody?.metas)) {
+                if (cachedRaw.stale && ctx) {
+                  ctx.waitUntil(coalesce(rawCacheKey, async () => {
+                    const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, primaryDeadline);
+                    cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false);
+                    return fresh;
+                  }).catch(() => undefined));
+                }
+                return rawBody.metas as ObjectValue[];
+              }
+            }
+            return coalesce(rawCacheKey, async () => {
+              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, primaryDeadline);
+              cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false);
+              return rawMetas;
+            });
+          }
+          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, primaryDeadline);
+        };
         let failure = new UpstreamError("unavailable", 503);
         const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
         if (!skipPrimaryForCooldown && model) {
-          let primaryRow = model.catalogs.find((entry) => entry.id === id && entry.type === type);
-          if (!primaryRow && providerName === "ani" && id === "ani.anime.anisync_search") {
-            const base = model.catalogs.find((entry) => entry.upstreamId === "anisync_search" && entry.type === type);
-            if (base) primaryRow = { ...base, id, mediaTypeFilter: undefined };
-          }
+          const primaryRow = findCatalog(model);
           if (primaryRow) {
             try {
               const rawMetas = await loadRawPrimary(provider, primaryRow.upstreamId);
@@ -1225,11 +1256,11 @@ export function createGateway(
         }
 
         if (canCatalogFailover && backup) {
-          const standby = await getCapabilities(backup, safe, scope, ctx);
+          const standby = model ? await getCapabilities(backup, safe, scope, deadline) : activeModel;
           const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === type);
           if (backupRow && parseExtras(extra, backupRow.extra)) {
             try {
-              const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe);
+              const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline);
               const metas = filterAndRankCatalog(rawMetas, parsedExtras);
               const header = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false, true);
               return { body: { metas }, status: 200, header };
@@ -1248,7 +1279,7 @@ export function createGateway(
         };
       });
 
-      const cached = !isWatchlist ? readDataCache(catalogCacheKey, now()) : { stale: false };
+      const cached = readDataCache(catalogCacheKey, now());
       if (cached.hit) {
         if (cached.stale && ctx) ctx.waitUntil(runCatalog().catch(() => undefined));
         return finishHead(json(cached.hit.body, 200, { "cache-control": cached.hit.header }), request.method);

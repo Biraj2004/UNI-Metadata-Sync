@@ -47,7 +47,7 @@ const imdb = {
   ],
 };
 
-function harness(respond, overrides = {}) {
+function harness(respond, overrides = {}, now = Date.now) {
   const calls = [];
   const diagnostics = [];
   const gateway = createGateway(async (input, options) => {
@@ -57,13 +57,190 @@ function harness(respond, overrides = {}) {
     if (response !== undefined) return response instanceof Response ? response : Response.json(response);
     if (url.pathname.endsWith("/manifest.json")) return Response.json(url.hostname === "aio.example" ? aio : ani);
     throw new Error("Unexpected fixture request");
-  }, (event) => diagnostics.push(event));
+  }, (event) => diagnostics.push(event), now);
   return {
     calls,
     diagnostics,
     request: (path, options) => gateway.fetch(new Request(`http://localhost:8787${path}`, options), { ...env, ...overrides }),
   };
 }
+
+test("serves warm metadata without refreshing an expired capabilities entry", async () => {
+  let now = Date.parse("2026-12-11T10:00:00Z");
+  const h = harness((url) => url.pathname.includes("/meta/") ? { meta: imdb } : undefined, {}, () => now);
+  const path = `/${key}/meta/series/${imdb.id}.json`;
+  assert.equal((await h.request(path)).status, 200);
+  now += 301_000;
+  const count = h.calls.length;
+  const cached = await h.request(path);
+  assert.equal(cached.status, 200);
+  assert.deepEqual((await cached.json()).meta.videos, imdb.videos);
+  assert.equal(h.calls.length, count);
+});
+
+test("an AniSync metadata outage does not put Primary AIO in cooldown", async () => {
+  const h = harness((url) => {
+    if (url.pathname.includes("/meta/series/kitsu")) return new Response(null, { status: 503 });
+    if (url.pathname.includes("/meta/series/tt")) return { meta: imdb };
+  });
+  assert.equal((await h.request(`/${key}/meta/series/kitsu%3A244.json`)).status, 503);
+  assert.equal((await h.request(`/${key}/meta/series/${imdb.id}.json`)).status, 200);
+});
+
+test("serves a cached discovery page even if the provider manifest expired", async () => {
+  let now = Date.parse("2026-12-11T10:00:00Z");
+  const h = harness((url) => {
+    if (url.pathname.includes("/catalog/")) return { metas: [imdb] };
+    if (url.hostname === "aio.example") return {
+      ...aio, catalogs: [{ type: "series", id: "discovery", name: "Discovery" }],
+    };
+  }, {}, () => now);
+  const path = `/${key}/catalog/series/aio.series.discovery.json`;
+  assert.equal((await h.request(path)).status, 200);
+  now += 301_000;
+  const count = h.calls.length;
+  assert.equal((await h.request(path)).status, 200);
+  assert.equal(h.calls.length, count);
+});
+
+test("gives a cold series capability lookup and metadata fetch the same deadline", async () => {
+  const h = harness((url) => url.pathname.includes("/meta/") ? { meta: imdb } : undefined);
+  assert.equal((await h.request(`/${key}/meta/series/${imdb.id}.json`)).status, 200);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[1].options.signal, h.calls[0].options.signal);
+});
+
+test("removes release filenames from episode labels and salvages unambiguous rows", async () => {
+  const clean = { ...imdb.videos[0], title: "Series.S00E01.1080p.BluRay.mkv", name: "Special" };
+  const unknown = { ...imdb.videos[1], title: "Series (2023) - S04E01 - 2160p NF WEB-DL" };
+  const h = harness((url) => url.pathname.includes("/meta/") ? {
+    meta: { ...imdb, videos: [clean, { id: "bad/row" }, { ...clean }, unknown] },
+  } : undefined);
+  const response = await h.request(`/${key}/meta/series/${imdb.id}.json`);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const { meta } = await response.json();
+  const [special, unnamed] = meta.videos;
+  assert.deepEqual(meta.videos.map((v) => v.id), imdb.videos.map((v) => v.id));
+  assert.equal(special.title, "Special");
+  assert.equal(special.name, "Special");
+  assert.equal(unnamed.title, undefined);
+});
+
+test("does not silently choose between conflicting rows with the same video ID", async () => {
+  const row = imdb.videos[0];
+  const h = harness((url) => url.pathname.includes("/meta/") ? {
+    meta: { ...imdb, videos: [row, { ...row, episode: 2 }] },
+  } : undefined);
+  assert.equal((await h.request(`/${key}/meta/series/${imdb.id}.json`)).status, 502);
+});
+
+test("ends a stalled metadata body within the deadline without caching a failure", { timeout: 6500 }, async () => {
+  let stall = true;
+  const events = [];
+  const gateway = createGateway(async (url, { signal }) => {
+    if (url.pathname.endsWith("manifest.json")) return Response.json(aio);
+    if (!stall) return Response.json({ meta: imdb });
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"meta":'));
+        signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+      },
+    }), { headers: { "content-type": "application/json" } });
+  }, (event) => events.push(event));
+  const url = `http://localhost:8787/${key}/meta/series/${imdb.id}.json`;
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const failed = await gateway.fetch(new Request(url), env);
+    assert.equal(failed.status, 503);
+    assert.equal(events.at(-1).reason, "timeout");
+    assert.equal(failed.headers.get("cache-control"), "private, no-store");
+    stall = false;
+    const retry = await gateway.fetch(new Request(url), env);
+    assert.equal(retry.status, 200);
+    assert.deepEqual((await retry.json()).meta.videos, imdb.videos);
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
+test("coalesces concurrent discovery requests and preserves required genre and skip", async () => {
+  const h = harness((url) => {
+    if (url.pathname.includes("/catalog/")) return { metas: [imdb] };
+    if (url.hostname === "aio.example") return {
+      ...aio,
+      catalogs: [{ type: "series", id: "discovery", name: "Discovery",
+        extra: [{ name: "genre", isRequired: true, options: ["All Series"] }, { name: "skip" }] }],
+    };
+  });
+  const base = `/${key}/catalog/series/aio.series.discovery`;
+  assert.equal((await h.request(`${base}.json`)).status, 400);
+  const page = `${base}/genre=All%20Series&skip=20.json`;
+  const result = await Promise.all(Array.from({ length: 4 }, () => h.request(page)));
+  assert.deepEqual(result.map((response) => response.status), [200, 200, 200, 200]);
+  const forwarded = h.calls.filter(({ url }) => url.pathname.includes("/catalog/"));
+  assert.equal(forwarded.length, 1);
+  assert.ok(forwarded[0].url.pathname.endsWith("/genre=All%20Series&skip=20.json"));
+});
+
+test("reserves time for an exact backup movie when the primary hangs", { timeout: 6500 }, async () => {
+  const movie = { id: "tt0482571", type: "movie", name: "The Prestige" };
+  const eventLog = [];
+  const gateway = createGateway(async (url, { signal }) => {
+    if (url.pathname.endsWith("manifest.json")) return Response.json(aio);
+    if (url.hostname === "backup.example") return Response.json({ meta: movie });
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  }, (event) => eventLog.push(event));
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const response = await gateway.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${movie.id}.json`), {
+      ...env,
+      AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+      AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/stremio/fixture-backup/manifest.json",
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual((await response.json()).meta, movie);
+    assert.match(response.headers.get("cache-control"), /max-age=30/);
+    assert.ok(eventLog.some(({ provider, reason }) => provider === "aio" && reason === "timeout"));
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
+test("a shared capabilities lookup cannot consume a movie's backup allowance", { timeout: 6500 }, async () => {
+  const pendingPrimary = Promise.withResolvers();
+  const primaryStarted = Promise.withResolvers();
+  const movie = { id: "tt0482571", type: "movie", name: "The Prestige" };
+  const configured = {
+    ...env,
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/stremio/fixture-backup/manifest.json",
+  };
+  const gateway = createGateway(async (url) => {
+    if (url.pathname.endsWith("manifest.json")) {
+      if (url.hostname === "aio.example") {
+        primaryStarted.resolve();
+        await pendingPrimary.promise;
+      }
+      return Response.json(aio);
+    }
+    return Response.json({ meta: url.hostname === "backup.example" ? movie : imdb });
+  }, () => {});
+  const request = (type, id) => gateway.fetch(new Request(`http://localhost:8787/${key}/meta/${type}/${id}.json`), configured);
+  const series = request("series", imdb.id);
+  await primaryStarted.promise;
+  const release = setTimeout(pendingPrimary.resolve, 4300);
+  try {
+    const response = await request("movie", movie.id);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("cache-control"), /max-age=30/);
+    assert.deepEqual((await response.json()).meta, movie);
+  } finally {
+    clearTimeout(release);
+    pendingPrimary.resolve();
+    assert.equal((await series).status, 200);
+  }
+});
 
 test("authenticates before any upstream request", async () => {
   const h = harness();

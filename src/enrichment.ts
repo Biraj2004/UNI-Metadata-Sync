@@ -860,12 +860,14 @@ export function createMetaEnricher(
     isKitsu: boolean,
     meta: ObjectValue,
     keys: EnrichmentKeys,
+    deadline?: AbortSignal,
   ): Promise<ResolvedEnrichment | undefined> => {
     const existingFlight = inflight.get(cacheKey);
     if (existingFlight) return existingFlight;
 
     const task = async (): Promise<ResolvedEnrichment | undefined> => {
-      const signal = AbortSignal.timeout(enrichmentBudgetMs);
+      const budget = AbortSignal.timeout(enrichmentBudgetMs);
+      const signal = deadline ? AbortSignal.any([deadline, budget]) : budget;
       const resolved = isKitsu
         ? await resolveKitsu(meta, keys, signal)
         : await resolveExistingTmdb(meta, keys, signal);
@@ -886,6 +888,7 @@ export function createMetaEnricher(
   const enrichMetaPayload = async (
     meta: ObjectValue,
     keys: EnrichmentKeys,
+    deadline?: AbortSignal,
   ): Promise<ObjectValue> => {
     const id = typeof meta.id === "string" ? meta.id : "";
     if (!id) return meta;
@@ -909,17 +912,17 @@ export function createMetaEnricher(
     const cached = readCached(cache, cacheKey);
     if (cached) return mergeResolvedIntoMeta(meta, cached);
 
-    const resolved = await runEnrichTask(cacheKey, id, isKitsu, meta, keys);
+    const resolved = await runEnrichTask(cacheKey, id, isKitsu, meta, keys, deadline);
     return resolved ? mergeResolvedIntoMeta(meta, resolved) : meta;
   };
 
-  enrichMetaPayload.prewarm = async (id: string, type: string, keys: EnrichmentKeys): Promise<void> => {
+  enrichMetaPayload.prewarm = async (id: string, type: string, keys: EnrichmentKeys, deadline?: AbortSignal): Promise<void> => {
     if (!id.startsWith("kitsu:") || (!keys.tmdbApiKey && !keys.mdblistApiKey)) return;
     const mediaType = type === "movie" ? "movie" : "tv";
     const cacheKey = `kitsu:${id}:${mediaType}:${Boolean(keys.tmdbApiKey)}:${Boolean(keys.mdblistApiKey)}`;
     if (readCached(cache, cacheKey)) return;
     const preflightMeta: ObjectValue = { id, type: type === "movie" ? "movie" : "series" };
-    const resolved = await runEnrichTask(cacheKey, id, true, preflightMeta, keys);
+    const resolved = await runEnrichTask(cacheKey, id, true, preflightMeta, keys, deadline);
     // Clear preflight cache entry when verifiedMatch is false unless verified by full meta later;
     // kitsu/tmdb/season caches remain hot so enrichMetaPayload merges in <1ms with exact releaseInfo/videos.
     if (resolved && !resolved.verifiedMatch) cache.delete(cacheKey);

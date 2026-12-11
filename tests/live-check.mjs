@@ -102,6 +102,13 @@ for (const c of manifestCatalogs.filter((row) => row.id.startsWith("aio."))) {
 }
 
 const fixtures = [
+  ["The Prestige", "aio", "movie", "tt0482571"],
+  ["Waktu Maghrib", "aio", "movie", "tt25872924"],
+  ["The Sopranos", "aio", "series", "tt0141842"],
+  ["Bloodhounds", "aio", "series", "tt26315487"],
+  ["Tomodachi Game IMDb", "aio", "series", "tt15830678"],
+  ["Tomodachi Game Kitsu", "ani", "series", "kitsu:45401"],
+  ["Prison Break", "aio", "series", "tt0455275"],
   ["Inception", "aio", "movie", "tt1375666"],
   ["Inception TMDB", "aio", "movie", "tmdb:27205"],
   ["Breaking Bad", "aio", "series", "tt0903747"],
@@ -152,6 +159,22 @@ for (const [label, provider, type, id] of fixtures) {
         sequence(origVideos) === sequence(fwdVideos));
   const validPrivateCache = typeof unified.cache === "string" && unified.cache.startsWith("private, ");
   if (!same || !validPrivateCache) failures++;
+  if (["tt0482571", "tt25872924"].includes(id) && !(forwarded?.description && forwarded?.poster && forwarded?.background)) failures++;
+  const expectedRegularSeasons = {
+    tt0141842: [13, 13, 13, 13, 13, 21],
+    tt26315487: [8, 7],
+    tt15830678: [12],
+    "kitsu:45401": [12],
+  }[id];
+  if (expectedRegularSeasons) {
+    const counts = new Map();
+    for (const row of fwdVideos) {
+      const season = Number(row.season);
+      if (season > 0) counts.set(season, (counts.get(season) ?? 0) + 1);
+    }
+    if (counts.size !== expectedRegularSeasons.length ||
+        expectedRegularSeasons.some((count, index) => counts.get(index + 1) !== count)) failures++;
+  }
   if (id === "kitsu:244" || id === "kitsu:12") {
     const hasExpectedCrossId = typeof forwarded?.imdb_id === "string" && forwarded.imdb_id.startsWith("tt") &&
       typeof forwarded?.tmdbId === "number" && forwarded.tmdbId > 0 &&
