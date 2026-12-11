@@ -94,6 +94,10 @@ const capabilityTTL = 300_000;
 const capabilityFreshTTL = 60_000;
 const foregroundTimeoutMs = 5_000;
 const primaryAttemptMs = 3_200;
+const animeSearchWaitMs = 4_200;
+const animeDiscoveryWaitMs = 8_000;
+const animeCatalogRefreshMs = 18_000;
+const animeCatalogCapabilityGraceMs = 15 * 60_000;
 const maxDataCacheEntries = 96;
 const maxDataCacheBytes = 8 * 1024 * 1024;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
@@ -727,7 +731,9 @@ export function createGateway(
     return promise;
   }
 
-  async function getCapabilities(provider: Provider, safe: Safe, scope: string, signal: AbortSignal, ctx?: ExecutionContext) {
+  async function getCapabilities(
+    provider: Provider, safe: Safe, scope: string, signal: AbortSignal, ctx?: ExecutionContext, staleGraceMs = 0,
+  ) {
     const key = scope + ":" + provider.slot;
     const ts = now();
     const current = cache.get(key);
@@ -740,7 +746,7 @@ export function createGateway(
       if (provider.slot === "aio") clearPrimaryCooldown(scope);
       return model;
     });
-    if (current && current.expires > ts) {
+    if (current && current.expires + (ctx ? staleGraceMs : 0) > ts) {
       if (ts > current.freshUntil && ctx && !(provider.slot === "aio" && isPrimaryCoolingDown(scope))) {
         ctx.waitUntil(refresh().catch(() => undefined));
       }
@@ -1197,11 +1203,17 @@ export function createGateway(
       const canCatalogFailover = providerName === "aio" && (type === "movie" || type === "series") && Boolean(backup);
       const extra = rawExtra?.slice(0, -5) ?? "";
       if (!safe(extra)) return finishHead(json(empty, 400), request.method);
+      const upstreamCatalogId = id.slice(`ani.${type}.`.length).replace(/_(?:series|movies)$/, "");
+      const recoverAnimeCatalog = providerName === "ani" && !watchlistId.test(upstreamCatalogId);
+      const recoveryContext = recoverAnimeCatalog ? ctx : undefined;
+      const waitMs = recoverAnimeCatalog
+        ? extra.split("&").some((pair) => pair.startsWith("search=")) ? animeSearchWaitMs : animeDiscoveryWaitMs
+        : foregroundTimeoutMs;
       const catalogCacheKey = `cat:${scope}:${providerName}:${type}:${id}:${extra}`;
       const runCatalog = async () => coalesce(catalogCacheKey, async () => {
-        const deadline = AbortSignal.timeout(foregroundTimeoutMs);
+        const deadline = AbortSignal.timeout(recoveryContext ? animeCatalogRefreshMs : waitMs);
         const primaryDeadline = canCatalogFailover ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
-        const model = await getCapabilities(provider, safe, scope, primaryDeadline);
+        const model = await getCapabilities(provider, safe, scope, primaryDeadline, recoveryContext, animeCatalogCapabilityGraceMs);
         const activeModel = model ?? (canCatalogFailover && backup ? await getCapabilities(backup, safe, scope, deadline) : undefined);
         const unavailable = { body: empty, header: "private, no-store" };
         if (!activeModel) return { ...unavailable, status: 503 };
@@ -1218,7 +1230,7 @@ export function createGateway(
         const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
         const isWatchlist = Boolean(row.watchlist);
         const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string) => {
-          if (!isWatchlist && row.mediaTypeFilter) {
+          if (!isWatchlist && (row.mediaTypeFilter || (providerName === "ani" && row.upstreamId === "anisync_search"))) {
             const cachedRaw = readDataCache(rawCacheKey, now());
             if (cachedRaw.hit) {
               const rawBody = object(cachedRaw.hit.body);
@@ -1289,10 +1301,20 @@ export function createGateway(
         if (cached.stale && ctx) ctx.waitUntil(runCatalog().catch(() => undefined));
         return finishHead(json(cached.hit.body, 200, { "cache-control": cached.hit.header }), request.method);
       }
-      const resolved = await runCatalog();
-      const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
-      if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
-      return finishHead(json(resolved.body, resolved.status, extraHeaders), request.method);
+      const pending = runCatalog();
+      recoveryContext?.waitUntil(pending.catch(() => undefined));
+      try {
+        const resolved = recoveryContext ? await awaitWithin(pending, AbortSignal.timeout(waitMs)) : await pending;
+        const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
+        if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
+        return finishHead(json(resolved.body, resolved.status, extraHeaders), request.method);
+      } catch (error) {
+        if (error instanceof UpstreamError && error.reason === "timeout") {
+          diagnostic({ provider: providerName, resource, reason: error.reason });
+          return finishHead(json(empty, 503, { "retry-after": "1" }), request.method);
+        }
+        throw error;
+      }
       } catch {
         return finishHead(json({}, 503), request.method);
       }

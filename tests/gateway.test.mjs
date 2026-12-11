@@ -183,6 +183,79 @@ test("coalesces concurrent discovery requests and preserves required genre and s
   assert.ok(forwarded[0].url.pathname.endsWith("/genre=All%20Series&skip=20.json"));
 });
 
+test("a slow AniSync search can finish once in the background and feed both split rows", { timeout: 7500 }, async () => {
+  const blocked = Promise.withResolvers();
+  const background = [];
+  const ctx = { waitUntil: (promise) => background.push(promise) };
+  const movie = { id: "kitsu:42586", type: "movie", name: "Mugen Train" };
+  let catalogCalls = 0;
+  let catalogSignal;
+  const gateway = createGateway(async (url, { signal }) => {
+    if (url.pathname.endsWith("manifest.json")) return Response.json(ani);
+    catalogCalls++;
+    catalogSignal = signal;
+    await Promise.race([blocked.promise, new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    })]);
+    return Response.json({ metas: [native, movie] });
+  }, () => {});
+  const request = (suffix) => gateway.fetch(new Request(`http://localhost:8787/${key}/catalog/anime/ani.anime.anisync_search_${suffix}/search=Test.json`), env, ctx);
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const first = await request("series");
+    assert.equal(first.status, 503);
+    assert.equal(first.headers.get("retry-after"), "1");
+    assert.equal(first.headers.get("cache-control"), "private, no-store");
+    assert.equal(catalogSignal.aborted, false);
+    blocked.resolve();
+    await Promise.all(background);
+    const [series, movies] = await Promise.all([request("series"), request("movies")]);
+    assert.equal(series.status, 200);
+    assert.equal(movies.status, 200);
+    assert.deepEqual((await series.json()).metas.map(({ id, type }) => [id, type]), [[native.id, "series"]]);
+    assert.deepEqual((await movies.json()).metas.map(({ id, type }) => [id, type]), [[movie.id, "movie"]]);
+    const legacy = await gateway.fetch(new Request(`http://localhost:8787/${key}/catalog/anime/ani.anime.anisync_search/search=Test.json`), env, ctx);
+    assert.equal(legacy.status, 200);
+    assert.deepEqual((await legacy.json()).metas.map(({ id, type }) => [id, type]), [[native.id, "series"], [movie.id, "movie"]]);
+    assert.equal(catalogCalls, 1);
+  } finally {
+    blocked.resolve();
+    clearInterval(keepAlive);
+  }
+});
+
+test("a known AniSync catalog can load while its expired manifest refreshes", { timeout: 7500 }, async () => {
+  let clock = Date.parse("2026-12-11T10:00:00Z");
+  let manifestCalls = 0;
+  const refresh = Promise.withResolvers();
+  const background = [];
+  const ctx = { waitUntil: (promise) => background.push(promise) };
+  const gateway = createGateway(async (url, { signal }) => {
+    if (url.pathname.endsWith("manifest.json")) {
+      if (++manifestCalls === 1) return Response.json(ani);
+      await Promise.race([refresh.promise, new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      })]);
+      return Response.json(ani);
+    }
+    return Response.json({ metas: [native] });
+  }, () => {}, () => clock);
+  const request = (query) => gateway.fetch(new Request(`http://localhost:8787/${key}/catalog/anime/ani.anime.anisync_search_series/search=${query}.json`), env, ctx);
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    assert.equal((await request("First")).status, 200);
+    clock += 301_000;
+    const loaded = await request("Second");
+    assert.equal(loaded.status, 200);
+    assert.equal((await loaded.json()).metas[0].id, native.id);
+    assert.equal(manifestCalls, 2);
+  } finally {
+    refresh.resolve();
+    await Promise.all(background);
+    clearInterval(keepAlive);
+  }
+});
+
 test("reserves time for an exact backup movie when the primary hangs", { timeout: 6500 }, async () => {
   const movie = { id: "tt0482571", type: "movie", name: "The Prestige" };
   const eventLog = [];
