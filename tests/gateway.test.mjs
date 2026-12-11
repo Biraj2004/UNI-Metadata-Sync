@@ -414,6 +414,45 @@ test("accepts verified tmdb-to-imdb cross-ID meta and projects safe Nuvio/Stremi
   assert.equal(JSON.stringify(meta).includes(profile), false);
 });
 
+test("anime-only upstream cards open the same native series and movie from discovery and search", async () => {
+  const movie = { id: "kitsu:42586", type: "movie", name: "Mugen Train" };
+  const manifest = { ...ani, types: ["anime"], catalogs: [
+    ...ani.catalogs, { type: "anime", id: "discovery", name: "Anime Discovery" },
+  ] };
+  const h = harness((url) => {
+    if (url.hostname !== "ani.example") return;
+    if (url.pathname.endsWith("/manifest.json")) return manifest;
+    if (url.pathname.includes("/catalog/")) return { metas: [native, movie] };
+    if (url.pathname.includes("/meta/anime/")) return { meta: url.pathname.includes("42586") ? movie : native };
+  }, { AIOMETADATA_MANIFEST_URL: undefined });
+  const m = await (await h.request(`/${key}/manifest.json`)).json();
+  const metadata = m.resources.find((r) => r.name === "meta");
+  assert.ok(metadata.types.includes("series") && metadata.types.includes("movie"));
+  const discovery = await (await h.request(`/${key}/catalog/anime/ani.anime.discovery.json`)).json();
+  const series = await (await h.request(`/${key}/catalog/anime/ani.anime.anisync_search_series/search=Bleach.json`)).json();
+  const films = await (await h.request(`/${key}/catalog/anime/ani.anime.anisync_search_movies/search=Mugen.json`)).json();
+  assert.deepEqual([...series.metas, ...films.metas], discovery.metas);
+  for (const row of discovery.metas) {
+    const detail = await h.request(`/${key}/meta/${row.type}/${encodeURIComponent(row.id)}.json`);
+    assert.equal(detail.status, 200);
+    const { meta } = await detail.json();
+    assert.equal(meta.id, row.id);
+    assert.equal(meta.type, row.type);
+    if (meta.type === "series") assert.deepEqual(meta.videos, native.videos);
+  }
+  const wrongType = await h.request(`/${key}/meta/movie/${encodeURIComponent(native.id)}.json`);
+  assert.equal(wrongType.status, 502);
+  const actual = h.calls.filter(({ url }) => url.pathname.includes("/meta/"));
+  assert.ok(actual.every(({ url }) => url.pathname.includes("/meta/anime/")));
+});
+
+test("rejects a different title from the same ID namespace even if it claims the requested ID", async () => {
+  const h = harness((url) => url.pathname.includes("/meta/") ? {
+    meta: { ...imdb, id: "tt0903747", imdb_id: imdb.id },
+  } : undefined);
+  assert.equal((await h.request(`/${key}/meta/series/${imdb.id}.json`)).status, 502);
+});
+
 test("preserves catalog offset for an empty page", async () => {
   const h = harness((url) => url.pathname.includes("/catalog/") ? { metas: [] } : undefined);
   const result = await h.request(`/${key}/catalog/series/aio.series.search.series/search=Bleach&skip=40.json`);

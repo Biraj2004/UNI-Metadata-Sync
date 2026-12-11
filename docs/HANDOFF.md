@@ -4,6 +4,7 @@ Updated 11 December 2026.
 
 ## Metadata and mobile network regression audit
 
+- Catalog consistency checks cover the same Kitsu movie and series reached through anime discovery and split search. Anime-only AniSync profiles now expose compatible metadata routes for exact movie and series cards, and mismatches between IDs in the same namespace fail validation. Separate releases and unverified provider mappings retain their native identities. [Architecture](ARCHITECTURE.md#decisions)
 - Regression branch `codex/metadata-regression-audit` starts from `103bde6`. Commit `d8e66df` adds cache-first responses, Primary-only cooldown updates, a bounded foreground deadline and safer episode projection. All 49 automated tests passed. The local audit and the [compatibility report](COMPATIBILITY-REPORT.md) record evidence and pending checks.
 - A real Primary AIOMetadata timeout was reproduced for Tomodachi Game over the IMDb route. The gateway returned all twelve episodes on subsequent successful IMDb and native Kitsu requests. Keep the Primary-owned series list and separate AniSync native route. No historical phantom rows appeared in the current direct or gateway results.
 - Both upstreams returned sparse Waktu Maghrib metadata on the `tmdb:1153344` route selected by Nuvio, with complete metadata on `tt25872924` / `tmdb:1064312`. Keep the identities until there is evidence for a verified mapping.

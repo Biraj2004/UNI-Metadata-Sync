@@ -246,14 +246,18 @@ function safeAppExtras(value: unknown, safe: Safe) {
 export function matchesRequestedId(meta: ObjectValue, requestedId: string): boolean {
   if (meta.id === requestedId) return true;
   const ids = object(meta.ids);
+  const returnedId = typeof meta.id === "string" ? meta.id : "";
   if (requestedId.startsWith("tt")) {
+    if (returnedId.startsWith("tt")) return false;
     return meta.imdb_id === requestedId || meta.imdbId === requestedId || meta._imdbId === requestedId || ids?.imdb === requestedId;
   }
   if (requestedId.startsWith("tmdb:")) {
+    if (returnedId.startsWith("tmdb:")) return false;
     const target = requestedId.slice(5);
     return String(meta.tmdbId ?? meta._tmdbId ?? ids?.tmdb ?? "") === target;
   }
   if (requestedId.startsWith("tvdb:")) {
+    if (returnedId.startsWith("tvdb:")) return false;
     const target = requestedId.slice(5);
     return String(meta.tvdbId ?? meta._tvdbId ?? ids?.tvdb ?? "") === target;
   }

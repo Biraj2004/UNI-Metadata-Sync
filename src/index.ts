@@ -885,13 +885,13 @@ export function createGateway(
     }, 201, {}, true);
   }
 
-  async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe, env: GatewayEnv, signal: AbortSignal) {
+  async function fetchMeta(provider: Provider, type: string, id: string, safe: Safe, env: GatewayEnv, signal: AbortSignal, upstreamType = type) {
     const enrichmentKeys = {
       tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
       mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
     };
     const prewarm = id.startsWith("kitsu:") ? enrichMeta.prewarm(id, type, enrichmentKeys, signal).catch(() => undefined) : undefined;
-    const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", type, id), "meta", true, signal);
+    const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", upstreamType, id), "meta", true, signal);
     const candidate = object(payload.meta);
     if (candidate && !Object.keys(candidate).length) return emptyMeta;
     const rawCompatible = candidate &&
@@ -1063,6 +1063,9 @@ export function createGateway(
         ]);
         let catalogs = models.flatMap((model) => model?.catalogs ?? []);
         const meta = models.flatMap((model) => model?.meta ?? []);
+        if (models[1] && supportsMeta(models[1], "anime", "kitsu:1")) {
+          meta.push({ name: "meta", types: ["movie", "series"], idPrefixes: ["kitsu:"] });
+        }
         if (!models[0] && primary && backup) {
           const standby = await getCapabilities(backup, safe, scope, deadline);
           if (standby) {
@@ -1127,9 +1130,11 @@ export function createGateway(
           let failure = new UpstreamError("unavailable", 503);
           let missed = false;
           const skipPrimaryForCooldown = Boolean(fallback && isPrimaryCoolingDown(scope));
-          if (!skipPrimaryForCooldown && model && supportsMeta(model, type, id)) {
+          const upstreamType = model && (supportsMeta(model, type, id) ? type
+            : providerName === "ani" && supportsMeta(model, "anime", id) ? "anime" : undefined);
+          if (!skipPrimaryForCooldown && upstreamType) {
             try {
-              const data = await fetchMeta(provider, type, id, safe, env, primaryDeadline);
+              const data = await fetchMeta(provider, type, id, safe, env, primaryDeadline, upstreamType);
               if (data !== emptyMeta || !fallback) {
                 if (providerName === "aio") clearPrimaryCooldown(scope);
                 const header = cacheMetaResult(metaCacheKey, data);
