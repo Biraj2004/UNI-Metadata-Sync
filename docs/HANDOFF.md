@@ -1,6 +1,13 @@
 # UnifiedMeta handoff
 
-Updated 7 December 2026.
+Updated 11 December 2026.
+
+## Metadata and mobile network regression audit
+
+- Regression branch `codex/metadata-regression-audit` starts from `103bde6`. Commit `d8e66df` adds cache-first responses, Primary-only cooldown updates, a bounded foreground deadline and safer episode projection. All 49 automated tests passed. The local audit and the [compatibility report](COMPATIBILITY-REPORT.md) record evidence and pending checks.
+- A real Primary AIOMetadata timeout was reproduced for Tomodachi Game over the IMDb route. The gateway returned all twelve episodes on subsequent successful IMDb and native Kitsu requests. Keep the Primary-owned series list and separate AniSync native route. No historical phantom rows appeared in the current direct or gateway results.
+- Both upstreams returned sparse Waktu Maghrib metadata on the `tmdb:1153344` route selected by Nuvio, with complete metadata on `tt25872924` / `tmdb:1064312`. Keep the identities until there is evidence for a verified mapping.
+- Continue with real Airtel, Jio and Vi testing when SIMs are available. Reproduce native duplicate or filename labels with the selected addon and exact video IDs before changing mappings. Confirm installed Stremio, authorized production comparisons, and Workers CPU/latency metrics. No deployment was made for this audit.
 
 ## Current milestone
 
