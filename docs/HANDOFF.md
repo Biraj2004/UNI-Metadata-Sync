@@ -8,6 +8,7 @@ Updated 11 December 2026.
 - A real Primary AIOMetadata timeout was reproduced for Tomodachi Game over the IMDb route. The gateway returned all twelve episodes on subsequent successful IMDb and native Kitsu requests. Keep the Primary-owned series list and separate AniSync native route. No historical phantom rows appeared in the current direct or gateway results.
 - Both upstreams returned sparse Waktu Maghrib metadata on the `tmdb:1153344` route selected by Nuvio, with complete metadata on `tt25872924` / `tmdb:1064312`. Keep the identities until there is evidence for a verified mapping.
 - Continue with real Airtel, Jio and Vi testing when SIMs are available. Reproduce native duplicate or filename labels with the selected addon and exact video IDs before changing mappings. Confirm installed Stremio, authorized production comparisons, and Workers CPU/latency metrics. No deployment was made for this audit.
+- The `0.5.5` hotspot recheck verified the affected catalog pages and live backup recovery. The reference browser also passed Prison Break search under Slow 4G and Tomodachi Game under 3G. Seven native AniSync routes failed the final hotspot live rerun despite all 12 catalog checks passing. Cold upstream work can outlast the five-second gateway budget. Release is pending a repeatable cold-path result and a push that leaves production unchanged. [Hotspot evidence](COMPATIBILITY-REPORT.md#hotspot-recheck-for-055-11-december-2026)
 
 ## Current milestone
 
