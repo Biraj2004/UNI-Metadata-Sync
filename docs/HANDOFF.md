@@ -2,7 +2,9 @@
 
 Updated 13 December 2026.
 
-## Black Clover TVDB/TMDB/IMDb OVA-hijack & Season 2 parity fix
+## `v0.6.0` — Black Clover TVDB/TMDB/IMDb OVA-hijack & Season 2 parity fix
+
+- **Version bump:** Promoted gateway & manifest version from `0.5.5` to `0.6.0` across `package.json`, `src/index.ts`, `src/setup-page.ts`, `index.html`, tests, diagrams, and documentation.
 
 - **Diagnosed upstream defect:** Searching *Black Clover* in **TVDB - Search · Series** (`tt7441658`, `tvdb:331753`, `tmdb:73223`) returned `"Black Clover: Jump Festa 2016 Special"` (`2016`, `1` episode `kitsu:12625:1`, OVA poster) from both Primary and Backup AIOMetadata, while **Search - Anime Series** served `kitsu:13209` (`Black Clover`, `170` eps, `17` `[Filler]` markers) and `kitsu:50024` (`Black Clover Season 2`, pruned from `26` -> `12` = `E1..E11` aired + `E12` TBA).
 - **Implemented `src/anime-recovery.ts` (wired into `fetchMeta` in `src/index.ts`):** When a non-Kitsu `series` response (`tt*`, `tvdb:*`, `tmdb:*`) has `1–2` episodes locked to a Kitsu OVA/Special lacking `thetvdb:{tvdbId}` and Kitsu `thetvdb:{tvdbId}/1` maps to a distinct multi-episode TV series (`>= 6` eps, start-year matched with TMDB), the gateway recovers Season 1 (`kitsu:13209`, `170` eps + `[Filler]` markers) and TMDB-air-date-verified sequel seasons (`kitsu:50024` exact `2026-10-03` Season 2 match, trimmed to `12` eps: `E1..E11` aired + `E12` TBA) from AniSync in `2204 ms` cold / `1 ms` warm, preserving canonical IDs (`tt7441658` / `tvdb:331753` / `tmdb:73223`), `w500` poster, `20` cast, and `4` trailers while failing closed on legitimate short OVAs.
@@ -49,5 +51,5 @@ Updated 13 December 2026.
 
 - Consolidated onto `main` only (merged `codex/metadata-stability` and `codex/metadata-regression-audit` branches deleted locally).
 - CI workflow at [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), `.dev.vars.example`, [`cloudflare.config.ts`](../cloudflare.config.ts), and Cloudflare Free deployment & binding instructions in [`README.md`](../README.md).
-- Hosted on Cloudflare Workers Free at `https://uni-metadata-sync.newkid.workers.dev/` (`GET /api/health` returning `version: "0.5.5"`, `setupReady: true`).
+- Hosted on Cloudflare Workers Free at `https://uni-metadata-sync.newkid.workers.dev/` (`GET /api/health` returning `version: "0.6.0"` upon deploy, `setupReady: true`).
 - **Next checks:** Confirm Cloudflare Workers deploy promotes the latest `main` commit (`src/anime-recovery.ts` OVA-hijack recovery + L2 `ann:v1` + non-midnight static SWR), inspect Worker CPU `p50`/`p95` telemetry under the 10 ms Free limit, and run the user-initiated live mobile phone (`5G+`) & Brave re-verification across *Black Clover* (`tt7441658` / `tvdb:331753` / `tmdb:73223` vs `kitsu:13209` + `kitsu:50024`), multi-SIM Airtel/Jio/Vi, and stock Stremio desktop when requested.

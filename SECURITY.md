@@ -4,7 +4,7 @@
 
 | Version / Branch | Security Support |
 |---|---|
-| `main` (`0.5.x`) | Active security fixes |
+| `main` (`0.6.x`) | Active security fixes |
 
 ## Security Model Overview
 

@@ -16,7 +16,7 @@
   <rect x="0" y="0" width="960" height="660" rx="16" fill="#f4f8f6"/>
   <rect x="16" y="16" width="928" height="628" rx="14" fill="#fbfdfb" stroke="#cbd9d3" stroke-width="1.5"/>
 
-  <text x="480" y="52" text-anchor="middle" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#17373a">UnifiedMeta Architecture &amp; Provider Ownership (v0.5.5)</text>
+  <text x="480" y="52" text-anchor="middle" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#17373a">UnifiedMeta Architecture &amp; Provider Ownership (v0.6.0)</text>
   <text x="480" y="74" text-anchor="middle" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="13" fill="#4b6461">Stateless Cloudflare Free Worker + Static Setup UI — Zero Database, Strict Client/Upstream Boundaries</text>
 
   <!-- Upstream Providers Row -->

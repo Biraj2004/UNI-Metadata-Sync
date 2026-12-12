@@ -49,7 +49,7 @@
             "url": "https://uni-metadata-sync.newkid.workers.dev/",
             "applicationCategory": "UtilitiesApplication",
             "operatingSystem": "Web, Windows, macOS, Linux, Android, iOS",
-            "softwareVersion": "0.5.5",
+            "softwareVersion": "0.6.0",
             "isAccessibleForFree": true,
             "license": "https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/LICENSE",
             "codeRepository": "https://github.com/Biraj2004/UNI-Metadata-Sync",
@@ -141,7 +141,7 @@
                 "name": "How does UnifiedMeta prevent slow 366-episode metadata stalls and stale midnight caches?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "UnifiedMeta raises metadata upstream timeouts to 12 seconds for cold multi-hundred episode payloads, coalesces concurrent catalog requests in isolate RAM with stale-while-revalidate background updates, never caches empty misses (private, no-store), and automatically invalidates cached schedules and search pages across UTC midnight and upcoming episode air times."
+                  "text": "UnifiedMeta aligns foreground deadlines (4.2s–8s) inside client cutoffs with 15s–18s waitUntil background completion, coalesces concurrent requests across L1 RAM and L2 Cloudflare PoP Edge Cache (up to 4 MB meta and ann:v1 annotations), normalizes oversized artwork to w500/w1280, never caches empty misses (private, no-store), and invalidates live schedules and ongoing shows across UTC midnight and upcoming episode air times."
                 }
               },
               {
@@ -599,7 +599,7 @@
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                Multi-hundred episode lookups like cold Bleach IMDb (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">366</code> episodes) previously stalled around 9–10 seconds, so UnifiedMeta uses a <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">12s</code> metadata timeout, coalesces duplicate in-flight requests, caches non-empty responses per tenant in bounded isolate SWR memory (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">ctx.waitUntil</code>), never caches empty search misses (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">private, no-store</code>), and busts cached schedules or ongoing shows across UTC midnight and upcoming episode air times.
+                Multi-hundred episode lookups like cold Bleach IMDb (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">366</code> episodes) previously timed out on cellular networks, so UnifiedMeta fits bounded foreground windows (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">5s</code> detail / <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">8s</code> discovery) inside client cutoffs while completing cold fetches via <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">ctx.waitUntil</code> (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">15–18s</code>), caches up to <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">4 MB</code> responses and <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">ann:v1</code> filler tags in L1 + L2 PoP Edge Cache, never caches empty misses (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">private, no-store</code>), and invalidates live schedules or ongoing shows across UTC midnight and upcoming episode air times.
               </div>
             </details>
 

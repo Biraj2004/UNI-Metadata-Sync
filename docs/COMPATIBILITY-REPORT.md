@@ -140,7 +140,7 @@ The Worker bundle grew from 32.00 kB to 32.85 kB gzip. No binding for durable st
 - Production returned `503` for the IMDb route during a Primary outage while the AniSync Kitsu route returned 12 episodes. A later mobile recheck confirmed that the configured Primary and Backup returned the same 12 native IDs and Season 1 numbering. Tests reproduce an outage, a stalled Primary followed by a retry, healthy Primary responses, and rejection of shortened, changed, or mismatched Backup results.
 - The Prison Break search cards loaded while poster transfers remained incomplete on a throttled physical browser. Prioritizing visible images in the browser did not complete the transfers in the test window. The external poster delivery remains open. The gateway continues to preserve existing artwork URLs and badges.
 
-## Mobile 5G+, External Brave & Black Clover OVA Recovery (13 December 2026)
+## `v0.6.0` — Mobile 5G+, External Brave & Black Clover OVA Recovery (13 December 2026)
 
 - **Physical Android (`10BG482050002XR`) on Airtel `5G+` (`MOBILE[NR]`, Wi-Fi disabled):**
   - **Nuvio Mobile `1.0.1` (using `UNI-Metadata-Sync` `32b23a0`):** Cold Home loaded `Continue Watching` + top 5 catalog rows matching Web top-to-bottom within `8s`; *Dalimb* rendered `2026 · 2h 3m · A · Priya Aven`; *One Piece* matched across `TVDB` & `Anime Series` (`IMDb 9.0 · TMDB 87 · Trakt 90 · MAL 8.7 · 1999- · 24m · S1 E1`); *I'm Dating a Dark Summoner* rendered `[Next Airing: Episode 11 releases in 18h]` and terminated cleanly at `S1 E11 UNAVAILABLE December 14, 2026` without future stub leaks.
