@@ -1,5 +1,9 @@
 <div align="center">
 
+  <a href="https://github.com/Biraj2004/UNI-Metadata-Sync">
+    <img src="assets/brand/unifiedmeta-symbol.svg" alt="UnifiedMeta logo" width="96" height="96" />
+  </a>
+
   <h1>UnifiedMeta</h1>
 
   <p>
@@ -108,10 +112,6 @@ UnifiedMeta never implements or stores watch progress/history, continue watching
 ---
 
 ## Brand & Visual Identity
-
-<p align="center">
-  <img src="assets/brand/brand-kit-board.png" alt="UnifiedMeta Brand Identity Board" width="880" />
-</p>
 
 - Vector brand masters, dark-surface cuts, black/white/mono variants, and the brand board live in [`assets/brand/`](assets/brand/).
 - Served web assets—header emblem, dark-tile `favicon.svg`/`favicon.ico`, PWA icons (`icon-192.png`, `icon-512.png`, `maskable-512.png`, `apple-touch-icon.png`), `site.webmanifest`, OpenGraph/Twitter social card (`og-image.png`), and the Stremio/Nuvio addon backdrop (`addon-background.png`)—live in [`public/`](public/) and are published on every generated addon `manifest.json`.
