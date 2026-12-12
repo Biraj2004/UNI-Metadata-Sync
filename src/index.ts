@@ -15,6 +15,7 @@ import type { EpisodeAnnotation, ObjectValue, Safe } from "./protocol.ts";
 import { maxInstallTokenLength, newInstall, normalizePrefs, openInstall, setupBodyLimit, setupKey } from "./install.ts";
 import type { InstallLinks, InstallPrefs } from "./install.ts";
 import { createMetaEnricher } from "./enrichment.ts";
+import { recoverHijackedAnimeSeriesMeta } from "./anime-recovery.ts";
 
 export interface GatewayEnv {
   INSTALL_TOKEN?: string;
@@ -1251,10 +1252,26 @@ export function createGateway(
     const rawCompatible = candidate &&
       (candidate.type === type || (type === "anime" && (candidate.type === "series" || candidate.type === "movie")));
     if (!candidate || !rawCompatible || !matchesRequestedId(candidate, id)) throw new UpstreamError("invalid_payload");
-    let enriched = candidate;
+    let prepared = candidate;
+    if (type === "series" && !id.startsWith("kitsu:") && options.animeProvider && !signal.aborted) {
+      try {
+        const healed = await recoverHijackedAnimeSeriesMeta(prepared, id, {
+          fetchUpstream,
+          animeProvider: options.animeProvider,
+          tmdbApiKey: enrichmentKeys.tmdbApiKey,
+          readUpstream,
+          resourceUrl,
+          signal,
+        });
+        if (healed) prepared = healed;
+      } catch {
+        // Fail closed: preserve Primary response if anime series recovery fails.
+      }
+    }
+    let enriched = prepared;
     try {
       if (prewarm) await awaitWithin(prewarm, signal);
-      if (!signal.aborted) enriched = await awaitWithin(enrichMeta(candidate, enrichmentKeys, signal), signal);
+      if (!signal.aborted) enriched = await awaitWithin(enrichMeta(prepared, enrichmentKeys, signal), signal);
     } catch (error) {
       diagnostic({ provider: provider.name, resource: "meta", reason: error instanceof UpstreamError ? error.reason : "unavailable" });
     }

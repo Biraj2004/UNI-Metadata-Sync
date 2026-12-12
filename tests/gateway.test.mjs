@@ -2635,3 +2635,176 @@ test("transient enrichment failures do not poison negative cache and L2 shares a
     else globalThis.caches = prevCaches;
   }
 });
+
+test("hijacked 1-episode OVA anime series recovers verified Season 1 and Season 2 from AniSync while failing closed on ambiguous series", async () => {
+  const testEnv = { ...env, TMDB_API_KEY: "fixture-tmdb" };
+  let ambiguousRequested = false;
+
+  const gateway = createGateway(async (url) => {
+    const u = new URL(String(url));
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) {
+      return Response.json(aio);
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) {
+      return Response.json(ani);
+    }
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/series/tt7441658.json")) {
+      return Response.json({
+        meta: {
+          id: "tt7441658",
+          type: "series",
+          name: "Black Clover: Jump Festa 2016 Special",
+          releaseInfo: "2016",
+          status: "finished",
+          poster: "https://s4.anilist.co/file/ova-poster.png",
+          background: "https://assets.fanart.tv/fanart/black-clover-bg.jpg",
+          logo: "https://artworks.thetvdb.com/banners/v4/series/331753/clearlogo/logo.png",
+          imdbRating: "8.3",
+          imdb_id: "tt7441658",
+          _tvdbId: "331753",
+          _tmdbId: "73223",
+          _kitsuId: "12625",
+          videos: [{ id: "kitsu:12625:1", title: "Episode 1", season: 1, episode: 1 }],
+        },
+      });
+    }
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/series/tt9999999.json")) {
+      ambiguousRequested = true;
+      return Response.json({
+        meta: {
+          id: "tt9999999",
+          type: "series",
+          name: "Legit Short OVA",
+          releaseInfo: "2020",
+          imdb_id: "tt9999999",
+          _tvdbId: "888888",
+          videos: [{ id: "kitsu:77777:1", title: "Episode 1", season: 1, episode: 1 }],
+        },
+      });
+    }
+    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/anime/12625") {
+      return Response.json({
+        data: { id: "12625", attributes: { subtype: "special", episodeCount: 1, startDate: "2016-11-27" } },
+        included: [{ type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "33950" } }],
+      });
+    }
+    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/anime/77777") {
+      return Response.json({
+        data: { id: "77777", attributes: { subtype: "OVA", episodeCount: 1, startDate: "2020-01-01" } },
+        included: [{ type: "mappings", attributes: { externalSite: "thetvdb", externalId: "888888/1" } }],
+      });
+    }
+    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/mappings") {
+      const extId = u.searchParams.get("filter[externalId]");
+      if (extId === "331753/1") {
+        return Response.json({
+          data: [{ id: "m1", type: "mappings" }],
+          included: [{ type: "anime", id: "13209", attributes: { subtype: "TV", episodeCount: 170, startDate: "2017-10-03" } }],
+        });
+      }
+      return Response.json({ data: [], included: [] });
+    }
+    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/anime/13209") {
+      return Response.json({
+        data: { id: "13209", attributes: { subtype: "TV", episodeCount: 170, startDate: "2017-10-03" } },
+        included: [
+          { type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "34572" } },
+          { type: "mappings", attributes: { externalSite: "anilist/anime", externalId: "97940" } },
+        ],
+      });
+    }
+    if (u.hostname === "api.themoviedb.org" && u.pathname === "/3/tv/73223") {
+      return Response.json({
+        id: 73223,
+        name: "Black Clover",
+        overview: "Asta and Yuno strive to become the Wizard King.",
+        poster_path: "/tv-poster.jpg",
+        first_air_date: "2017-10-03",
+        status: "Returning Series",
+        in_production: true,
+        episode_run_time: [24],
+        external_ids: { imdb_id: "tt7441658", tvdb_id: 331753 },
+        seasons: [
+          { season_number: 1, air_date: "2017-10-03", episode_count: 170 },
+          { season_number: 2, air_date: "2026-10-03", episode_count: 26 },
+        ],
+        credits: { cast: [{ id: 1, name: "Gakuto Kajiwara", character: "Asta" }], crew: [] },
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A13209.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:13209",
+          type: "series",
+          name: "Black Clover",
+          releaseInfo: "2017-2021",
+          description: "Asta and Yuno strive to become the Wizard King.",
+          poster: "https://media.kitsu.app/anime/poster_images/13209/original.png",
+          videos: [
+            { id: "kitsu:13209:1", title: "Asta and Yuno", episode: 1, season: 1, released: "2017-10-03T00:00:00Z" },
+            { id: "kitsu:13209:2", title: "Ep 2", episode: 2, season: 1, released: "2017-10-10T00:00:00Z" },
+            { id: "kitsu:13209:3", title: "[Filler] Royal Capital", episode: 3, season: 1, released: "2017-10-17T00:00:00Z" },
+            { id: "kitsu:13209:4", title: "Ep 4", episode: 4, season: 1, released: "2017-10-24T00:00:00Z" },
+            { id: "kitsu:13209:5", title: "Ep 5", episode: 5, season: 1, released: "2017-10-31T00:00:00Z" },
+            { id: "kitsu:13209:6", title: "Ep 6", episode: 6, season: 1, released: "2017-11-07T00:00:00Z" },
+          ],
+        },
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.includes("/catalog/anime/anisync_search/")) {
+      return Response.json({
+        metas: [
+          { id: "kitsu:13209", type: "anime", name: "Black Clover", releaseInfo: "2017" },
+          { id: "kitsu:50024", type: "anime", name: "Black Clover Season 2", releaseInfo: "2026-" },
+        ],
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A50024.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:50024",
+          type: "series",
+          name: "Black Clover Season 2",
+          releaseInfo: "2026-",
+          videos: [
+            { id: "kitsu:50024:1", title: "The Battle Begins", episode: 1, season: 1, released: "2026-10-03T00:00:00Z" },
+            { id: "kitsu:50024:2", title: "Partner", episode: 2, season: 1, released: "2026-10-10T00:00:00Z" },
+            { id: "kitsu:50024:3", title: "The King of the Devils", episode: 3, season: 1, released: "2099-01-01T00:00:00Z" },
+            { id: "kitsu:50024:4", title: "Episode 4", episode: 4, season: 1, released: null },
+            { id: "kitsu:50024:5", title: "Episode 5", episode: 5, season: 1, released: null },
+          ],
+        },
+      });
+    }
+    return Response.json({}, { status: 404 });
+  }, () => undefined, () => Date.parse("2026-12-13T00:00:00Z"));
+
+  const res = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt7441658.json`), testEnv);
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.id, "tt7441658");
+  assert.equal(meta.name, "Black Clover");
+  assert.equal(meta.releaseInfo, "2017-");
+  assert.equal(meta.status, "Returning Series");
+  assert.equal(meta.poster, "https://image.tmdb.org/t/p/w500/tv-poster.jpg");
+  assert.equal(meta.ids.kitsu, 13209);
+  assert.equal(meta.ids.mal, 34572);
+  assert.equal(meta.videos.length, 9);
+  assert.deepEqual(
+    meta.videos.filter((v) => v.season === 1).map((v) => v.id),
+    ["kitsu:13209:1", "kitsu:13209:2", "kitsu:13209:3", "kitsu:13209:4", "kitsu:13209:5", "kitsu:13209:6"],
+  );
+  assert.equal(meta.videos[2].title, "[Filler] Royal Capital");
+  assert.deepEqual(
+    meta.videos.filter((v) => v.season === 2).map((v) => `${v.episode}:${v.id}`),
+    ["1:kitsu:50024:1", "2:kitsu:50024:2", "3:kitsu:50024:3"],
+  );
+
+  // Ambiguous short OVA that legitimately maps to its TVDB ID must remain untouched.
+  const legitRes = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt9999999.json`), testEnv);
+  assert.equal(ambiguousRequested, true);
+  assert.equal(legitRes.status, 200);
+  const legitBody = await legitRes.json();
+  assert.equal(legitBody.meta.name, "Legit Short OVA");
+  assert.equal(legitBody.meta.videos.length, 1);
+});
