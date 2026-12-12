@@ -2,6 +2,12 @@
 
 Updated 12 December 2026.
 
+## Cellular stability candidate
+
+- Branch `codex/cellular-stability` starts at `56b1833`. Gateway commit `a8e66a8` passed all 76 tests, typecheck, lint, build and dry run. Keep `main` untouched. The feature branch push is pending authorization for its automatic Cloudflare Preview. The Preview Base was empty at the time of review, so a preview would need its own settings for live addon testing.
+- Tested fixes include one Backup attempt per catalog refresh, Primary authority after a hedge, retained in-flight refreshes, preservation of large last-known-good metadata during sparse refreshes, and a 24-hour emergency reuse ceiling. Titles, playback IDs and legitimate dated anime announcements remain intact. Alias claims and manifest values are checked before publication.
+- The physical Airtel 5G run exercised the existing deployed build. Candidate carrier and production CPU gates remain pending. The [compatibility report](COMPATIBILITY-REPORT.md#cellular-stability-candidate--12-december-2026) records browser image delays and remaining acceptance work.
+
 ## Metadata and mobile network regression audit
 
 - Baseline `67e1f02` was on `origin/main` and contained the catalog recovery work. `v0.5.5` (`codex/metadata-stability`, fast-forwarded to `main`) adds L2 Cloudflare PoP caching (`caches.default`, SHA-256 tenant keys), single-pass `bodyJson` serialization, LKG stale survival on upstream outages, `2 MB` catalog limits (`Trending Global`, `Netflix Series`), `tvdbc:` / `calendar-videos` support, non-aborting Backup catalog hedging (`8s` discovery / `4.5s` search + `15s` `waitUntil`), decoupled `getCapabilities` / SWR signals, sparse undated search-stub protection (`Waktu Maghrib`), incomplete movie recovery, `prewarm` + `/3/find` TMDB enrichment fixes, setup UI server-error badge synchronization (`src/setup-page.ts`), and exact `kitsu:<id>:<ep>` `[Filler]`/`[Mixed]`/`[Recap]` cross-route reconciliation across `IMDb` and `Kitsu` anime routes. [Architecture](ARCHITECTURE.md#decisions)

@@ -48,6 +48,10 @@ Implemented one strict TypeScript Cloudflare Worker (`src/index.ts`, `src/protoc
 - **Catalog completeness & UI polish:** Raised `responseLimits.catalog` to `2 MB` (`Trending Global`, `Netflix Series`), added `tvdbc:` collection and `calendar-videos` `metasDetailed` support, preserved AniSync discovery/search rows past 150+ AIOMetadata catalogs, and synchronized Setup UI status badges cleanly when server validation rejects HTTPS SSRF inputs (`src/setup-page.ts`).
 - **Verification on `main` (`d636ccb`):** Passed `npm run typecheck`, `npm run lint` (`0` warnings/errors), `npm test` (`67/67`), `npm run test:live` (`37/37` meta, `9/9` anime cross-route parity, `12/12` catalogs, `/api/setup` `201`), `48/48` manifest non-search catalog completeness (`HTTP 200`, `40 ms` warm `p50`), Chrome CDP (`Mobile 5G`, `Slow 4G`, `Slow 3G`, `Offline -> Online`) in `NuvioWebEnhanced`, `npm run build` (`123.45 kB` / `30.74 kB` gzip), and `npx cf deploy --prebuilt --dry-run`.
 
+## Cellular stability release gates
+
+The candidate adds operator-only timing, cache-first quality checks, bounded recovery, provider authority during hedges, and targeted metadata and privacy validation. It adds no paid service or binding for persistent storage. Test regional revision equality, admission and fail-open behavior before enabling Durable Objects. Changes to freshness intervals, validators for conditional responses, and artwork fallback need comparative evidence before rollout. Production promotion requires configured isolated endpoints, candidate Android and mobile-web acceptance, and Free Worker CPU evidence. See [current evidence](COMPATIBILITY-REPORT.md#cellular-stability-candidate--12-december-2026).
+
 ## Out of scope across all phases
 
 Watch progress/history/continue watching, tracker OAuth/sync/write-back, playback, stream aggregation, custom poster rendering, paid infrastructure, and standalone metadata databases.

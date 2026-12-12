@@ -30,6 +30,12 @@ The Worker and Tailwind v4 setup website listen on [127.0.0.1:8787](http://127.0
 2. Verify `/dashboard?localTesting=true` renders catalogs strictly top-to-bottom and cards strictly left-to-right, and test movies (`The Prestige`, `Inception` via `tt1375666` & `tmdb:27205`, `Waktu Maghrib` `tt25872924`), regular TV (`The Sopranos`, `Bloodhounds`, `Breaking Bad`, `Money Heist`), native anime across both Series & Anime search (`Bleach` `tt0434665`/`kitsu:244` with `204` filler/mixed tags, `Death Note` `tt0877057`/`kitsu:1376`, `One Piece` `tt0388629`/`kitsu:12`, `Tomodachi Game` `tt15830678`/`kitsu:45401`, `TYBW` cours, `Mugen Train` movie vs. TV recut), and custom discovery/watchlist rows.
 3. For Stremio Desktop or Web (`stremio://` button works on HTTPS deployments), test in an isolated profile or disable existing addons temporarily rather than deleting them so rollback takes one click.
 
+### Cellular stability checks
+
+- Confirm Android's active default network is `CELLULAR` with `adb shell dumpsys connectivity`. Use the phone's physical browser for carrier ingress. ADB reverse exercises localhost functionality only. The testing computer's default route is independent of the phone's.
+- `GATEWAY_TIMING=1` enables `Server-Timing` for authenticated operator-token metadata and catalog requests. The header shows route category, observed duration and cache state. Leave it off by default. It contains neither request values nor CPU measurements. Keep Worker invocation logging disabled.
+- Use an isolated browser tab for slow-link controls. Record catalog JSON status separately from image download completion, decode and visible rendering. Restore tab throttling after each run. Test the isolated candidate on cellular before promoting it. Keep existing client installations intact.
+
 ## Metadata regression replay
 
 1. Start UnifiedMeta with `npm run dev`. Start the Nuvio Web reference checkout or an isolated copy with `node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 3104` from that client directory. In a separate browser profile, select **Launch as Guest**, open `/settings?localTesting=true`, select **Addons**, and install the local manifest. Keep the bearer URL out of screenshots and shared exports.
