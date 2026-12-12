@@ -59,12 +59,20 @@ const messages: Record<string, string> = {
   token_too_large: "Your three manifest URLs exceeded the encrypted URL length limit.",
 };
 
+const badgeClassBase = "min-w-0 max-w-full sm:max-w-[56%] truncate text-left sm:text-right font-mono text-[11px] leading-4 min-h-[1rem]";
+
 function fieldError(field: Field, message: string) {
   const index = fields.indexOf(field);
   const error = document.querySelector<HTMLElement>(`#${field}-error`)!;
   error.textContent = message;
   error.hidden = !message;
   inputs[index].setAttribute("aria-invalid", String(Boolean(message)));
+  if (message) {
+    const badge = badges[index];
+    badge.textContent = field === "backup" && message === messages.duplicate_backup ? "Same as Primary" : "Invalid link";
+    badge.title = badge.textContent;
+    badge.className = `${badgeClassBase} font-semibold text-danger`;
+  }
 }
 
 function canonicalLink(value: string) {
@@ -75,7 +83,7 @@ function canonicalLink(value: string) {
 }
 
 function updateFieldBadges() {
-  const baseBadge = "min-w-0 max-w-full sm:max-w-[56%] truncate text-left sm:text-right font-mono text-[11px] leading-4 min-h-[1rem]";
+  const baseBadge = badgeClassBase;
   const canonicals = inputs.map((input) => canonicalLink(input.value));
   for (const [index, field] of fields.entries()) {
     const raw = inputs[index].value.trim();
