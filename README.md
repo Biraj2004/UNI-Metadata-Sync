@@ -1,9 +1,5 @@
 <div align="center">
 
-  <a href="https://github.com/Biraj2004/UNI-Metadata-Sync">
-    <img src="assets/brand/unifiedmeta-symbol.svg" alt="UnifiedMeta logo" width="96" height="96" />
-  </a>
-
   <h1>UnifiedMeta</h1>
 
   <p>
@@ -208,7 +204,7 @@ UnifiedMeta runs on one Cloudflare Workers Free deployment using Static Assets, 
 ### Engineering & Architecture Documentation
 
 - [Architecture & Contracts](docs/ARCHITECTURE.md)
-- [Implementation Plan (Phases 0–5)](docs/IMPLEMENTATION-PLAN.md)
+- [Implementation Plan (Phases 0–6)](docs/IMPLEMENTATION-PLAN.md)
 - [Phase 0 Research](docs/RESEARCH.md)
 - [Compatibility Report](docs/COMPATIBILITY-REPORT.md)
 - [Local Testing Guide](docs/LOCAL-TESTING.md)

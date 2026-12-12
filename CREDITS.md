@@ -28,7 +28,7 @@ UnifiedMeta avoids bundling external bulk mapping databases into the runtime Wor
 - [Fribb/anime-lists](https://github.com/Fribb/anime-lists)
 - [Anime-Lists/anime-lists](https://github.com/Anime-Lists/anime-lists)
 - [manami-project/anime-offline-database](https://github.com/manami-project/anime-offline-database) — ODbL 1.0 / DbCL 1.0
-- [AniZip API](https://api.ani.zip)
+- [AniZip](https://github.com/AniZip)
 
 ## Platform, Build & UI Stack
 

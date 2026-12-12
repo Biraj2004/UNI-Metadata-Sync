@@ -25,7 +25,7 @@ UnifiedMeta treats upstream configured manifest links as sensitive bearer creden
 
 Please report security issues responsibly—**do not open a public GitHub issue with live exploit details, secret tokens, or real private manifest URLs.**
 
-- **Preferred:** Open a private report via [GitHub Security Advisories](https://github.com/Biraj2004/UNI-Metadata-Sync/security/advisories/new).
+- **Preferred:** Open a private report via [GitHub Security Advisories](https://github.com/Biraj2004/UNI-Metadata-Sync/security/advisories).
 - **Direct contact:** Email **Biraj Sarkar** at `birajsarkar67@gmail.com` with subject `[UnifiedMeta Security]`.
 
 Please include affected files/routes, reproduction steps using synthetic `.example` URLs only, and potential impact. Maintainer target acknowledgement is within 72 hours.
