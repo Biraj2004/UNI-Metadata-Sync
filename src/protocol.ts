@@ -157,27 +157,30 @@ export function episodeReleaseMs(video: ObjectValue): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
-// Trim trailing generic/far-future unannounced episode stubs (e.g. One Piece 1182..1410,
-// Detective Conan 1225..1585) while keeping all aired episodes, near-term announced episodes,
-// and one immediate upcoming/TBA slot.
+// Trim ongoing anime trailing unreleased entries down to total released episodes + 1 upcoming/TBA slot
+// (preserving completed seasons/shows that lack trailing unannounced placeholders).
 export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.now()): ObjectValue[] {
-  if (videos.length < 25) return videos;
+  if (videos.length < 3) return videos;
   const airedCutoff = nowMs + 24 * 3600_000;
-  const genericDateCutoff = nowMs + 7 * 24 * 3600_000;
+  const recentAnchorMs = nowMs - 365 * 24 * 3600_000;
 
   let realPrefixCount = 0;
-  for (const video of videos) {
+  let lastAiredIndex = -1;
+  for (let i = 0; i < videos.length; i++) {
+    const video = videos[i];
     const title = typeof video.title === "string" ? video.title : video.name;
     const ms = episodeReleaseMs(video);
     const hasOverview = (typeof video.overview === "string" && video.overview.trim().length > 0) ||
       (typeof video.description === "string" && video.description.trim().length > 0);
+    if (ms !== undefined && ms <= airedCutoff) lastAiredIndex = i;
     if ((ms !== undefined && ms <= airedCutoff) || !isPlaceholderTitle(title) || hasOverview) {
       realPrefixCount++;
     }
   }
-  if (realPrefixCount < 10) return videos;
+  if (realPrefixCount < 1) return videos;
 
   let lastAnchor = videos.length - 1;
+  let tailHasFutureDate = false;
   while (lastAnchor >= 0) {
     const v = videos[lastAnchor];
     const title = typeof v.title === "string" ? v.title : v.name;
@@ -185,14 +188,23 @@ export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.
     const hasOverview = (typeof v.overview === "string" && v.overview.trim().length > 0) ||
       (typeof v.description === "string" && v.description.trim().length > 0);
     const generic = isPlaceholderTitle(title);
-    const tailPlaceholder = generic && !hasOverview && (ms === undefined || ms > genericDateCutoff);
+    const tailPlaceholder = generic && !hasOverview && (ms === undefined || ms > airedCutoff);
     if (!tailPlaceholder) break;
+    if (ms !== undefined && ms > airedCutoff) tailHasFutureDate = true;
     lastAnchor--;
   }
 
   const tailCount = (videos.length - 1) - lastAnchor;
-  if (lastAnchor < 9 || tailCount < 5) return videos;
-  return videos.slice(0, Math.min(videos.length, lastAnchor + 2));
+  if (lastAnchor < 0 || tailCount < 2) return videos;
+  if (lastAiredIndex < 0 && realPrefixCount < 2) return videos;
+  const anchorMs = episodeReleaseMs(videos[lastAnchor]);
+  const lastAiredMs = lastAiredIndex >= 0 ? episodeReleaseMs(videos[lastAiredIndex]) : undefined;
+  const effectiveMs = lastAiredMs ?? anchorMs;
+  const isOngoingTail = tailHasFutureDate || tailCount >= 5 || (effectiveMs !== undefined && effectiveMs >= recentAnchorMs);
+  if (!isOngoingTail) return videos;
+
+  const anchor = lastAiredIndex >= 0 ? lastAiredIndex : lastAnchor;
+  return videos.slice(0, Math.min(videos.length, anchor + 2));
 }
 
 function number(value: unknown): value is number {

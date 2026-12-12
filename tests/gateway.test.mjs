@@ -1137,9 +1137,9 @@ test("deduplicates AIOMetadata catalogs, keeps AIOMetadata before AniSync, and r
   assert.equal(search.metas[0].id, "tt0388629");
 });
 
-test("trims unannounced far-future anime placeholder episodes while keeping aired, announced, and next TBA preview", async () => {
+test("trims unannounced far-future anime placeholder episodes to total released plus 1 upcoming/TBA slot", async () => {
   const day = 24 * 3600_000;
-  let nowMs = Date.parse("2026-12-07T12:00:00Z");
+  const nowMs = Date.parse("2026-12-12T10:00:00Z");
   const realVideos = Array.from({ length: 20 }, (_, i) => ({
     id: `kitsu:210:${i + 1}`,
     season: 1,
@@ -1147,22 +1147,31 @@ test("trims unannounced far-future anime placeholder episodes while keeping aire
     title: `Case ${i + 1}`,
     released: new Date(nowMs - (25 - i) * day).toISOString(),
   }));
-  // Announced next episode in 5 days + generic unannounced placeholders beyond
-  const upcomingAnnounced = {
-    id: "kitsu:210:21",
-    season: 1,
-    episode: 21,
-    title: "Murder on Misohito Island",
-    released: new Date(nowMs + 5 * day).toISOString(),
-  };
+  // Multiple future episodes (21 & 22 named/announced) + generic unannounced placeholders beyond
+  const upcomingAnnounced = [
+    {
+      id: "kitsu:210:21",
+      season: 1,
+      episode: 21,
+      title: "Murder on Misohito Island",
+      released: new Date(nowMs + 7 * day).toISOString(),
+    },
+    {
+      id: "kitsu:210:22",
+      season: 1,
+      episode: 22,
+      title: "Part Three - Resolution",
+      released: new Date(nowMs + 14 * day).toISOString(),
+    },
+  ];
   const futurePlaceholders = Array.from({ length: 30 }, (_, i) => ({
-    id: `kitsu:210:${22 + i}`,
+    id: `kitsu:210:${23 + i}`,
     season: 1,
-    episode: 22 + i,
-    title: `Episode ${22 + i}`,
-    released: i < 3 ? new Date(nowMs + (12 + i * 7) * day).toISOString() : null,
+    episode: 23 + i,
+    title: `Episode ${23 + i}`,
+    released: null,
   }));
-  const fullVideos = [...realVideos, upcomingAnnounced, ...futurePlaceholders];
+  const fullVideos = [...realVideos, ...upcomingAnnounced, ...futurePlaceholders];
 
   const h = createGateway((url) => Promise.resolve(Response.json(
     url.pathname.endsWith("/manifest.json")
@@ -1174,10 +1183,44 @@ test("trims unannounced far-future anime placeholder episodes while keeping aire
   assert.equal(res.status, 200);
   assert.match(res.headers.get("cache-control") ?? "", /^private, max-age=\d+, stale-while-revalidate=\d+$/);
   const { meta } = await res.json();
-  // Keeps 20 aired + 1 announced + 1 immediate TBA slot = 22 (trimmed 29 unannounced stubs)
-  assert.equal(meta.videos.length, 22);
-  assert.equal(meta.videos.at(-2).id, "kitsu:210:21");
-  assert.equal(meta.videos.at(-1).id, "kitsu:210:22");
+  // Keeps exactly 20 aired + 1 next upcoming/TBA slot = 21 (blocks leaking 22 & 23..52)
+  assert.equal(meta.videos.length, 21);
+  assert.equal(meta.videos.at(-2).id, "kitsu:210:20");
+  assert.equal(meta.videos.at(-1).id, "kitsu:210:21");
+});
+
+test("trims short-cour (<25 ep) ongoing anime placeholders to total released + 1 TBA", async () => {
+  const day = 24 * 3600_000;
+  const nowMs = Date.parse("2026-12-12T10:00:00Z");
+  const videos = [
+    ...Array.from({ length: 10 }, (_, i) => ({
+      id: `kitsu:50990:${i + 1}`,
+      season: 1,
+      episode: i + 1,
+      title: `Released Ep ${i + 1}`,
+      overview: "Real aired episode.",
+      released: new Date(nowMs - (10 - i) * 7 * day).toISOString(),
+    })),
+    ...Array.from({ length: 13 }, (_, i) => ({
+      id: `kitsu:50990:${11 + i}`,
+      season: 1,
+      episode: 11 + i,
+      title: `Episode ${11 + i}`,
+      released: i < 2 ? new Date(nowMs + (2 + i * 7) * day).toISOString() : null,
+    })),
+  ];
+
+  const h = createGateway((url) => Promise.resolve(Response.json(
+    url.pathname.endsWith("/manifest.json")
+      ? (url.hostname === "ani.example" ? ani : aio)
+      : { meta: { id: "kitsu:50990", type: "series", name: "I'm Dating a Dark Summoner", status: "current", videos } },
+  )), () => undefined, () => nowMs);
+
+  const res = await h.fetch(new Request(`http://localhost:8787/${key}/meta/anime/kitsu%3A50990.json`), env);
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.videos.length, 11);
+  assert.equal(meta.videos.at(-1).id, "kitsu:50990:11");
 });
 
 test("never caches empty pre-midnight search misses and refreshes across UTC midnight rollover with SWR waitUntil", async () => {
