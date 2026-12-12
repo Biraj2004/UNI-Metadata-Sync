@@ -12,10 +12,10 @@ Last updated: 7 December 2026
 
 ## 2. How Setup Links (`u2.`) Work
 
-1. **Validation (`POST /api/inspect` / `POST /api/setup`):** When you submit your pre-configured **Primary AIOMetadata**, **Backup AIOMetadata**, and **AniSync** links, the Worker transiently fetches those manifests in memory solely to verify their structure and supported capabilities. Nothing is written to disk or persisted after the HTTP response completes.
+1. **Validation (`POST /api/inspect` / `POST /api/setup`):** When you submit your pre-configured **Primary AIOMetadata**, **Backup AIOMetadata**, and **AniSync** links, the Worker fetches those manifests in memory to verify their structure and supported capabilities. The setup routes do not persist the submitted URLs.
 2. **Encrypted Sealing (`POST /api/setup`):** When you generate an install URL, UnifiedMeta compresses your optional watchlist setting and seals your three upstream manifest links inside the URL path itself (`/u2.<sealed>/manifest.json`) using **HKDF-SHA-256** key derivation and **AES-256-GCM** authenticated encryption keyed by the operator's server secret (`PUBLIC_SETUP_KEY`).
 3. **Ephemeral Gateway Processing:** On addon requests (`manifest.json`, `catalog`, `meta`), the Worker decrypts the token in isolate memory solely to route that request to your upstream manifests.
-4. **No Shared CDN Cache:** `/api/*`, `/manifest.json`, watchlists, empty misses, and errors always return `Cache-Control: private, no-store`. Non-watchlist discovery catalogs and non-empty metadata responses return client-scoped `Cache-Control: private, max-age=..., stale-while-revalidate=...` headers alongside an isolate-local, strictly tenant-scoped LRU+SWR cache (never stored in Cloudflare's shared CDN across users), with automatic invalidation across UTC midnight or upcoming episode air dates.
+4. **Tenant-scoped caching:** API and manifest responses, watchlists, empty misses, and errors use `Cache-Control: private, no-store`. Eligible non-empty metadata and catalog responses use private client caching and tenant-scoped internal caches. A local Worker isolate keeps a bounded in-memory cache. The Cloudflare Cache API can keep eligible data in the serving data center for up to 24 hours, subject to eviction and shorter freshness, date, and release rules. Cache keys use digests instead of raw installation or upstream URLs. Watchlist payloads are excluded from both caches.
 
 ## 3. Artwork & Payload Sanitization
 
@@ -24,10 +24,11 @@ Last updated: 7 December 2026
 
 ## 4. Third-Party Upstream Services
 
-UnifiedMeta forwards catalog and metadata queries only to the **upstream AIOMetadata and AniSync servers whose manifest links you supplied**:
+UnifiedMeta forwards catalog and metadata queries to the **upstream AIOMetadata and AniSync servers whose manifest links you supplied**:
 
 - Your upstream manifest hosts receive the discovery, search, and metadata route requests needed to answer your client.
 - If you explicitly opt in to forwarding upstream AniSync watchlists during setup, those catalogs are requested from the AniSync instance you configured.
+- Where configured, enrichment can send title identifiers to Kitsu, TMDB, and MDBList to verify identity and fill metadata fields. Client artwork requests go to the image hosts named in the response.
 - The privacy policies, retention practices, and logging behaviors of those upstream providers are governed strictly by their respective operators.
 
 ## 5. Revocation & Key Control

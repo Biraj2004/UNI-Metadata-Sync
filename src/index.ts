@@ -18,6 +18,7 @@ import { createMetaEnricher } from "./enrichment.ts";
 
 export interface GatewayEnv {
   INSTALL_TOKEN?: string;
+  GATEWAY_TIMING?: string;
   AIOMETADATA_MANIFEST_URL?: string;
   AIOMETADATA_BACKUP_MANIFEST_URL?: string;
   ANISYNC_MANIFEST_URL?: string;
@@ -296,7 +297,7 @@ function supportsMeta(model: Capabilities, type: string, id: string) {
 
 function catalogEntry(value: unknown, provider: Provider, safe: Safe): Catalog | undefined {
   const row = object(value);
-  if (!row || typeof row.id !== "string" || typeof row.type !== "string" ||
+  if (!row || !text(row.id, safe) || typeof row.type !== "string" ||
       !text(row.name, safe) || !row.name.trim() || row.id.length > 120) return;
 
   let isWatchlist = false;
@@ -396,7 +397,7 @@ function capabilities(payload: ObjectValue, provider: Provider, safe: Safe): Cap
   return {
     catalogs: Array.from(catalogs.values()),
     meta,
-    ...(typeof payload.version === "string" && payload.version.length <= 24 && { version: payload.version }),
+    ...(text(payload.version, safe) && payload.version.length <= 24 && { version: payload.version }),
     ...(typeof payload.name === "string" && text(payload.name, safe) && payload.name.length <= 64 && { name: payload.name }),
   };
 }
@@ -628,6 +629,7 @@ interface DataCacheEntry {
   header: string;
   freshUntil: number;
   staleUntil: number;
+  emergencyUntil?: number;
   dayBucket: string;
   nextReleaseMs?: number;
   bytes: number;
@@ -650,6 +652,10 @@ async function edgeCacheRequest(key: string): Promise<Request> {
 
 function isEntryExpired(entry: { dayBucket: string; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
   return entry.dayBucket !== utcDayBucket(ts) || ts > entry.staleUntil || (entry.nextReleaseMs !== undefined && ts >= entry.nextReleaseMs);
+}
+
+function canServeEmergency(entry: DataCacheEntry, ts: number) {
+  return ts <= (entry.emergencyUntil ?? entry.freshUntil + 23 * 3600_000);
 }
 
 function isIncompleteMovie(meta: ObjectValue): boolean {
@@ -790,7 +796,7 @@ export function createGateway(
     const edge = edgeCache();
     if (edge && ctx) {
       ctx.waitUntil((async () => {
-        const req = await edgeCacheRequest(`cap:${key}`);
+        const req = await edgeCacheRequest(`cap:v2:${key}`);
         await edge.put(req, new Response(JSON.stringify(record), {
           headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
         }));
@@ -802,7 +808,7 @@ export function createGateway(
     const edge = edgeCache();
     if (!edge) return undefined;
     try {
-      const match = await edge.match(await edgeCacheRequest(`cap:${key}`));
+      const match = await edge.match(await edgeCacheRequest(`cap:v2:${key}`));
       if (!match) return undefined;
       const parsed = object(await match.json());
       if (!parsed || typeof parsed.freshUntil !== "number" || typeof parsed.expires !== "number") return undefined;
@@ -847,6 +853,7 @@ export function createGateway(
         header: entry.header,
         freshUntil: entry.freshUntil,
         staleUntil: entry.staleUntil,
+        emergencyUntil: entry.emergencyUntil,
         dayBucket: entry.dayBucket,
         ...(entry.nextReleaseMs !== undefined ? { nextReleaseMs: entry.nextReleaseMs } : {}),
       });
@@ -897,6 +904,7 @@ export function createGateway(
         header: meta.header,
         freshUntil: meta.freshUntil,
         staleUntil: meta.staleUntil,
+        emergencyUntil: typeof meta.emergencyUntil === "number" ? meta.emergencyUntil : undefined,
         dayBucket: meta.dayBucket,
         nextReleaseMs,
         bytes: bodyJson.length * 2,
@@ -911,22 +919,26 @@ export function createGateway(
     }
   }
 
-  async function readAnyDataCache(key: string, ts: number, allowEdge = true): Promise<{ hit?: DataCacheEntry; stale: boolean; expired: boolean }> {
+  async function readAnyDataCache(key: string, ts: number, allowEdge = true) {
     const l1 = readDataCache(key, ts);
-    if (l1.hit && !l1.expired) return l1;
+    if (l1.hit && !l1.expired) return { ...l1, layer: "l1" };
     if (allowEdge) {
       const l2 = await readEdgeData(key, ts);
-      if (l2.hit && !l2.expired) return l2;
-      if (!l1.hit && l2.hit) return l2;
+      if (l2.hit && (!l2.expired || !l1.hit)) return { ...l2, layer: "l2" };
     }
-    return l1;
+    return { ...l1, layer: l1.hit ? "l1" : "miss" };
   }
 
-  function coalesce<T>(flightKey: string, task: () => Promise<T>): Promise<T> {
+  function coalesce<T>(flightKey: string, task: (retain: (work: Promise<unknown>) => void) => Promise<T>): Promise<T> {
     const existing = inflight.get(flightKey) as Promise<T> | undefined;
     if (existing) return existing;
-    const promise = task().finally(() => {
+    let retained: Promise<unknown> | undefined;
+    const clear = () => {
       if (inflight.get(flightKey) === promise) inflight.delete(flightKey);
+    };
+    const promise = task((work) => { retained = work; }).finally(() => {
+      if (retained) void retained.then(clear, clear);
+      else clear();
     });
     inflight.set(flightKey, promise);
     return promise;
@@ -1256,15 +1268,17 @@ export function createGateway(
     data: { meta?: ObjectValue; cacheable?: boolean },
     failover = false,
     ctx?: ExecutionContext,
+    accepted?: DataCacheEntry,
   ): { header: string; bodyJson?: string } {
     if (!data.meta || !data.cacheable) return { header: "private, no-store" };
     const ts = now();
     const next = data.meta;
     const prevHit = readDataCache(cacheKey, ts);
+    const snapshot = prevHit.hit && !prevHit.expired ? prevHit.hit : accepted;
     let previous: ObjectValue | undefined;
-    if (prevHit.hit && !prevHit.expired) {
+    if (snapshot && !isEntryExpired(snapshot, ts)) {
       try {
-        previous = object(object(prevHit.hit.body ?? JSON.parse(prevHit.hit.bodyJson))?.meta);
+        previous = object(object(snapshot.body ?? JSON.parse(snapshot.bodyJson))?.meta);
       } catch {
         previous = undefined;
       }
@@ -1272,7 +1286,8 @@ export function createGateway(
     if (previous && (failover || previous.id !== next.id || previous.type !== next.type ||
         ["description", "poster", "background", "logo", "runtime", "imdbRating"].some((field) => previous[field] && !next[field]) ||
         ((previous.releaseInfo || previous.year) && !(next.releaseInfo || next.year)) ||
-        (Array.isArray(previous.videos) && previous.videos.length > 0 && (!Array.isArray(next.videos) || !next.videos.length)))) {
+        (Array.isArray(previous.videos) && previous.videos.length > 0 &&
+          (!Array.isArray(next.videos) || previous.videos.length > next.videos.length)))) {
       return { header: "private, no-store" };
     }
     const { dynamic, nextReleaseMs } = isDynamicMeta(data.meta, ts);
@@ -1288,6 +1303,7 @@ export function createGateway(
       header,
       freshUntil: ts + freshMs,
       staleUntil: ts + staleMs,
+      emergencyUntil: ts + 24 * 3600_000,
       dayBucket: utcDayBucket(ts),
       nextReleaseMs,
     }, ctx);
@@ -1316,6 +1332,7 @@ export function createGateway(
       header,
       freshUntil: ts + freshMs,
       staleUntil: ts + staleMs,
+      emergencyUntil: ts + 24 * 3600_000,
       dayBucket: utcDayBucket(ts),
     }, ctx);
     return { header, bodyJson };
@@ -1443,6 +1460,14 @@ export function createGateway(
         diagnostic({ provider: providerName, resource, reason: "configuration" });
         return finishHead(json(empty, 503), request.method);
       }
+      const timingStart = !install && env.GATEWAY_TIMING === "1" ? performance.now() : undefined;
+      function finishData(response: Response, lookup: Awaited<ReturnType<typeof readAnyDataCache>>, servedCache: boolean) {
+        if (timingStart !== undefined) {
+          const read = servedCache ? `${lookup.layer}-${lookup.expired ? "emergency" : lookup.stale ? "stale" : "fresh"}` : "upstream";
+          response.headers.set("server-timing", `gateway;dur=${Math.max(0, performance.now() - timingStart).toFixed(1)}, ${resource};desc="${read}"`);
+        }
+        return finishHead(response, request.method);
+      }
       if (resource === "meta") {
         const recoveryContext = providerName === "ani" ? ctx : undefined;
         const seriesBackgroundContext = providerName === "aio" && type === "series" ? ctx : undefined;
@@ -1450,6 +1475,7 @@ export function createGateway(
         const fallback = backup && providerName === "aio" && type === "movie" && (id.startsWith("tt") || id.startsWith("tmdb:"))
           ? backup : undefined;
         const metaCacheKey = `meta:${scope}:${providerName}:${type}:${id}`;
+        const cached = await readAnyDataCache(metaCacheKey, now(), true);
         const runMeta = async () => coalesce(metaCacheKey, async () => {
           const upstreamMs = recoveryContext ? animeUpstreamRefreshMs : seriesBackgroundContext ? aioUpstreamRefreshMs : foregroundTimeoutMs;
           const deadline = AbortSignal.timeout(upstreamMs);
@@ -1499,7 +1525,7 @@ export function createGateway(
                     // Keep valid Primary movie response if Backup recovery fails.
                   }
                 }
-                const saved = cacheMetaResult(metaCacheKey, { meta: finalMeta, cacheable: isCacheable }, false, ctx);
+                const saved = cacheMetaResult(metaCacheKey, { meta: finalMeta, cacheable: isCacheable }, false, ctx, cached.hit);
                 return { body: { meta: finalMeta }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
               }
               missed = true;
@@ -1515,7 +1541,7 @@ export function createGateway(
             try {
               const recovered = await fetchBackupMovie(deadline);
               if (recovered) {
-                const saved = cacheMetaResult(metaCacheKey, recovered, true, ctx);
+                const saved = cacheMetaResult(metaCacheKey, recovered, true, ctx, cached.hit);
                 return { body: { meta: recovered.meta }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
               }
             } catch (error) {
@@ -1532,10 +1558,9 @@ export function createGateway(
           };
         });
 
-        const cached = await readAnyDataCache(metaCacheKey, now(), true);
         if (cached.hit && !cached.expired) {
           if (cached.stale && ctx) ctx.waitUntil(runMeta().catch(() => undefined));
-          return finishHead(jsonCached(cached.hit.bodyJson, 200, { "cache-control": cached.hit.header }, request.method), request.method);
+          return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": cached.hit.header }, request.method), cached, true);
         }
         const pending = runMeta();
         backgroundContext?.waitUntil(pending.catch(() => undefined));
@@ -1549,16 +1574,16 @@ export function createGateway(
         } else {
           resolved = await pending;
         }
-        if (resolved.status >= 500 && cached.hit) {
-          return finishHead(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), request.method);
+        if (resolved.status >= 500 && cached.hit && canServeEmergency(cached.hit, now())) {
+          return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), cached, true);
         }
         const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
         if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
-        return finishHead(
+        return finishData(
           resolved.bodyJson
             ? jsonCached(resolved.bodyJson, resolved.status, extraHeaders, request.method)
             : json(resolved.body, resolved.status, extraHeaders),
-          request.method,
+          cached, false,
         );
       }
 
@@ -1578,7 +1603,9 @@ export function createGateway(
       const hedgeMs = isSearchCatalog ? aioSearchHedgeMs : primaryAttemptMs;
       type CatalogResult = { body: unknown; bodyJson?: string; status: number; header: string; retryAfter?: string };
       const catalogCacheKey = `cat:${scope}:${providerName}:${type}:${id}:${extra}`;
-      const runCatalog = async (): Promise<CatalogResult> => coalesce(catalogCacheKey, async (): Promise<CatalogResult> => {
+      const allowCatalogCache = !watchlistId.test(upstreamCatalogId);
+      const cached = await readAnyDataCache(catalogCacheKey, now(), allowCatalogCache);
+      const runCatalog = async (): Promise<CatalogResult> => coalesce(catalogCacheKey, async (retain): Promise<CatalogResult> => {
         const upstreamMs = recoveryContext ? (providerName === "ani" ? animeUpstreamRefreshMs : aioUpstreamRefreshMs) : waitMs;
         const deadline = AbortSignal.timeout(upstreamMs);
         const capSignal = canCatalogFailover ? AbortSignal.any([deadline, AbortSignal.timeout(hedgeMs)]) : deadline;
@@ -1629,6 +1656,7 @@ export function createGateway(
         let failure = new UpstreamError("unavailable", 503);
         const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
         const primaryRow = !skipPrimaryForCooldown && model ? findCatalog(model) : undefined;
+        let primaryFailed = false;
         const tryPrimary = async () => {
           if (!primaryRow) throw failure;
           try {
@@ -1638,13 +1666,14 @@ export function createGateway(
             const saved = cacheCatalogResult(catalogCacheKey, metas, primaryRow.upstreamId, parsedExtras, isWatchlist, false, ctx);
             return { body: { metas }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
           } catch (error) {
+            primaryFailed = true;
             if (error instanceof UpstreamError) failure = error;
             if (providerName === "aio") notePrimaryFailure(scope, error);
             diagnostic({ provider: providerName, resource, reason: failure.reason });
             throw failure;
           }
         };
-        const tryBackup = async () => {
+        const tryBackup = async (primaryWork?: Promise<CatalogResult>) => {
           if (!canCatalogFailover || !backup) throw failure;
           const standby = model ? await getCapabilities(backup, safe, scope, deadline) : activeModel;
           const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === type);
@@ -1652,8 +1681,19 @@ export function createGateway(
           try {
             const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline);
             const metas = filterAndRankCatalog(rawMetas, parsedExtras);
-            const saved = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false, true, ctx);
-            return { body: { metas }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
+            if (!metas.length) throw failure;
+            if ((!primaryWork || primaryFailed) && !(cached.hit && !cached.expired)) {
+              const saved = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false, true, ctx);
+              return { body: { metas }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
+            }
+            // A speculative backup can respond immediately, but only an actual Primary failure may publish it.
+            if (primaryWork && metas.length && !(cached.hit && !cached.expired)) {
+              const onPrimaryFailure = primaryWork.then(() => undefined, () => {
+                cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false, true, ctx);
+              });
+              ctx?.waitUntil(onPrimaryFailure);
+            }
+            return { body: { metas }, status: 200, header: "private, no-store" };
           } catch (error) {
             const backupFailure = error instanceof UpstreamError ? error : new UpstreamError("unavailable", 503);
             if (backupFailure.retryAfter && !failure.retryAfter) failure = backupFailure;
@@ -1664,15 +1704,15 @@ export function createGateway(
 
         if (primaryRow && canCatalogFailover && backup) {
           const primaryWork = tryPrimary();
+          retain(primaryWork);
           ctx?.waitUntil(primaryWork.catch(() => undefined));
           let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
           const backupTrigger = new Promise<CatalogResult>((resolve, reject) => {
             const launchBackup = () => {
-              if (hedgeTimer !== undefined) {
-                clearTimeout(hedgeTimer);
-                hedgeTimer = undefined;
-              }
-              tryBackup().then(resolve, reject);
+              if (hedgeTimer === undefined) return;
+              clearTimeout(hedgeTimer);
+              hedgeTimer = undefined;
+              tryBackup(primaryWork).then(resolve, reject);
             };
             hedgeTimer = setTimeout(launchBackup, hedgeMs);
             primaryWork.catch(() => launchBackup());
@@ -1708,34 +1748,32 @@ export function createGateway(
         };
       });
 
-      const allowCatalogCache = !watchlistId.test(upstreamCatalogId);
-      const cached = await readAnyDataCache(catalogCacheKey, now(), allowCatalogCache);
       if (cached.hit && !cached.expired) {
         if (cached.stale && ctx) ctx.waitUntil(runCatalog().catch(() => undefined));
-        return finishHead(jsonCached(cached.hit.bodyJson, 200, { "cache-control": cached.hit.header }, request.method), request.method);
+        return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": cached.hit.header }, request.method), cached, true);
       }
       const pending = runCatalog();
       recoveryContext?.waitUntil(pending.catch(() => undefined));
       try {
         const resolved = recoveryContext ? await awaitWithin(pending, AbortSignal.timeout(waitMs)) : await pending;
-        if (resolved.status >= 500 && cached.hit && allowCatalogCache) {
-          return finishHead(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), request.method);
+        if (resolved.status >= 500 && cached.hit && allowCatalogCache && canServeEmergency(cached.hit, now())) {
+          return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), cached, true);
         }
         const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
         if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
-        return finishHead(
+        return finishData(
           resolved.bodyJson
             ? jsonCached(resolved.bodyJson, resolved.status, extraHeaders, request.method)
             : json(resolved.body, resolved.status, extraHeaders),
-          request.method,
+          cached, false,
         );
       } catch (error) {
         if (error instanceof UpstreamError && error.reason === "timeout") {
-          if (cached.hit && allowCatalogCache) {
-            return finishHead(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), request.method);
+          if (cached.hit && allowCatalogCache && canServeEmergency(cached.hit, now())) {
+            return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), cached, true);
           }
           diagnostic({ provider: providerName, resource, reason: error.reason });
-          return finishHead(json(empty, 503, { "retry-after": "1" }), request.method);
+          return finishData(json(empty, 503, { "retry-after": "1" }), cached, false);
         }
         throw error;
       }

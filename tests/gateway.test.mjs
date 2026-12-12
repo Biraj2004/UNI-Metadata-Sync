@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGateway } from "../src/index.ts";
+import { applyKitsuAnnotations, titleEntry } from "../src/protocol.ts";
 
 const key = "f".repeat(64);
 const profile = "fixture-profile";
@@ -76,6 +77,19 @@ test("serves warm metadata without refreshing an expired capabilities entry", as
   assert.equal(cached.status, 200);
   assert.deepEqual((await cached.json()).meta.videos, imdb.videos);
   assert.equal(h.calls.length, count);
+});
+
+test("opt-in authenticated timing exposes only the route category, duration and cache state", async () => {
+  const mock = (url) => url.pathname.includes("/meta/") ? { meta: imdb } : undefined;
+  const path = `/${key}/meta/series/${imdb.id}.json`;
+  assert.equal((await harness(mock).request(path)).headers.has("server-timing"), false);
+  const h = harness(mock, { GATEWAY_TIMING: "1" });
+  const malformed = await h.request(`/wrong/meta/series/${imdb.id}.json`);
+  assert.equal(malformed.headers.has("server-timing"), false);
+  assert.match((await h.request(path)).headers.get("server-timing"), /^gateway;dur=\d+\.\d, meta;desc="upstream"$/);
+  const warm = await h.request(path, { method: "HEAD" });
+  assert.match(warm.headers.get("server-timing"), /^gateway;dur=\d+\.\d, meta;desc="l1-fresh"$/);
+  assert.equal(await warm.text(), "");
 });
 
 test("an AniSync metadata outage does not put Primary AIO in cooldown", async () => {
@@ -1223,6 +1237,39 @@ test("trims short-cour (<25 ep) ongoing anime placeholders to total released + 1
   assert.equal(meta.videos.at(-1).id, "kitsu:50990:11");
 });
 
+test("keeps detailed announced anime episodes and leaves ordinary TV rosters intact", () => {
+  const date = Date.parse("2026-12-12T10:00:00Z");
+  const fixture = (id) => ({
+    id, type: "series", name: "Fixture series",
+    videos: [
+      { id: `${id}:1`, title: "Aired", released: "2026-12-10" },
+      { id: `${id}:2`, title: "First announcement", released: "2026-12-19", overview: "A real synopsis" },
+      { id: `${id}:3`, title: "Second announcement", released: "2026-12-26", overview: "Another synopsis" },
+      { id: `${id}:4`, title: "Episode 4", released: "2027-01-02" },
+      { id: `${id}:5`, title: "Episode 5", released: "2027-01-09", isFiller: true },
+    ],
+  });
+  const project = (id) => titleEntry(fixture(id), () => true, true, date).videos.map((v) => v.id);
+  assert.deepEqual(project("kitsu:42"), ["kitsu:42:1", "kitsu:42:2", "kitsu:42:3"]);
+  assert.deepEqual(project("tt1234567"), fixture("tt1234567").videos.map((v) => v.id));
+});
+
+test("only positively matched episodes can override annotations and native anime aliases agree", () => {
+  const projected = titleEntry({
+    id: "kitsu:42", type: "series", name: "Fixture anime", kitsuId: 99, _kitsuId: 42, ids: { kitsu: 101 },
+    videos: [
+      { id: "kitsu:42:1", title: "Native episode" },
+      { id: "kitsu:42:1", title: "Native episode", isFiller: true },
+    ],
+  }, () => true, true);
+  assert.equal(projected.kitsuId, undefined);
+  assert.equal(projected.ids.kitsu, 42);
+  assert.equal(applyKitsuAnnotations(projected.videos, "kitsu:42:", { "kitsu:42:99": "Mixed" }, true), false);
+  assert.equal(projected.videos[0].title, "[Filler] Native episode");
+  assert.equal(applyKitsuAnnotations(projected.videos, "kitsu:42:", { "kitsu:42:1": "Mixed" }, true), true);
+  assert.equal(projected.videos[0].title, "[Mixed] Native episode");
+});
+
 test("never caches empty pre-midnight search misses and refreshes across UTC midnight rollover with SWR waitUntil", async () => {
   let clock = Date.parse("2026-12-07T23:59:30Z");
   let upstreamCount = 0;
@@ -2006,6 +2053,11 @@ test("serves expired last-known-good response instead of 503 when upstream subse
   assert.equal(fallback.status, 200);
   assert.equal(fallback.headers.get("cache-control"), "private, no-store");
   assert.deepEqual((await fallback.json()).meta, film);
+
+  clock += 24 * 3600_000;
+  const expired = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env);
+  assert.equal(expired.status, 503);
+  assert.deepEqual(await expired.json(), { meta: {} });
 });
 
 test("does not promote undated sparse search stubs ahead of dated feature results", async () => {
@@ -2111,6 +2163,69 @@ test("hedges slow Primary discovery catalogs without aborting Primary and shares
     if (prevCaches === undefined) delete globalThis.caches;
     else globalThis.caches = prevCaches;
   }
+});
+
+test("catalog hedge starts Backup once and a late Backup cannot replace Primary", async () => {
+  for (const scenario of ["primary-first", "primary-fails", "backup-first"]) {
+    const providerManifest = { ...aio, catalogs: [{ type: "movie", id: "trending", name: "Trending" }] };
+    const fixtureEnv = {
+      ...env,
+      AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+      AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/stremio/fixture-backup/manifest.json",
+    };
+    const primary = Promise.withResolvers();
+    const backupStarted = Promise.withResolvers();
+    const backup = Promise.withResolvers();
+    const film = (id) => ({ metas: [{ id, type: "movie", name: "Fixture", year: 2020 }] });
+    const primaryFilm = film("tt1111111");
+    const backupFilm = film("tt2222222");
+    let backupCalls = 0;
+    let primaryCalls = 0;
+    const gateway = createGateway(async (url) => {
+      if (url.pathname.endsWith("/manifest.json")) return Response.json(providerManifest);
+      if (url.hostname !== "backup.example") {
+        primaryCalls++;
+        return primary.promise;
+      }
+      backupCalls++;
+      backupStarted.resolve();
+      return backup.promise.then((response) => response.clone());
+    });
+    const pending = [];
+    const ctx = { waitUntil: (work) => pending.push(work) };
+    const request = () => gateway.fetch(new Request(`https://gw.test/${key}/catalog/movie/aio.movie.trending.json`), fixtureEnv, ctx);
+    const first = request();
+    await backupStarted.promise;
+    const rejects = scenario === "primary-fails";
+    if (scenario === "backup-first") {
+      backup.resolve(Response.json(backupFilm));
+      assert.deepEqual(await (await first).json(), backupFilm);
+      assert.deepEqual(await (await request()).json(), backupFilm);
+    }
+    primary.resolve(rejects ? new Response(null, { status: 503 }) : Response.json(primaryFilm));
+    if (scenario === "primary-first") assert.deepEqual(await (await first).json(), primaryFilm);
+    await new Promise((resolve) => setImmediate(resolve));
+    backup.resolve(Response.json(backupFilm));
+    if (rejects) assert.deepEqual(await (await first).json(), backupFilm);
+    await Promise.all(pending);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(await (await request()).json(), rejects ? backupFilm : primaryFilm);
+    assert.equal(backupCalls, 1);
+    assert.equal(primaryCalls, 1);
+  }
+});
+
+test("manifest discovery filters credential values from catalog IDs and provider versions", async () => {
+  const privateProfile = "fixture-private-aio";
+  const h = harness((url) => url.hostname === "aio.example" ? {
+    ...aio, version: privateProfile,
+    catalogs: [...aio.catalogs, { type: "series", id: privateProfile, name: "Credential-shaped ID" }],
+  } : undefined, { AIOMETADATA_MANIFEST_URL: `https://aio.example/stremio/${privateProfile}/manifest.json` });
+  const response = await h.request(`/${key}/manifest.json`);
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.equal(body.includes(privateProfile), false);
+  assert.ok(body.includes("aio.series.search.series"));
 });
 
 test("admits >512 KB AIOMetadata series catalogs and tvdbc: collection IDs cleanly", async () => {
@@ -2279,6 +2394,7 @@ test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780
   };
   try {
     let metaCalls = 0;
+    let clock = Date.parse("2026-12-12T08:00:00Z");
     const waited = [];
     const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
     const largeVideos = Array.from({ length: 1200 }, (_, i) => ({
@@ -2316,14 +2432,15 @@ test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780
             id: "tt0388629",
             type: "series",
             name: "One Piece",
-            videos: largeVideos,
+            videos: metaCalls === 1 ? largeVideos : largeVideos.slice(0, -1),
           },
         });
       }
       return Response.json({}, { status: 404 });
     };
 
-    const g1 = createGateway(async (u) => upstream(u));
+    const makeGateway = () => createGateway(async (u) => upstream(u), () => undefined, () => clock);
+    const g1 = makeGateway();
     const catRes = await g1.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.popular.json`), env, ctx);
     assert.equal(catRes.status, 200);
     const cat = await catRes.json();
@@ -2338,10 +2455,19 @@ test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780
     await Promise.all(waited);
     assert.equal(metaCalls, 1);
 
-    const g2 = createGateway(async (u) => upstream(u));
+    const g2 = makeGateway();
     const secondMeta = await g2.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
     assert.equal(secondMeta.status, 200);
     assert.equal(metaCalls, 1);
+
+    clock += 16 * 60_000;
+    const stale = await g2.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    assert.equal((await stale.json()).meta.videos.length, 1200);
+    await Promise.all(waited);
+    assert.equal(metaCalls, 2);
+    const g3 = makeGateway();
+    const retained = await g3.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env);
+    assert.deepEqual((await retained.json()).meta.videos, firstPayload.meta.videos);
   } finally {
     if (prevCaches === undefined) delete globalThis.caches;
     else globalThis.caches = prevCaches;

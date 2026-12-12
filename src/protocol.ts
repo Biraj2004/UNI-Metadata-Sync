@@ -18,11 +18,17 @@ const textFields = [
 ] as const;
 const numericTextFields = new Set(["imdbRating", "runtime", "year", "releaseInfo"]);
 const peopleFields = ["cast", "director", "writer", "writers", "genres", "genre", "country", "countries", "studios"];
-const idFields = ["imdbId", "imdb_id", "_imdbId", "tmdbId", "_tmdbId", "tvdbId", "_tvdbId", "kitsuId", "_kitsuId", "malId", "_malId"];
+const idFields = ["imdbId", "imdb_id", "_imdbId", "tmdbId", "_tmdbId", "tvdbId", "_tvdbId", "kitsuId", "_kitsuId", "malId", "_malId", "_anilistId"];
 const routeAliases = [
   { key: "imdb", prefix: "tt", fields: ["imdbId", "imdb_id", "_imdbId"] },
   { key: "tmdb", prefix: "tmdb:", fields: ["tmdbId", "_tmdbId"] },
   { key: "tvdb", prefix: "tvdb:", fields: ["tvdbId", "_tvdbId"] },
+] as const;
+const outputAliases = [
+  ...routeAliases,
+  { key: "kitsu", prefix: "kitsu:", fields: ["kitsuId", "_kitsuId"] },
+  { key: "mal", prefix: "mal:", fields: ["malId", "_malId"] },
+  { key: "anilist", prefix: "anilist:", fields: ["_anilistId"] },
 ] as const;
 const credentialQuery = /[?&](?:api[_-]?key|access[_-]?token|key|token|secret|password|authorization|signature|sig)=/i;
 
@@ -148,14 +154,14 @@ export function applyKitsuAnnotations(
     const video = object(raw);
     if (!video || typeof video.id !== "string" || !video.id.startsWith(kitsuPrefix)) continue;
     const expected = tags[video.id];
+    if (!expected) continue;
     const current = detectEpisodeAnnotation(video);
-    const nextTag = expected ?? (authoritative ? undefined : current);
-    if (nextTag === current) continue;
+    if (expected === current) continue;
     if (!authoritative && current && expected !== "Mixed") continue;
     const applyLabel = (label: unknown) => {
       if (typeof label !== "string" || !label.trim()) return label;
       const stripped = label.replace(annotationPrefixPattern, "").trimStart();
-      return nextTag ? `[${nextTag}] ${stripped}` : stripped;
+      return `[${expected}] ${stripped}`;
     };
     if (typeof video.title === "string") video.title = applyLabel(video.title);
     if (typeof video.name === "string") video.name = applyLabel(video.name);
@@ -165,7 +171,9 @@ export function applyKitsuAnnotations(
 }
 
 function isPlaceholderTitle(value: unknown): boolean {
-  return typeof value !== "string" || !value.trim() || placeholderTitlePattern.test(value.trim());
+  if (typeof value !== "string") return true;
+  const label = value.trim().replace(annotationPrefixPattern, "").trim();
+  return !label || placeholderTitlePattern.test(label);
 }
 
 export function episodeReleaseMs(video: ObjectValue): number | undefined {
@@ -184,6 +192,7 @@ export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.
 
   let realPrefixCount = 0;
   let lastAiredIndex = -1;
+  let lastDetailedAnnouncement = -1;
   for (let i = 0; i < videos.length; i++) {
     const video = videos[i];
     const title = typeof video.title === "string" ? video.title : video.name;
@@ -191,6 +200,7 @@ export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.
     const hasOverview = (typeof video.overview === "string" && video.overview.trim().length > 0) ||
       (typeof video.description === "string" && video.description.trim().length > 0);
     if (ms !== undefined && ms <= airedCutoff) lastAiredIndex = i;
+    if (ms !== undefined && ms > airedCutoff && !isPlaceholderTitle(title) && hasOverview) lastDetailedAnnouncement = i;
     if ((ms !== undefined && ms <= airedCutoff) || !isPlaceholderTitle(title) || hasOverview) {
       realPrefixCount++;
     }
@@ -222,7 +232,7 @@ export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.
   if (!isOngoingTail) return videos;
 
   const anchor = lastAiredIndex >= 0 ? lastAiredIndex : lastAnchor;
-  return videos.slice(0, Math.min(videos.length, anchor + 2));
+  return videos.slice(0, Math.max(anchor + 2, lastDetailedAnnouncement + 1));
 }
 
 function number(value: unknown): value is number {
@@ -453,7 +463,7 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
       if (number(value) || (text(value, safe) && /^(?:tt)?[0-9]{1,12}$/.test(value))) knownIds[key] = value;
     }
   }
-  for (const { key, prefix, fields } of routeAliases) {
+  for (const { key, prefix, fields } of outputAliases) {
     const nativeValue = entry.id.startsWith(prefix) ? (key === "imdb" ? entry.id : entry.id.slice(prefix.length)) : undefined;
     const claims = new Set([...fields.map((field) => result[field]), knownIds[key]]
       .filter((value) => value !== undefined).map(String));
@@ -506,11 +516,18 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
   if (entry.videos !== undefined && entry.videos !== null) {
     if (!Array.isArray(entry.videos)) return;
     const videos = new Map<unknown, ObjectValue>();
+    const flags = new Map<unknown, EpisodeAnnotation | null>();
     for (const value of entry.videos) {
       const video = videoEntry(value, safe);
       if (!video) {
         onMalformedVideo?.();
         continue;
+      }
+      const raw = object(value);
+      const flag = raw?.isMixedFiller === true ? "Mixed" : raw?.isFiller === true ? "Filler" : raw?.isRecap === true ? "Recap" : undefined;
+      if (flag) {
+        const previousFlag = flags.get(video.id);
+        flags.set(video.id, previousFlag === undefined || previousFlag === flag ? flag : null);
       }
       const previous = videos.get(video.id);
       if (previous) {
@@ -520,7 +537,18 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
       videos.set(video.id, video);
     }
     if (entry.videos.length && !videos.size) return;
-    result.videos = pruneUnreleasedPlaceholders([...videos.values()], nowMs);
+    const roster = [...videos.values()];
+    const genres = Array.isArray(result.genres) ? result.genres : [result.genres];
+    const anime = entry.type === "anime" || entry.id.startsWith("kitsu:") || genres.some((genre) => genre === "Anime") ||
+      roster.some((video) => String(video.id).startsWith("kitsu:"));
+    const kept = anime ? pruneUnreleasedPlaceholders(roster, nowMs) : roster;
+    if (flags.size) for (const video of kept) {
+      const flag = flags.get(video.id);
+      if (!flag || detectEpisodeAnnotation(video)) continue;
+      if (typeof video.title === "string") video.title = `[${flag}] ${video.title}`;
+      if (typeof video.name === "string") video.name = `[${flag}] ${video.name}`;
+    }
+    result.videos = kept;
   }
   const keptVideoIds = new Set(Array.isArray(result.videos) ? result.videos.map((v) => object(v)?.id) : []);
   const rawHints = object(entry.behaviorHints);

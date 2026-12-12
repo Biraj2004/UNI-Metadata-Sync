@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => ({
       // Optional comma-separated origin allowlists; leave empty or "*" for open public BYO setup.
       PUBLIC_AIO_ORIGINS: bindings.text(""),
       PUBLIC_ANI_ORIGINS: bindings.text(""),
+      GATEWAY_TIMING: bindings.text(""),
       PUBLIC_SETUP_LIMIT: bindings.rateLimit({ namespace: "24087", simple: { period: 60, limit: 12 } }),
       PUBLIC_INSTALL_LIMIT: bindings.rateLimit({ namespace: "24088", simple: { period: 60, limit: 240 } }),
       // Manage production PUBLIC_SETUP_KEY, TMDB_API_KEY, and MDBLIST_API_KEY in Cloudflare Dashboard
