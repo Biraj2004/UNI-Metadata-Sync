@@ -4,9 +4,13 @@
 
 | Version / Branch | Security Support |
 |---|---|
-| `main` (`0.1.x`) | Active security fixes |
+| `main` (`0.5.x`) | Active security fixes |
 
 ## Security Model Overview
+
+<p align="center">
+  <img src="assets/diagrams/security-stateless-setup.svg" alt="UnifiedMeta Stateless Encrypted Setup &amp; Security Guards" width="880" />
+</p>
 
 UnifiedMeta treats upstream configured manifest links as sensitive bearer credentials and applies defense-in-depth at every boundary:
 
@@ -14,7 +18,7 @@ UnifiedMeta treats upstream configured manifest links as sensitive bearer creden
 - **Single-Tenant Timing-Safe Auth:** Single-tenant fallback verifies `INSTALL_TOKEN` with SHA-256 + `crypto.subtle.timingSafeEqual`.
 - **SSRF & Redirect Defense:** Rejects non-HTTPS URLs, custom ports, query parameters, path traversal, self-origin loops, IPv4/IPv6 literals, localhost, private/reserved TLDs (`.local`, `.internal`, `.localhost`), and fails closed on HTTP redirects (`redirect: "manual"`).
 - **Same-Origin Setup Guards & Rate Limits:** `/api/inspect` and `/api/setup` enforce same-origin checks (`Origin` / `Sec-Fetch-Site`), strict JSON size caps, and Cloudflare rate limits (`PUBLIC_SETUP_LIMIT`, `PUBLIC_INSTALL_LIMIT`).
-- **Response & Artwork Hygiene:** `/api/*`, `/manifest.json`, watchlists, empty misses, and errors return `Cache-Control: private, no-store`. Discovery catalogs and non-empty metadata use `Cache-Control: private, max-age=..., stale-while-revalidate=...` strictly scoped per client plus a bounded tenant-isolated isolate SWR cache (`96` entries / `8 MB` max, evicted cleanly across UTC midnight), while stripping embedded `streams`, internal artwork fields, and credential-bearing poster URLs.
+- **Response, L2 Cache & Artwork Hygiene:** `/api/*`, `/manifest.json`, watchlists, empty misses, and errors return `Cache-Control: private, no-store`. Discovery catalogs and non-empty metadata use `Cache-Control: private, max-age=..., stale-while-revalidate=...` strictly scoped per client plus a bounded tenant-isolated L1 LRU (`96` entries / `8 MB` max, evicted cleanly across UTC midnight) and PoP L2 `caches.default` using **SHA-256 hashed internal keys** containing zero tokens, watchlists, or upstream URLs, while stripping embedded `streams`, internal artwork fields, and credential-bearing poster URLs.
 - **Strict Content Security Policy:** [`public/_headers`](public/_headers) locks down scripts, styles, images, manifests, connects (`'self'`), framing (`frame-ancestors 'none'`), and referrer leakage (`Referrer-Policy: no-referrer`).
 
 ## Reporting a Vulnerability

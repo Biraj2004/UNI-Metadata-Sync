@@ -37,6 +37,17 @@ Implemented one strict TypeScript Cloudflare Worker (`src/index.ts`, `src/protoc
 - Hardened security & parity verification: added `X-Frame-Options: DENY` and `Cross-Origin-Opener-Policy: same-origin`, aggregate `compareAioCapabilities` (`summary.aioParity` checking Primary vs. Backup catalog and movie ID prefix alignment without leaking custom names or URLs), upfront identical-AIOMetadata guidance, default-on `Forward AniSync watchlists` UX matching AniSync's checked catalogs, and `44px` inline hero guide touch targets.
 - Verified `npm run typecheck`, `npm run lint`, `npm test` (`34/34`), `npm run build` (`62.90 kB` Worker / `18` static assets / `8.66 kB` client JS), `npm run test:live` (`22/22` metadata + `12/12` catalogs + `aioParity.exactMatch: true`), headless Chromium verification across `320x568`–`1440x900`, and `npx cf deploy --prebuilt --dry-run`. Live production instance is deployed at `https://uni-metadata-sync.newkid.workers.dev/` (`GET /api/health` returning `setupReady: true`) and documented in [`README.md`](../README.md).
 
+## Phase 6 — stability, mobile resilience & cross-route parity (`v0.5.0–v0.5.5`, complete)
+
+<p align="center">
+  <img src="../assets/diagrams/anime-cross-route-parity.svg" alt="UnifiedMeta Cross-Route Identity Lock &amp; Episode Parity" width="900" />
+</p>
+
+- **Cross-route anime annotation parity & stub protection:** Reconciles `[Filler]`, `[Mixed]`, and `[Recap]` badges bidirectionally across verified `tt*` and `kitsu:*` anime pairs (`syncAnimeAnnotations`, `9/9` live pairs), adds `/3/find/{imdb_id}` fallback and `prewarm` enrichment fixes (`src/enrichment.ts`), rescues incomplete Primary HTTP 200 movies from Backup/TMDB, and stops undated sparse search stubs (`Waktu Maghrib`) from outranking full dated releases.
+- **L2 PoP Edge Cache (`caches.default`) & LKG survival:** Persists validated non-watchlist catalogs, meta, and capabilities in Cloudflare's PoP `caches.default` under SHA-256 tenant keys (`single-pass bodyJson` serialization), serves expired Last-Known-Good (`LKG`) entries (`HTTP 200`) on upstream outages, decouples `getCapabilities`/SWR caller signals, and performs non-aborting Backup hedging (`8s` discovery / `4.5s` search / `5s` title detail + `15–18s` `waitUntil` completion).
+- **Catalog completeness & UI polish:** Raised `responseLimits.catalog` to `2 MB` (`Trending Global`, `Netflix Series`), added `tvdbc:` collection and `calendar-videos` `metasDetailed` support, preserved AniSync discovery/search rows past 150+ AIOMetadata catalogs, and synchronized Setup UI status badges cleanly when server validation rejects HTTPS SSRF inputs (`src/setup-page.ts`).
+- **Verification on `main` (`d636ccb`):** Passed `npm run typecheck`, `npm run lint` (`0` warnings/errors), `npm test` (`67/67`), `npm run test:live` (`37/37` meta, `9/9` anime cross-route parity, `12/12` catalogs, `/api/setup` `201`), `48/48` manifest non-search catalog completeness (`HTTP 200`, `40 ms` warm `p50`), Chrome CDP (`Mobile 5G`, `Slow 4G`, `Slow 3G`, `Offline -> Online`) in `NuvioWebEnhanced`, `npm run build` (`123.45 kB` / `30.74 kB` gzip), and `npx cf deploy --prebuilt --dry-run`.
+
 ## Out of scope across all phases
 
 Watch progress/history/continue watching, tracker OAuth/sync/write-back, playback, stream aggregation, custom poster rendering, paid infrastructure, and standalone metadata databases.

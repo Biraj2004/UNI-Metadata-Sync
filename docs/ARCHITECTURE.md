@@ -2,6 +2,10 @@
 
 UnifiedMeta runs as one strict TypeScript Worker plus Static Assets on Cloudflare Free (`cloudflare.config.ts` and `vite.config.ts` with `@tailwindcss/vite` and `@cloudflare/vite-plugin`). Existing hosted AIOMetadata (primary and backup) and AniSync remain responsible for their upstream metadata, catalogs and artwork. Existing clients and addons retain playback and tracker responsibilities.
 
+<p align="center">
+  <img src="../assets/diagrams/architecture-overview.svg" alt="UnifiedMeta Architecture &amp; Provider Ownership" width="900" />
+</p>
+
 | Route | Behavior |
 |---|---|
 | `GET /` | Static Tailwind v4 setup page where public users verify three pre-configured manifests (with live `/api/health` readiness pill, live per-field host/duplicate/format validation pills, automatic gateway charm summary, 10 real-issue FAQs, JSON-LD `@graph` SEO/AEO schema, canonical/OG tags, external `target="_blank" rel="noopener noreferrer"` links, and responsive `44px` touch targets across `320px–1440px`), optionally opt into AniSync watchlists, inspect upstream credits, and mint one encrypted `u2.` install URL (`public/` brand, PWA, OG, and CSP headers included). |

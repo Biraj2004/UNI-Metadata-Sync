@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660">
+  <title>UnifiedMeta Architecture Overview</title>
+  <desc>End-to-end architecture connecting upstream AIOMetadata Primary, Backup, AniSync, and optional enrichment through the stateless Cloudflare Worker gateway to Nuvio and Stremio clients.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#17373a"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#176357"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#9a6408"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="660" rx="16" fill="#f4f8f6"/>
+  <rect x="16" y="16" width="928" height="628" rx="14" fill="#fbfdfb" stroke="#cbd9d3" stroke-width="1.5"/>
+
+  <text x="480" y="52" text-anchor="middle" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="20" font-weight="700" fill="#17373a">UnifiedMeta Architecture &amp; Provider Ownership (v0.5.5)</text>
+  <text x="480" y="74" text-anchor="middle" font-family="'Segoe UI', system-ui, -apple-system, sans-serif" font-size="13" fill="#4b6461">Stateless Cloudflare Free Worker + Static Setup UI — Zero Database, Strict Client/Upstream Boundaries</text>
+
+  <!-- Upstream Providers Row -->
+  <text x="48" y="108" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" font-weight="700" letter-spacing="1" fill="#4b6461">EXISTING UPSTREAM PROVIDERS (PRE-CONFIGURED BY USER)</text>
+
+  <rect x="48" y="118" width="210" height="84" rx="10" fill="#eef5f2" stroke="#176357" stroke-width="1.5"/>
+  <text x="153" y="143" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">Primary AIOMetadata</text>
+  <text x="153" y="163" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">Movies (TMDB) · TV (TVDB)</text>
+  <text x="153" y="181" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">tt / tmdb: / tvdb: / tvdbc:</text>
+
+  <rect x="278" y="118" width="210" height="84" rx="10" fill="#fef7e6" stroke="#d99b26" stroke-width="1.5"/>
+  <text x="383" y="143" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#7a4f06">Backup AIOMetadata</text>
+  <text x="383" y="163" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#7a4f06">429 &amp; Hang Failover</text>
+  <text x="383" y="181" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#9a6408">Catalogs + Movies (Series Locked)</text>
+
+  <rect x="508" y="118" width="210" height="84" rx="10" fill="#eef5f2" stroke="#176357" stroke-width="1.5"/>
+  <text x="613" y="143" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">AniSync</text>
+  <text x="613" y="163" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">Native Anime · Fillers · Search</text>
+  <text x="613" y="181" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">kitsu:* · Watchlists (Opt-in)</text>
+
+  <rect x="738" y="118" width="174" height="84" rx="10" fill="#f6f9f8" stroke="#9eb5ad" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text x="825" y="143" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">Optional Enrichment</text>
+  <text x="825" y="163" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Kitsu API · MDBList · TMDB</text>
+  <text x="825" y="181" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">src/enrichment.ts (Scoped)</text>
+
+  <!-- Arrows into Gateway -->
+  <line x1="153" y1="202" x2="153" y2="236" stroke="#176357" stroke-width="1.8" marker-end="url(#arrow-teal)"/>
+  <line x1="383" y1="202" x2="383" y2="236" stroke="#9a6408" stroke-width="1.8" marker-end="url(#arrow-amber)"/>
+  <line x1="613" y1="202" x2="613" y2="236" stroke="#176357" stroke-width="1.8" marker-end="url(#arrow-teal)"/>
+  <line x1="825" y1="202" x2="825" y2="236" stroke="#4b6461" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+
+  <!-- Core Worker Box -->
+  <rect x="48" y="242" width="864" height="260" rx="14" fill="#ffffff" stroke="#17373a" stroke-width="2"/>
+  <rect x="48" y="242" width="864" height="38" rx="14" fill="#17373a"/>
+  <rect x="48" y="266" width="864" height="14" fill="#17373a"/>
+  <text x="68" y="266" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">UnifiedMeta Cloudflare Worker Gateway (123.45 kB / 30.74 kB gzip)</text>
+  <text x="892" y="266" text-anchor="end" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#b7ded3">/u2.&lt;sealed&gt;/* · /api/*</text>
+
+  <!-- Module Cards Inside Worker -->
+  <rect x="68" y="296" width="264" height="86" rx="8" fill="#eef5f2" stroke="#b9cec6" stroke-width="1.2"/>
+  <text x="82" y="317" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">1. Routing &amp; Hedging</text>
+  <text x="82" y="335" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">src/index.ts</text>
+  <text x="82" y="353" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Non-aborting Backup hedge · AIO first</text>
+  <text x="82" y="369" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Split Anime Series/Movies · 2 MB catalogs</text>
+
+  <rect x="348" y="296" width="264" height="86" rx="8" fill="#eef5f2" stroke="#b9cec6" stroke-width="1.2"/>
+  <text x="362" y="317" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">2. Protocol &amp; Parity</text>
+  <text x="362" y="335" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">src/protocol.ts</text>
+  <text x="362" y="353" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Cross-ID validation · Stub &amp; tail pruning</text>
+  <text x="362" y="369" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">[Filler]/[Mixed]/[Recap] sync · No leaks</text>
+
+  <rect x="628" y="296" width="264" height="86" rx="8" fill="#eef5f2" stroke="#b9cec6" stroke-width="1.2"/>
+  <text x="642" y="317" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">3. Setup &amp; Crypto</text>
+  <text x="642" y="335" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">src/install.ts · setup-page.ts</text>
+  <text x="642" y="353" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">HKDF-SHA-256 + AES-256-GCM (u2.)</text>
+  <text x="642" y="369" text-anchor="start" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">SSRF/redirect blocks · Parity inspect</text>
+
+  <!-- Caching & Resilience Strip Inside Worker -->
+  <rect x="68" y="396" width="824" height="90" rx="8" fill="#e7f5ef" stroke="#176357" stroke-width="1.3"/>
+  <text x="84" y="418" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#114f45">4. Multi-Layer Resilience &amp; Mobile Performance</text>
+  <text x="84" y="438" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• L1 Isolate RAM (single-pass bodyJson, 96 entries / 8 MB)  +  L2 Cloudflare PoP caches.default (SHA-256 keys, zero secrets)</text>
+  <text x="84" y="456" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• In-flight request coalescing · Decoupled getCapabilities/SWR signals · 15–18s waitUntil background recovery</text>
+  <text x="84" y="474" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Last-Known-Good (LKG) stale survival returns HTTP 200 on upstream outages · private Cache-Control everywhere</text>
+
+  <!-- Output Arrows -->
+  <line x1="210" y1="502" x2="210" y2="538" stroke="#17373a" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="480" y1="502" x2="480" y2="538" stroke="#17373a" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="750" y1="502" x2="750" y2="538" stroke="#17373a" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <!-- Clients Row -->
+  <rect x="48" y="544" width="276" height="78" rx="10" fill="#152c2e"/>
+  <text x="186" y="570" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Nuvio Mobile &amp; TV</text>
+  <text x="186" y="590" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">Android / iOS on 5G, 4G, Wi-Fi</text>
+  <text x="186" y="608" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#8bc9b7">Catalogs · IMDb/Kitsu Details · Ratings</text>
+
+  <rect x="342" y="544" width="276" height="78" rx="10" fill="#152c2e"/>
+  <text x="480" y="570" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">NuvioWebEnhanced + Extension</text>
+  <text x="480" y="590" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">Web App + nuvio-google-search</text>
+  <text x="480" y="608" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#8bc9b7">/search?q=... · Arcs · Watchlists</text>
+
+  <rect x="636" y="544" width="276" height="78" rx="10" fill="#152c2e"/>
+  <text x="774" y="570" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">Stremio Clients</text>
+  <text x="774" y="590" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">Stremio Web &amp; Desktop</text>
+  <text x="774" y="608" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#8bc9b7">Unified meta · Streaming Addons Own Streams</text>
+</svg>

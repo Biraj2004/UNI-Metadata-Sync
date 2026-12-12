@@ -72,27 +72,38 @@ UnifiedMeta is live on Cloudflare Workers Free:
 
 ## Why UnifiedMeta
 
-Installing AIOMetadata and AniSync side-by-side often produces duplicate discovery rows, Cinemeta/IMDb vs. Kitsu ID collisions, flattened anime seasons, lost filler tags, and risky silent series merges:
+Installing AIOMetadata and AniSync side-by-side often produces duplicate discovery rows, Cinemeta/IMDb vs. Kitsu ID collisions, flattened anime seasons, lost filler tags, and cellular cold-start stalls:
 
-- **Preserves native anime structure & cleans unannounced filler bloat:** Keeps Kitsu anime owned by AniSync—preserving continuous episode numbering (such as Bleach 366, Detective Conan, and One Piece), inline `[Filler]` / `[Mixed]` labels, weekly schedules, seasonal showcases, and distinct arc/cour/movie identities (TYBW cours, Demon Slayer arcs, Mugen Train film vs. TV recut)—while automatically pruning hundreds of trailing unannounced placeholder entries (for example keeping One Piece aired episodes + 1 upcoming TBA preview instead of `1,410` stubs, and Detective Conan aired + near-term announced episodes instead of `1,585` stubs).
-- **Backup failover with rate-limit cooldown (series episode lock preserved):** When Primary AIOMetadata goes down, times out, or returns `429` rate limits, UnifiedMeta enters a scoped isolate cooldown (`Retry-After` `15–120s`, `45s` default on `429`; `20s` on `5xx`/timeout) so requests stop hanging behind a degraded Primary. During outages or cooldowns, Backup AIOMetadata fast-fails over for exact verified IMDb/TMDB `movie` metadata, matching `movie` and `series` discovery/search catalogs, and manifest restoration using short `30s`/`90s` emergency TTLs so clients auto-heal back to Primary rapidly—while locking `/meta/series/...` strictly to Primary so differing episode rosters never mix silently.
-- **Ordered catalogs, zero duplicates, segregated Anime search & #1 exact ranking:** Deduplicates duplicate same-type AIOMetadata rows, always orders your configured **AIOMetadata catalogs first -> AniSync anime catalogs second -> opt-in watchlists third** without manual catalog customization, segregates AniSync search cleanly into **Anime Movies** and **Anime Series** (from one coalesced upstream call), supports `/stremio/:uuid/:compressed/manifest.json` URLs, and promotes exact title matches (such as canonical `One Piece`, `Detective Conan`, and `Demon Slayer`) to #1 on page 1.
-- **Fast tenant-isolated SWR caching & midnight release freshness:** Coalesces concurrent bursts cleanly within Cloudflare Workers Free, caches per-tenant responses in bounded isolate RAM with `stale-while-revalidate` (`ctx.waitUntil`) and per-client `private` cache headers to eliminate catalog loading stalls, and never caches empty misses (`private, no-store`) while invalidating across UTC day rollovers and upcoming episode air times so midnight drops appear promptly.
-- **Stateless encryption & strict security:** Validates upstream manifests against SSRF, private IPv4/IPv6 ranges, custom ports, open redirects (`redirect: "manual"`), and loopback recursion. Strips embedded playback `streams` fields and profile-bearing artwork URLs (extracting safe fallback artwork when available), and seals your links and preferences inside the URL using **HKDF-SHA-256 + AES-256-GCM** with zero database, strict CSP, and disabled telemetry.
+- **Cross-route anime consistency, filler parity & stub pruning:** Keeps Kitsu anime owned by AniSync—preserving continuous episode numbering (such as Bleach `366`, Detective Conan, and One Piece `1,181`), weekly schedules, seasonal showcases, and distinct arc/cour/movie identities (TYBW cours, Demon Slayer arcs, Mugen Train film vs. TV recut)—while **reconciling `[Filler]`, `[Mixed]`, and `[Recap]` badges bidirectionally across verified IMDb (`tt*`) and Kitsu (`kitsu:*`) routes** (`9/9` pairs matching) without modifying playback video IDs, and trimming synthetic trailing placeholder entries (`1,410 -> 1,181` on One Piece, `1,585 -> 1,224..1,226` on Detective Conan).
+- **Zero missing catalogs & clean search ranking:** Raised catalog response caps to **`2 MB`** (`Trending Global` and large `Netflix` catalogs), added **`tvdbc:`** collection IDs and **`calendar-videos`** (`metasDetailed`) support, deduplicates same-type AIOMetadata rows, always orders **AIOMetadata first -> AniSync second -> opt-in watchlists third**, segregates AniSync search into **Anime Series** and **Anime Movies** (one coalesced upstream fetch), prevents undated search stubs (`Waktu Maghrib`) from outranking dated features, and promotes exact page-1 matches to #1.
+- **Mobile-resilient Backup hedging, cooldowns & expired LKG survival:** Aligns foreground limits (`4.2–4.5s` search / `5s` title meta / `8s` discovery) cleanly inside Nuvio's `5–6s` client cutoffs so cellular RTT (`~270–966 ms` on 5G) never causes premature client aborts. Starts **non-aborting Backup hedging** after `2.5–3.2s` on slow Primary responses, enters scoped isolate cooldowns on `429`/`5xx`/timeouts (`Retry-After` `15–120s`, `45s` default on `429`; `20s` on outage) for catalogs & exact movies, heals missing movie fields from verified Backup or `/3/find/{imdb_id}`, finishes slow cold fetches via **`waitUntil` (`15–18s`)**, and serves **expired Last-Known-Good (LKG) responses (`HTTP 200`)** if upstreams later go down—while keeping `series` episode metadata strictly locked to Primary/LKG.
+- **L1 RAM + L2 Cloudflare PoP Edge Cache (`caches.default`) & midnight freshness:** Shares validated non-watchlist responses across cold isolates in each Cloudflare edge PoP under SHA-256 tenant-scoped internal keys (`single-pass bodyJson` serialization, `~16–40 ms` warm hits, zero tokens or watchlists cached), never caches empty misses (`private, no-store`), and invalidates across UTC day rollovers and scheduled episode airings.
+- **Stateless `u2.` encryption & strict SSRF/privacy guards:** Validates upstream manifests against SSRF, private IPv4/IPv6 ranges, custom ports, open redirects (`redirect: "manual"`), and loopback recursion. Strips embedded playback `streams` fields and credential-bearing artwork URLs, sets `Invalid link` / `Same as Primary` feedback cleanly in the setup UI, and seals your links and preferences inside the URL using **HKDF-SHA-256 + AES-256-GCM** with zero database, strict CSP, and disabled telemetry.
 
 ## How It Works
 
-```text
-  [ Primary AIOMetadata ] ──▶ Movies (TMDB), TV Series (TVDB), Catalogs
-  [ Backup AIOMetadata  ] ──▶ Cooldown Failover: Movie Meta + Matching Movie/Series Catalogs (Series Meta Locked)
-  [ AniSync Manifest    ] ──▶ Native Kitsu Anime, Episodes, Fillers, Schedules, Opt-in Watchlists
-             │
-             ▼
-     POST /api/setup     (validates 3 manifests & seals links + watchlist opt-in with HKDF-SHA-256 / AES-256-GCM)
-             │
-             ▼
-  /u2.<sealed>/manifest.json  ──▶ One clean Stremio & Nuvio addon (AIO first -> AniSync second; Anime Movies & Series search)
-```
+<p align="center">
+  <img src="assets/diagrams/architecture-overview.svg" alt="UnifiedMeta Architecture &amp; Provider Ownership" width="900" />
+</p>
+
+<details>
+<summary><strong>Deep Dive: Mobile Resilience &amp; Hedging, Cross-Route Anime Parity, and Stateless u2. Security Diagrams</strong></summary>
+
+<br />
+
+<p align="center">
+  <img src="assets/diagrams/mobile-resilience-timeline.svg" alt="UnifiedMeta Mobile Resilience, Hedging &amp; Cache Tiers" width="900" />
+</p>
+
+<p align="center">
+  <img src="assets/diagrams/anime-cross-route-parity.svg" alt="UnifiedMeta Cross-Route Identity Lock &amp; Episode Parity" width="900" />
+</p>
+
+<p align="center">
+  <img src="assets/diagrams/security-stateless-setup.svg" alt="UnifiedMeta Stateless Encrypted Setup &amp; Security Guards" width="900" />
+</p>
+
+</details>
 
 ### Explicitly Out of Scope
 

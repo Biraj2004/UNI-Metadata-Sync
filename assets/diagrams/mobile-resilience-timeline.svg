@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540">
+  <title>UnifiedMeta Mobile Resilience, Deadlines &amp; L1/L2/LKG Pipeline</title>
+  <desc>Timeline illustrating how UnifiedMeta fits inside Nuvio client 5-6s cutoffs using L1 RAM cache, L2 Cloudflare Edge Cache, non-aborting Backup hedging, waitUntil background finish, and expired LKG outage survival.</desc>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#17373a"/>
+    </marker>
+    <marker id="arr-g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#176357"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="540" rx="16" fill="#f4f8f6"/>
+  <rect x="16" y="16" width="928" height="508" rx="14" fill="#fbfdfb" stroke="#cbd9d3" stroke-width="1.5"/>
+
+  <text x="480" y="50" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="20" font-weight="700" fill="#17373a">Mobile Network Resilience, Hedging &amp; Cache Tiers</text>
+  <text x="480" y="72" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" fill="#4b6461">Built for Cellular Latency (Measured 270–280 ms steady / 966 ms wakeup RTT on Airtel 5G) Inside Client 5–6s Cutoffs</text>
+
+  <!-- Step 1: Request & Coalesce -->
+  <rect x="44" y="98" width="196" height="118" rx="10" fill="#eef5f2" stroke="#176357" stroke-width="1.6"/>
+  <text x="142" y="122" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">1. Request &amp; Cache</text>
+  <text x="142" y="144" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#114f45">L1 Isolate RAM (~16–40 ms)</text>
+  <text x="142" y="162" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#114f45">L2 PoP caches.default</text>
+  <text x="142" y="180" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">In-flight Coalescing</text>
+  <text x="142" y="198" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#176357">SHA-256 internal keys</text>
+
+  <line x1="240" y1="157" x2="274" y2="157" stroke="#17373a" stroke-width="1.8" marker-end="url(#arr)"/>
+
+  <!-- Step 2: Primary Attempt & Hedging -->
+  <rect x="280" y="98" width="388" height="194" rx="10" fill="#ffffff" stroke="#17373a" stroke-width="1.6"/>
+  <text x="474" y="122" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">2. Bounded Foreground &amp; Non-Aborting Hedging</text>
+
+  <!-- Bars -->
+  <rect x="300" y="136" width="235" height="28" rx="6" fill="#e7f5ef" stroke="#176357" stroke-width="1.2"/>
+  <text x="312" y="154" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700" fill="#114f45">Search: 4.2s–4.5s wait (fits 5s Nuvio)</text>
+
+  <rect x="543" y="136" width="110" height="28" rx="6" fill="#fef7e6" stroke="#d99b26" stroke-width="1.2"/>
+  <text x="598" y="154" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#7a4f06">Hedge @ 2.5s</text>
+
+  <rect x="300" y="174" width="235" height="28" rx="6" fill="#e7f5ef" stroke="#176357" stroke-width="1.2"/>
+  <text x="312" y="192" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700" fill="#114f45">Title Meta: 5.0s wait (fits 6s Nuvio)</text>
+
+  <rect x="543" y="174" width="110" height="28" rx="6" fill="#fef7e6" stroke="#d99b26" stroke-width="1.2"/>
+  <text x="598" y="192" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#7a4f06">Movie @ 3.2s</text>
+
+  <rect x="300" y="212" width="235" height="28" rx="6" fill="#e7f5ef" stroke="#176357" stroke-width="1.2"/>
+  <text x="312" y="230" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700" fill="#114f45">Discovery: 8.0s wait (2 MB limit)</text>
+
+  <rect x="543" y="212" width="110" height="28" rx="6" fill="#fef7e6" stroke="#d99b26" stroke-width="1.2"/>
+  <text x="598" y="230" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#7a4f06">Hedge @ 3.2s</text>
+
+  <text x="474" y="262" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Backup races in parallel on slow Primary WITHOUT aborting Primary.</text>
+  <text x="474" y="279" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#8b2319">Primary 429/5xx cooldown (15–120s) fast-fails Catalogs + Movies only.</text>
+
+  <line x1="668" y1="157" x2="702" y2="157" stroke="#176357" stroke-width="1.8" marker-end="url(#arr-g)"/>
+
+  <!-- Step 3: Output & LKG -->
+  <rect x="708" y="98" width="208" height="194" rx="10" fill="#e7f5ef" stroke="#176357" stroke-width="1.6"/>
+  <text x="812" y="122" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#114f45">3. Validated Output</text>
+  <text x="812" y="148" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="700" fill="#17373a">Success path:</text>
+  <text x="812" y="166" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">HTTP 200 (private Cache-Control)</text>
+  <text x="812" y="184" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Saves to L1 + L2 Edge Cache</text>
+
+  <line x1="726" y1="198" x2="898" y2="198" stroke="#b9cec6" stroke-width="1"/>
+  <text x="812" y="220" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="700" fill="#7a4f06">If Upstream Fails:</text>
+  <text x="812" y="238" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Serves Expired LKG -&gt; HTTP 200</text>
+  <text x="812" y="256" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">No cache -&gt; HTTP 503 + Retry-After</text>
+  <text x="812" y="274" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="10.5" fill="#4b6461">(private, no-store)</text>
+
+  <!-- Background waitUntil Lane -->
+  <rect x="44" y="320" width="872" height="88" rx="10" fill="#152c2e"/>
+  <text x="64" y="346" font-family="'Segoe UI', system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#ffffff">Background Completion &amp; Stale-While-Revalidate (ctx.waitUntil · 15s AIO / 18s AniSync)</text>
+  <text x="64" y="369" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">When a slow cold upstream exceeds the 4.2–8s screen limit, caller signals stay decoupled so background fetch finishes cleanly,</text>
+  <text x="64" y="388" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#8bc9b7">validates, and populates L1 + L2 Edge Cache — next retry or mobile carrier switch hits cache in ~16–40 ms.</text>
+
+  <!-- Summary Metrics Bar -->
+  <rect x="44" y="426" width="278" height="72" rx="10" fill="#ffffff" stroke="#cbd9d3" stroke-width="1.2"/>
+  <text x="183" y="452" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="700" fill="#17373a">48/48 Live Manifest Catalogs</text>
+  <text x="183" y="472" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#176357">Cold p50: 329 ms · Warm p50: 40 ms</text>
+  <text x="183" y="489" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" fill="#4b6461">Trending Global &amp; Netflix 200 OK</text>
+
+  <rect x="341" y="426" width="278" height="72" rx="10" fill="#ffffff" stroke="#cbd9d3" stroke-width="1.2"/>
+  <text x="480" y="452" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="700" fill="#17373a">Browser CDP Throttled Tests</text>
+  <text x="480" y="472" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#176357">5G · Slow 4G · Slow 3G (384 kbps)</text>
+  <text x="480" y="489" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" fill="#4b6461">5/5 searches + Offline-&gt;Online 200</text>
+
+  <rect x="638" y="426" width="278" height="72" rx="10" fill="#ffffff" stroke="#cbd9d3" stroke-width="1.2"/>
+  <text x="777" y="452" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="700" fill="#17373a">Cache Integrity Protection</text>
+  <text x="777" y="472" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#176357">Reject sparse overwrite · Reset midnight</text>
+  <text x="777" y="489" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" fill="#4b6461">Zero shared tokens or watchlists</text>
+</svg>

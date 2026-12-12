@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 500" width="960" height="500">
+  <title>UnifiedMeta Cross-Route Identity Isolation &amp; Episode Parity</title>
+  <desc>Shows how TV Series search (IMDb/TVDB via AIOMetadata) and Anime Search (Kitsu via AniSync) remain isolated per title identity while reconciling [Filler], [Mixed], and [Recap] episode annotations.</desc>
+  <defs>
+    <marker id="arw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#17373a"/>
+    </marker>
+    <marker id="arw-t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 10 5 L 0 8.5 z" fill="#176357"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="960" height="500" rx="16" fill="#f4f8f6"/>
+  <rect x="16" y="16" width="928" height="468" rx="14" fill="#fbfdfb" stroke="#cbd9d3" stroke-width="1.5"/>
+
+  <text x="480" y="50" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="20" font-weight="700" fill="#17373a">Cross-Route Identity Lock &amp; Episode Annotation Parity</text>
+  <text x="480" y="72" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" fill="#4b6461">Why Searching Anime via TV Series Search vs. Anime Search Matches Fillers Without Corrupting Series IDs</text>
+
+  <!-- Left Path: TV Series Search -->
+  <rect x="44" y="96" width="388" height="122" rx="10" fill="#eef5f2" stroke="#176357" stroke-width="1.5"/>
+  <text x="64" y="122" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">Route A: TV Series / Discovery (AIOMetadata)</text>
+  <text x="64" y="144" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#176357">/meta/series/tt0434665.json (Bleach IMDb)</text>
+  <text x="64" y="165" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Keeps Primary episode roster &amp; tt0434665:S:E IDs</text>
+  <text x="64" y="184" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Series meta stays locked to Primary + LKG (never Backup)</text>
+  <text x="64" y="203" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Trims unannounced tail stubs (1410 -&gt; 1181)</text>
+
+  <!-- Right Path: Anime Search -->
+  <rect x="528" y="96" width="388" height="122" rx="10" fill="#eef5f2" stroke="#176357" stroke-width="1.5"/>
+  <text x="548" y="122" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">Route B: Anime Search / Schedule (AniSync)</text>
+  <text x="548" y="144" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#176357">/meta/anime/kitsu:244.json (Bleach Kitsu)</text>
+  <text x="548" y="165" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Keeps native kitsu:244:ep continuity &amp; artwork</text>
+  <text x="548" y="184" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Segregates Search: Anime Series vs. Anime Movies</text>
+  <text x="548" y="203" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Isolates split-cours (TYBW, Demon Slayer S2/S3, OVAs)</text>
+
+  <!-- Center Merge Arrows -->
+  <line x1="238" y1="218" x2="360" y2="260" stroke="#176357" stroke-width="1.8" marker-end="url(#arw-t)"/>
+  <line x1="722" y1="218" x2="600" y2="260" stroke="#176357" stroke-width="1.8" marker-end="url(#arw-t)"/>
+
+  <!-- Reconciliation Engine Box -->
+  <rect x="84" y="266" width="792" height="114" rx="12" fill="#ffffff" stroke="#17373a" stroke-width="1.8"/>
+  <text x="480" y="293" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#17373a">Bidirectional Annotation Reconciliation (syncAnimeAnnotations / protocol.ts)</text>
+  <text x="480" y="316" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#4b6461">Only for verified matching pairs — merges missing [Filler], [Mixed], and [Recap] badges across tt* &lt;-&gt; kitsu:*</text>
+  <text x="480" y="336" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#114f45">Playback video IDs stay 100% untouched. Scope guard (start-year &amp; Ep-1 air date &lt;= 14d) blocks sequel/remake leaks.</text>
+  <text x="480" y="362" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700" fill="#176357">9/9 Live Pairs Verified: Bleach 366 (204=204) · Death Note 37 (4=4) · One Piece 1181 (137=137) · Naruto · AoT · HxH · FMA</text>
+
+  <!-- Guards Strip -->
+  <rect x="44" y="402" width="424" height="60" rx="10" fill="#fdf0ee" stroke="#c74a3c" stroke-width="1.3"/>
+  <text x="256" y="425" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#8b2319">Blocked Automatically (Zero Leaks)</text>
+  <text x="256" y="445" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#8b2319">Conflicting aliases · Undated search stubs (Waktu Maghrib)</text>
+
+  <rect x="492" y="402" width="424" height="60" rx="10" fill="#e7f5ef" stroke="#176357" stroke-width="1.3"/>
+  <text x="704" y="425" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#114f45">Clean Enrichment &amp; Field Recovery</text>
+  <text x="704" y="445" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#114f45">/3/find/{imdb_id} fallback · Incomplete Primary movie field rescue</text>
+</svg>

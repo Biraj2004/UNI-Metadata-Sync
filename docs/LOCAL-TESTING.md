@@ -17,13 +17,17 @@ The Worker and Tailwind v4 setup website listen on [127.0.0.1:8787](http://127.0
 
 - Public setup page: open `http://127.0.0.1:8787/` in a browser and bring three already-configured links (`Primary AIOMetadata`, a different `Backup AIOMetadata`, and `AniSync`), verifying `/brand-mark.svg`, `/favicon.svg`, `/site.webmanifest`, `#credits`, and footer policy links render without CSP/console errors.
 - Keep `.dev.vars`, private manifest URLs, and generated `/u2..../manifest.json` URLs out of logs, screenshots, commits, and shared browser sessions.
-- Run `npm run test:live` in a second terminal while `npm run dev` is running to verify `/api/health` (`0.5.5`), single-tenant parity across 29 title fixtures and 12 live catalogs (including segregated `Search - Anime Series` & `Search - Anime Movies`), live Backup AIOMetadata, and `/api/setup` (`u2.` round-trip).
-- Production instance check: `GET https://uni-metadata-sync.newkid.workers.dev/api/health` returns `{"ok":true,"setupReady":true,"version":"0.5.0"}` (`Cache-Control: private, no-store`); see [Environment Bindings](../README.md#environment-bindings) for self-hosted deployments.
+- Run `npm run test:live` in a second terminal while `npm run dev` is running to verify `/api/health` (`0.5.5`), single-tenant parity across `37` title checks, `9` cross-route anime `[Filler]`/`[Mixed]`/`[Recap]` parity pairs, `12` live catalogs/searches/schedules (including segregated `Search - Anime Series` & `Search - Anime Movies`), live Backup AIOMetadata, and `/api/setup` (`u2.` round-trip).
+- Production instance check: `GET https://uni-metadata-sync.newkid.workers.dev/api/health` returns `{"ok":true,"setupReady":true,"version":"0.5.5"}` (`Cache-Control: private, no-store`); see [Environment Bindings](../README.md#environment-bindings) for self-hosted deployments.
+
+<p align="center">
+  <img src="../assets/diagrams/mobile-resilience-timeline.svg" alt="UnifiedMeta Mobile Resilience, Hedging &amp; Cache Tiers" width="900" />
+</p>
 
 ## Nuvio Web Enhanced & Stremio checks
 
-1. For `NuvioWebEnhanced` on [localhost:3000](http://localhost:3000/), use an isolated guest browser profile (**Continue without account**), open **Settings → Addons**, and install the generated UnifiedMeta manifest URL.
-2. Check movies (`Inception` via `tt1375666` and `tmdb:27205`), regular TV (`Breaking Bad`, `Money Heist`), native anime (`Bleach` `kitsu:244` with filler labels, `One Piece` `kitsu:12`, `TYBW` cours, `Mugen Train` movie vs. TV recut), and custom discovery/watchlist rows.
+1. For `NuvioWebEnhanced` (e.g. `node node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port 3104` or `localhost:3000`), use an isolated guest browser profile (**Launch as Guest** / `localStorage.nuvio_anon = "1"`), open **Settings → Addons** (`/settings?localTesting=true`), and install the generated UnifiedMeta manifest URL.
+2. Verify `/dashboard?localTesting=true` renders catalogs strictly top-to-bottom and cards strictly left-to-right, and test movies (`The Prestige`, `Inception` via `tt1375666` & `tmdb:27205`, `Waktu Maghrib` `tt25872924`), regular TV (`The Sopranos`, `Bloodhounds`, `Breaking Bad`, `Money Heist`), native anime across both Series & Anime search (`Bleach` `tt0434665`/`kitsu:244` with `204` filler/mixed tags, `Death Note` `tt0877057`/`kitsu:1376`, `One Piece` `tt0388629`/`kitsu:12`, `Tomodachi Game` `tt15830678`/`kitsu:45401`, `TYBW` cours, `Mugen Train` movie vs. TV recut), and custom discovery/watchlist rows.
 3. For Stremio Desktop or Web (`stremio://` button works on HTTPS deployments), test in an isolated profile or disable existing addons temporarily rather than deleting them so rollback takes one click.
 
 ## Metadata regression replay
