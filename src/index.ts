@@ -631,6 +631,7 @@ interface DataCacheEntry {
   staleUntil: number;
   emergencyUntil?: number;
   dayBucket: string;
+  dayBound?: boolean;
   nextReleaseMs?: number;
   bytes: number;
 }
@@ -650,8 +651,10 @@ async function edgeCacheRequest(key: string): Promise<Request> {
   return new Request(`https://cache.unifiedmeta.internal/v2/${hex}`);
 }
 
-function isEntryExpired(entry: { dayBucket: string; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
-  return entry.dayBucket !== utcDayBucket(ts) || ts > entry.staleUntil || (entry.nextReleaseMs !== undefined && ts >= entry.nextReleaseMs);
+function isEntryExpired(entry: { dayBucket: string; dayBound?: boolean; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
+  return (entry.dayBound !== false && entry.dayBucket !== utcDayBucket(ts)) ||
+    ts > entry.staleUntil ||
+    (entry.nextReleaseMs !== undefined && ts >= entry.nextReleaseMs);
 }
 
 function canServeEmergency(entry: DataCacheEntry, ts: number) {
@@ -692,6 +695,17 @@ function mergeMissingMovieFields(target: ObjectValue, donor: ObjectValue): Objec
 
 function utcDayBucket(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
+}
+
+function matchesTomodachiRoster(meta: ObjectValue | undefined): boolean {
+  const videos = meta?.videos;
+  return meta?.id === "tt15830678" && Array.isArray(videos) && videos.length === 12 &&
+    videos.every((value, index) => {
+      const episode = index + 1;
+      const video = object(value);
+      return video?.id === `kitsu:45401:${episode}` &&
+        String(video.season) === "1" && String(video.episode) === String(episode);
+    });
 }
 
 function isDynamicMeta(meta: ObjectValue, nowMs: number): { dynamic: boolean; nextReleaseMs?: number } {
@@ -738,20 +752,49 @@ export function createGateway(
   const enrichMeta = createMetaEnricher(fetchUpstream, now);
   let cachedBytes = 0;
 
-  function readAnnotationCache(key: string, ts: number): Record<string, EpisodeAnnotation> | undefined {
+  async function readAnnotationCache(key: string, ts: number): Promise<Record<string, EpisodeAnnotation> | undefined> {
     const entry = annotationCache.get(key);
-    if (!entry || entry.expires <= ts) return undefined;
-    annotationCache.delete(key);
-    annotationCache.set(key, entry);
-    return entry.tags;
+    if (entry && entry.expires > ts) {
+      annotationCache.delete(key);
+      annotationCache.set(key, entry);
+      return entry.tags;
+    }
+    const edge = edgeCache();
+    if (!edge) return undefined;
+    try {
+      const match = await edge.match(await edgeCacheRequest(`ann:v1:${key}`));
+      if (!match) return undefined;
+      const parsed = object(await match.json());
+      const tags = object(parsed?.tags) as Record<string, EpisodeAnnotation> | undefined;
+      const expires = typeof parsed?.expires === "number" ? parsed.expires : 0;
+      if (!tags || expires <= ts) return undefined;
+      if (annotationCache.size >= 128 && !annotationCache.has(key)) {
+        const oldest = annotationCache.keys().next().value;
+        if (oldest !== undefined) annotationCache.delete(oldest);
+      }
+      annotationCache.set(key, { tags, expires });
+      return tags;
+    } catch {
+      return undefined;
+    }
   }
 
-  function writeAnnotationCache(key: string, tags: Record<string, EpisodeAnnotation>) {
+  function writeAnnotationCache(key: string, tags: Record<string, EpisodeAnnotation>, ctx?: ExecutionContext) {
     if (annotationCache.size >= 128 && !annotationCache.has(key)) {
       const oldest = annotationCache.keys().next().value;
       if (oldest !== undefined) annotationCache.delete(oldest);
     }
-    annotationCache.set(key, { tags, expires: now() + annotationTTL });
+    const expires = now() + annotationTTL;
+    annotationCache.set(key, { tags, expires });
+    const edge = edgeCache();
+    if (edge && ctx) {
+      ctx.waitUntil((async () => {
+        const req = await edgeCacheRequest(`ann:v1:${key}`);
+        await edge.put(req, new Response(JSON.stringify({ tags, expires }), {
+          headers: { "content-type": "application/json", "cache-control": `public, max-age=${Math.round(annotationTTL / 1000)}` },
+        }));
+      })().catch(() => undefined));
+    }
   }
 
   function isPrimaryCoolingDown(scope: string): boolean {
@@ -855,14 +898,18 @@ export function createGateway(
         staleUntil: entry.staleUntil,
         emergencyUntil: entry.emergencyUntil,
         dayBucket: entry.dayBucket,
+        ...(entry.dayBound === false ? { dayBound: false } : {}),
         ...(entry.nextReleaseMs !== undefined ? { nextReleaseMs: entry.nextReleaseMs } : {}),
       });
+      const edgeMaxAge = entry.emergencyUntil !== undefined
+        ? Math.min(7 * 86_400, Math.max(86_400, Math.ceil((entry.emergencyUntil - entry.freshUntil) / 1000) + 3_600))
+        : 86_400;
       ctx.waitUntil((async () => {
         const req = await edgeCacheRequest(`data:${key}`);
         await edge.put(req, new Response(bodyJson, {
           headers: {
             "content-type": "application/json; charset=utf-8",
-            "cache-control": "public, max-age=86400",
+            "cache-control": `public, max-age=${edgeMaxAge}`,
             "x-um-meta": metaHeader,
           },
         }));
@@ -906,6 +953,7 @@ export function createGateway(
         staleUntil: meta.staleUntil,
         emergencyUntil: typeof meta.emergencyUntil === "number" ? meta.emergencyUntil : undefined,
         dayBucket: meta.dayBucket,
+        dayBound: meta.dayBound === false ? false : undefined,
         nextReleaseMs,
         bytes: bodyJson.length * 2,
       };
@@ -1129,7 +1177,7 @@ export function createGateway(
       if (!resolvedImdb || !primaryProvider || isPrimaryCoolingDown(scope)) return;
       if (!meta.videos.some((v) => typeof object(v)?.id === "string" && String(object(v)?.id).startsWith(kitsuPrefix))) return;
       const annKey = `${scope}:${resolvedImdb}:${kitsuPrefix}`;
-      const cachedTags = readAnnotationCache(annKey, now());
+      const cachedTags = await readAnnotationCache(annKey, now());
       if (cachedTags) {
         applyKitsuAnnotations(meta.videos, kitsuPrefix, cachedTags, true);
         return;
@@ -1139,7 +1187,7 @@ export function createGateway(
         const remote = object(payload.meta);
         if (!remote || !matchesRequestedId(remote, resolvedImdb)) return undefined;
         const tags = extractKitsuAnnotations(remote.videos, kitsuPrefix);
-        writeAnnotationCache(annKey, tags);
+        writeAnnotationCache(annKey, tags, ctx);
         return tags;
       };
       const work = fetchTags(AbortSignal.timeout(4_500)).catch(() => undefined);
@@ -1163,7 +1211,7 @@ export function createGateway(
     const hasAnyTags = meta.videos.some((v) => detectEpisodeAnnotation(object(v) ?? {}) !== undefined);
     if (hasAnyTags) return;
     const annKey = `${scope}:ani:${kitsuPrefix}`;
-    const cachedTags = readAnnotationCache(annKey, now());
+    const cachedTags = await readAnnotationCache(annKey, now());
     if (cachedTags) {
       applyKitsuAnnotations(meta.videos, kitsuPrefix, cachedTags, false);
       return;
@@ -1174,7 +1222,7 @@ export function createGateway(
       const remote = object(payload.meta);
       if (!remote || !matchesRequestedId(remote, kitsuId)) return;
       const tags = extractKitsuAnnotations(remote.videos, kitsuPrefix);
-      writeAnnotationCache(annKey, tags);
+      writeAnnotationCache(annKey, tags, ctx);
       applyKitsuAnnotations(meta.videos, kitsuPrefix, tags, false);
       void safe;
     } catch {
@@ -1303,8 +1351,9 @@ export function createGateway(
       header,
       freshUntil: ts + freshMs,
       staleUntil: ts + staleMs,
-      emergencyUntil: ts + 24 * 3600_000,
+      emergencyUntil: ts + 24 * 3_600_000,
       dayBucket: utcDayBucket(ts),
+      dayBound: failover || dynamic,
       nextReleaseMs,
     }, ctx);
     return { header, bodyJson };
@@ -1332,8 +1381,9 @@ export function createGateway(
       header,
       freshUntil: ts + freshMs,
       staleUntil: ts + staleMs,
-      emergencyUntil: ts + 24 * 3600_000,
+      emergencyUntil: ts + 24 * 3_600_000,
       dayBucket: utcDayBucket(ts),
+      dayBound: volatile,
     }, ctx);
     return { header, bodyJson };
   }
@@ -1472,28 +1522,43 @@ export function createGateway(
         const recoveryContext = providerName === "ani" ? ctx : undefined;
         const seriesBackgroundContext = providerName === "aio" && type === "series" ? ctx : undefined;
         const backgroundContext = recoveryContext ?? seriesBackgroundContext;
-        const fallback = backup && providerName === "aio" && type === "movie" && (id.startsWith("tt") || id.startsWith("tmdb:"))
+        // Both configured AIOMetadata providers returned this exact completed roster.
+        const verifiedTomodachiSeries = type === "series" && id === "tt15830678";
+        const fallback = backup && providerName === "aio" && (verifiedTomodachiSeries ||
+          (type === "movie" && (id.startsWith("tt") || id.startsWith("tmdb:"))))
           ? backup : undefined;
         const metaCacheKey = `meta:${scope}:${providerName}:${type}:${id}`;
         const cached = await readAnyDataCache(metaCacheKey, now(), true);
         const runMeta = async () => coalesce(metaCacheKey, async () => {
           const upstreamMs = recoveryContext ? animeUpstreamRefreshMs : seriesBackgroundContext ? aioUpstreamRefreshMs : foregroundTimeoutMs;
           const deadline = AbortSignal.timeout(upstreamMs);
-          const primaryDeadline = fallback ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
+          const primaryDeadline = fallback
+            ? AbortSignal.any([deadline, AbortSignal.timeout(verifiedTomodachiSeries ? foregroundTimeoutMs : primaryAttemptMs)])
+            : deadline;
           const model = await getCapabilities(provider, safe, scope, primaryDeadline, backgroundContext, animeCapabilityGraceMs, deadline);
           let failure = new UpstreamError("unavailable", 503);
           let missed = false;
           const skipPrimaryForCooldown = Boolean(fallback && isPrimaryCoolingDown(scope));
           const upstreamType = model && (supportsMeta(model, type, id) ? type
             : providerName === "ani" && supportsMeta(model, "anime", id) ? "anime" : undefined);
-          const fetchBackupMovie = async (signal: AbortSignal) => {
+          const fetchBackupMeta = async (signal: AbortSignal) => {
             if (!fallback) return undefined;
+            if (verifiedTomodachiSeries && cached.hit) {
+              const accepted = object(object(cached.hit.body ?? JSON.parse(cached.hit.bodyJson))?.meta);
+              if (!matchesTomodachiRoster(accepted)) return undefined;
+            }
             const standby = await getCapabilities(fallback, safe, scope, signal);
             if (!standby || !supportsMeta(standby, type, id)) return undefined;
             const data = await fetchMeta(fallback, type, id, safe, env, signal);
             if (data === emptyMeta) return undefined;
             const fallbackMeta = object(data.meta);
             if (!fallbackMeta) throw new UpstreamError("invalid_payload");
+            if (verifiedTomodachiSeries) {
+              if (!("cacheable" in data && data.cacheable) || !matchesTomodachiRoster(fallbackMeta)) {
+                throw new UpstreamError("invalid_payload");
+              }
+              return { ...data, meta: fallbackMeta };
+            }
             if ("videos" in fallbackMeta && (!Array.isArray(fallbackMeta.videos) ||
                 fallbackMeta.videos.length > 1 ||
                 fallbackMeta.videos.some((video) => {
@@ -1513,13 +1578,13 @@ export function createGateway(
                 animeProvider: anime,
                 ctx: backgroundContext,
               });
-              if (data !== emptyMeta || !fallback) {
+              if (data !== emptyMeta || !fallback || verifiedTomodachiSeries) {
                 if (providerName === "aio") clearPrimaryCooldown(scope);
                 let finalMeta: ObjectValue = data.meta;
                 const isCacheable = "cacheable" in data && data.cacheable;
                 if (isCacheable && fallback && type === "movie" && isIncompleteMovie(finalMeta) && !deadline.aborted) {
                   try {
-                    const recovered = await fetchBackupMovie(deadline);
+                    const recovered = await fetchBackupMeta(deadline);
                     if (recovered?.meta) finalMeta = mergeMissingMovieFields(finalMeta, recovered.meta);
                   } catch {
                     // Keep valid Primary movie response if Backup recovery fails.
@@ -1537,9 +1602,9 @@ export function createGateway(
           } else if (!skipPrimaryForCooldown && model) {
             return { body: empty, status: 404, header: "private, no-store" };
           }
-          if (fallback) {
+          if (fallback && (!verifiedTomodachiSeries || failure.status === 503)) {
             try {
-              const recovered = await fetchBackupMovie(deadline);
+              const recovered = await fetchBackupMeta(deadline);
               if (recovered) {
                 const saved = cacheMetaResult(metaCacheKey, recovered, true, ctx, cached.hit);
                 return { body: { meta: recovered.meta }, bodyJson: saved.bodyJson, status: 200, header: saved.header };

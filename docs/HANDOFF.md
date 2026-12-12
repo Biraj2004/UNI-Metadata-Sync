@@ -1,6 +1,17 @@
 # UnifiedMeta handoff
 
-Updated 12 December 2026.
+Updated 13 December 2026.
+
+## Timeout poisoning, L2 annotations, and midnight SWR fix
+
+- Fixed transient timeout/network-error negative-cache poisoning in `src/enrichment.ts` so temporary Kitsu/MDBList/TMDB timeouts during weak mobile runs no longer lock titles out of enrichment for 15 minutes (`negativeTTL`), and aligned enrichment fallback posters directly to `w500`.
+- Persisted `annotationCache` (`ann:v1:*`) to Cloudflare L2 Edge Cache (`caches.default`) under hashed keys so cold isolates retain verified `[Filler]`/`[Mixed]` badges without repeating extra upstream subrequests; exempted completed static metadata and non-live catalogs from blanket 00:00 UTC midnight expiration (`dayBound: false`) while preserving midnight rollover on live/search/dynamic entries.
+- Verified `typecheck`, `lint` (`0` warnings/errors), `78/78` tests (`tests/gateway.test.mjs`), `cf build` (`33.53 kB` gzip Worker), and `cf deploy --prebuilt --dry-run` (`32.59 KiB` gzip upload) before pushing to `origin/main` alongside `NuvioWebEnhanced` idempotent `502`/`503`/`504`/network-handoff retry resilience (`93/93` tests). Optional cross-PoP L3 SQLite Durable Objects remain unprovisioned pending explicit Cloudflare provisioning approval.
+
+## Tomodachi Game metadata recovery
+
+- `main` is the development and production branch. Tomodachi Game (`tt15830678`) has an exact Backup exception for the 12 verified `kitsu:45401` episode IDs in Season 1. Any conflicting roster or numbering is rejected. All other series retain their existing provider ownership. After a foreground timeout, eligible recovery can finish within the existing background budget.
+- Prison Break artwork delays were observed on the mobile browser while catalog JSON succeeded. Giving visible images higher browser priority did not complete the slow transfers in the test window. Keep decorated URLs until a smaller equivalent from the same provider is verified.
 
 ## Cellular stability candidate
 

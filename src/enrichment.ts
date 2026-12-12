@@ -71,6 +71,7 @@ interface DisplayFallbackData {
 
 interface ResolvedEnrichment {
   verifiedMatch: boolean;
+  transientError?: boolean;
   malId?: number;
   anilistId?: number;
   tvdbId?: number;
@@ -88,7 +89,6 @@ const enrichmentBudgetMs = 2_800;
 const maxParentHops = 2;
 const ytKeyPattern = /^[A-Za-z0-9_-]{11}$/;
 const tmdbImageW500 = "https://image.tmdb.org/t/p/w500";
-const tmdbImageW780 = "https://image.tmdb.org/t/p/w780";
 const tmdbImageW1280 = "https://image.tmdb.org/t/p/w1280";
 const allowedHosts = new Set(["kitsu.app", "api.mdblist.com", "api.themoviedb.org"]);
 const kitsuParentRoleOrder = new Map([
@@ -401,7 +401,7 @@ function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" |
     mediaType,
     startDate,
     description: typeof data.overview === "string" && data.overview.trim() ? data.overview.trim() : undefined,
-    poster: typeof data.poster_path === "string" && data.poster_path.startsWith("/") ? `${tmdbImageW780}${data.poster_path}` : undefined,
+    poster: typeof data.poster_path === "string" && data.poster_path.startsWith("/") ? `${tmdbImageW500}${data.poster_path}` : undefined,
     background: typeof data.backdrop_path === "string" && data.backdrop_path.startsWith("/") ? `${tmdbImageW1280}${data.backdrop_path}` : undefined,
     releaseInfo: releaseYear,
     runtime: formatTmdbRuntime(data, mediaType),
@@ -519,8 +519,13 @@ export function createMetaEnricher(
   const seasonCache = new Map<string, { value: TmdbSeasonCredits; expires: number }>();
   const inflight = new Map<string, Promise<ResolvedEnrichment | undefined>>();
 
-  async function fetchJson(url: URL, signal: AbortSignal, accept = "application/json"): Promise<ObjectValue | undefined> {
-    if (url.protocol !== "https:" || !allowedHosts.has(url.hostname)) return undefined;
+  async function fetchJsonStatus(
+    url: URL,
+    signal: AbortSignal,
+    accept = "application/json",
+  ): Promise<{ data?: ObjectValue; transientError?: boolean }> {
+    if (url.protocol !== "https:" || !allowedHosts.has(url.hostname)) return {};
+    if (signal.aborted) return { transientError: true };
     try {
       const response = await fetchUpstream(url, {
         headers: { accept },
@@ -530,14 +535,15 @@ export function createMetaEnricher(
       if (!response.ok || (response.status >= 300 && response.status < 400) ||
           Number(response.headers.get("content-length")) > maxEnrichmentBytes) {
         await response.body?.cancel().catch(() => undefined);
-        return undefined;
+        // Only treat HTTP 404 (not timeout/429/5xx/redirect/auth) as a verified non-match.
+        return response.status === 404 ? {} : { transientError: true };
       }
       const contentType = response.headers.get("content-type") ?? "";
       if (contentType && !/^application\/(?:json|[\w.+-]+\+json)(?:\s*;|$)/i.test(contentType)) {
         await response.body?.cancel().catch(() => undefined);
-        return undefined;
+        return { transientError: true };
       }
-      if (!response.body) return object(await response.json());
+      if (!response.body) return { data: object(await response.json()) };
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
       let bytes = 0;
@@ -549,18 +555,22 @@ export function createMetaEnricher(
           bytes += chunk.value.byteLength;
           if (bytes > maxEnrichmentBytes) {
             await reader.cancel().catch(() => undefined);
-            return undefined;
+            return { transientError: true };
           }
           text += decoder.decode(chunk.value, { stream: true });
         }
-        return object(JSON.parse(text + decoder.decode()));
+        return { data: object(JSON.parse(text + decoder.decode())) };
       } catch {
         await reader.cancel().catch(() => undefined);
-        return undefined;
+        return { transientError: true };
       }
     } catch {
-      return undefined;
+      return { transientError: true };
     }
+  }
+
+  async function fetchJson(url: URL, signal: AbortSignal, accept = "application/json"): Promise<ObjectValue | undefined> {
+    return (await fetchJsonStatus(url, signal, accept)).data;
   }
 
   function remember<K, V>(store: Map<K, { value: V; expires: number }>, key: K, value: V, ttl: number) {
@@ -648,9 +658,10 @@ export function createMetaEnricher(
     signal: AbortSignal,
     initialTmdb?: number,
     initialImdb?: string,
-  ): Promise<{ tmdbId?: number; imdbId?: string }> {
+  ): Promise<{ tmdbId?: number; imdbId?: string; transientError?: boolean }> {
     let candidateTmdb = initialTmdb;
     let candidateImdb = initialImdb;
+    let transientError = false;
     const mapKey = !candidateTmdb && (info.malId || info.tvdbId || candidateImdb)
       ? `${mediaType}:${info.malId ?? ""}:${info.tvdbId ?? ""}:${candidateImdb ?? ""}:${Boolean(keys.mdblistApiKey)}:${Boolean(keys.tmdbApiKey)}`
       : undefined;
@@ -663,8 +674,9 @@ export function createMetaEnricher(
       const mdbType = mediaType === "movie" ? "movie" : "show";
       const mdbUrl = new URL(`https://api.mdblist.com/mal/${mdbType}/${info.malId}`);
       mdbUrl.searchParams.set("apikey", keys.mdblistApiKey);
-      const mdbBody = await fetchJson(mdbUrl, signal);
-      const mdbIds = object(mdbBody?.ids);
+      const mdbRes = await fetchJsonStatus(mdbUrl, signal);
+      if (mdbRes.transientError) transientError = true;
+      const mdbIds = object(mdbRes.data?.ids);
       candidateTmdb = positiveInt(mdbIds?.tmdb) ?? candidateTmdb;
       candidateImdb = imdbString(mdbIds?.imdb) ?? candidateImdb;
     }
@@ -675,18 +687,20 @@ export function createMetaEnricher(
       const findUrl = new URL(`https://api.themoviedb.org/3/find/${encodeURIComponent(externalId)}`);
       findUrl.searchParams.set("api_key", keys.tmdbApiKey);
       findUrl.searchParams.set("external_source", source);
-      const found = await fetchJson(findUrl, signal);
-      const results = found?.[mediaType === "movie" ? "movie_results" : "tv_results"];
+      const foundRes = await fetchJsonStatus(findUrl, signal);
+      if (foundRes.transientError) transientError = true;
+      const results = foundRes.data?.[mediaType === "movie" ? "movie_results" : "tv_results"];
       if (Array.isArray(results)) {
         candidateTmdb = positiveInt(object(results[0])?.id);
       }
     }
 
     const result = { tmdbId: candidateTmdb, imdbId: candidateImdb };
-    if (mapKey) {
+    // Never poison mapping negative cache on timeouts or transient network failures.
+    if (mapKey && (result.tmdbId || (!transientError && !signal.aborted))) {
       remember(mdbCache, mapKey, result, result.tmdbId ? enrichmentTTL : negativeTTL);
     }
-    return result;
+    return { ...result, transientError };
   }
 
   async function fetchTmdbDetails(
@@ -863,6 +877,7 @@ export function createMetaEnricher(
     if (!candidateTmdb || !keys.tmdbApiKey) {
       return {
         verifiedMatch: false,
+        transientError: direct.transientError,
         malId: info.malId,
         anilistId: info.anilistId,
         tvdbId: info.tvdbSeason && info.tvdbSeason > 1 ? undefined : info.tvdbId,
@@ -895,6 +910,7 @@ export function createMetaEnricher(
     const fallback = await buildParentSeasonFallback(info, fallbackTmdb, keys.tmdbApiKey, signal);
     return {
       verifiedMatch: false,
+      transientError: direct.transientError || (!tmdb && Boolean(candidateTmdb)),
       malId: info.malId,
       anilistId: info.anilistId,
       fallback,
@@ -941,7 +957,7 @@ export function createMetaEnricher(
       const resolved = isKitsu
         ? await resolveKitsu(meta, keys, signal)
         : await resolveExistingTmdb(meta, keys, signal);
-      if (resolved) {
+      if (resolved && (resolved.verifiedMatch || (!signal.aborted && !resolved.transientError && Boolean(resolved.fallback)))) {
         remember(cache, cacheKey, resolved, resolved.verifiedMatch ? enrichmentTTL : negativeTTL);
       }
       return resolved;

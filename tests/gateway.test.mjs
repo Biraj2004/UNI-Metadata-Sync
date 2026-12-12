@@ -1370,6 +1370,65 @@ test("uses AIOMETADATA_BACKUP_ORIGIN for cross-host single-tenant movie failover
   assert.equal(blockedRes.status, 503);
 });
 
+test("recovers Tomodachi Game on outage only with the exact verified season and episode IDs", { timeout: 12_000 }, async () => {
+  const title = { id: "tt15830678", type: "series", name: "Tomodachi Game" };
+  const videos = Array.from({ length: 12 }, (_, index) => ({
+    id: `kitsu:45401:${index + 1}`, season: 1, episode: index + 1, title: `Episode ${index + 1}`,
+  }));
+  const fixtureEnv = {
+    ...env,
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup-aio.example/stremio/backup-profile/manifest.json",
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup-aio.example",
+  };
+  const path = `/${key}/meta/series/${title.id}.json`;
+  for (const candidate of [
+    { ...title, videos },
+    { ...title, videos: videos.slice(0, -1) },
+    { ...title, videos: [{ ...videos[0], season: 2 }, ...videos.slice(1)] },
+    { ...title, videos: [{ ...videos[0], id: "kitsu:99:1" }, ...videos.slice(1)] },
+    { ...title, id: "kitsu:45401", imdb_id: title.id, videos },
+  ]) {
+    const h = harness((url) => {
+      if (url.pathname.endsWith("/manifest.json")) return aio;
+      return url.hostname === "aio.example" ? new Response(null, { status: 503 }) : { meta: candidate };
+    }, fixtureEnv);
+    const response = await h.request(path);
+    assert.equal(response.status, candidate.videos === videos && candidate.id === title.id ? 200 : 503);
+    if (response.status === 200) {
+      assert.deepEqual((await response.json()).meta.videos, videos);
+      assert.equal(response.headers.get("cache-control"), "private, max-age=30, stale-while-revalidate=90");
+    }
+  }
+  for (const primaryResult of [{ ...title, videos }, {}]) {
+    const h = harness((url) => url.pathname.endsWith("/manifest.json") ? aio : { meta: primaryResult }, fixtureEnv);
+    assert.equal((await h.request(path)).status, 200);
+    assert.equal(h.calls.some(({url}) => url.hostname === "backup-aio.example"), false);
+  }
+
+  const background = [];
+  const gateway = createGateway(async (url, { signal }) => {
+    if (url.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (url.hostname === "aio.example") {
+      await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    }
+    return Response.json({ meta: { ...title, videos } });
+  }, () => undefined);
+  const request = () => gateway.fetch(new Request(`https://gw.test${path}`), fixtureEnv, {
+    waitUntil: (work) => background.push(work),
+  });
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const first = await request();
+    assert.ok(first.status === 200 || first.status === 503);
+    await Promise.all(background);
+    const retry = await request();
+    assert.equal(retry.status, 200);
+    assert.deepEqual((await retry.json()).meta.videos, videos);
+  } finally {
+    clearInterval(keepAlive);
+  }
+});
+
 test("fast-fails to Backup during Primary 429 cooldown, fails over matching catalogs, and recovers when Primary heals", async () => {
   let clock = Date.parse("2026-12-07T18:00:00Z");
   let primaryStatus = 200;
@@ -2468,6 +2527,109 @@ test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780
     const g3 = makeGateway();
     const retained = await g3.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env);
     assert.deepEqual((await retained.json()).meta.videos, firstPayload.meta.videos);
+  } finally {
+    if (prevCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = prevCaches;
+  }
+});
+
+test("transient enrichment failures do not poison negative cache and L2 shares annotations across midnight", async () => {
+  const prevCaches = globalThis.caches;
+  const edgeStore = new Map();
+  globalThis.caches = {
+    default: {
+      async match(req) { return edgeStore.get(typeof req === "string" ? req : req.url)?.clone(); },
+      async put(req, res) { edgeStore.set(typeof req === "string" ? req : req.url, res.clone()); },
+    },
+  };
+  const waited = [];
+  const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
+  let clock = Date.parse("2026-12-12T23:55:00Z");
+  let mdblistFail = true;
+  let imdbAnnotationFetches = 0;
+
+  try {
+    const upstream = (input) => {
+      const url = new URL(input);
+      if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return Response.json(aio);
+      if (url.hostname === "ani.example" && url.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A1376")) {
+        return Response.json({
+          meta: {
+            id: "kitsu:1376",
+            type: "series",
+            name: "Death Note",
+            imdb_id: "tt0877057",
+            releaseInfo: "2006-2007",
+            status: "Ended",
+            videos: [{ id: "kitsu:1376:1", title: "Rebirth", episode: 1, season: 1, released: "2006-10-04T00:00:00Z" }],
+          },
+        });
+      }
+      if (url.pathname.endsWith("/meta/series/tt0877057.json")) {
+        imdbAnnotationFetches += 1;
+        return Response.json({
+          meta: {
+            id: "tt0877057",
+            type: "series",
+            name: "Death Note",
+            videos: [{ id: "kitsu:1376:1", title: "[Mixed] Rebirth", episode: 1, season: 1 }],
+          },
+        });
+      }
+      if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/1376") {
+        return Response.json({
+          data: { id: "1376", attributes: { episodeLength: 23, status: "finished" } },
+          included: [{ type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "1535" } }],
+        });
+      }
+      if (url.hostname === "api.mdblist.com") {
+        if (mdblistFail) return new Response(null, { status: 503 });
+        return Response.json({ ids: { tmdb: 13916, imdb: "tt0877057" } });
+      }
+      if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/13916") {
+        return Response.json({
+          id: 13916,
+          first_air_date: "2006-10-04",
+          external_ids: { imdb_id: "tt0877057" },
+          credits: { cast: [{ id: 1, name: "Mamoru Miyano", character: "Light Yagami" }], crew: [] },
+        });
+      }
+      return Response.json({}, { status: 404 });
+    };
+
+    const g1 = createGateway(async (u) => upstream(u), () => undefined, () => clock);
+    const enrichEnv = { ...env, TMDB_API_KEY: "fixture-tmdb", MDBLIST_API_KEY: "fixture-mdb" };
+    const first = await g1.fetch(new Request(`https://gw.test/${key}/meta/series/kitsu%3A1376.json`), enrichEnv, ctx);
+    const firstBody = await first.json();
+    assert.equal(firstBody.meta.videos[0].title, "[Mixed] Rebirth");
+    assert.equal(firstBody.meta.cast, undefined);
+    await Promise.all(waited);
+    assert.equal(imdbAnnotationFetches, 1);
+
+    // Completed static metadata remains valid across UTC midnight rollover inside its 15m fresh window.
+    clock = Date.parse("2026-12-13T00:02:00Z");
+    const g2 = createGateway(async (u) => upstream(u), () => undefined, () => clock);
+    const warmAfterMidnight = await g2.fetch(new Request(`https://gw.test/${key}/meta/series/kitsu%3A1376.json`), enrichEnv, ctx);
+    assert.equal((await warmAfterMidnight.json()).meta.videos[0].title, "[Mixed] Rebirth");
+    assert.equal(imdbAnnotationFetches, 1);
+
+    // Once upstream MDBList recovers 2 minutes later (inside 15m negativeTTL), same isolate g1 retries cleanly without negative poisoning.
+    mdblistFail = false;
+    clock += 10_000;
+    const animeRouteRecovered = await g1.fetch(new Request(`https://gw.test/${key}/meta/anime/kitsu%3A1376.json`), enrichEnv, ctx);
+    assert.equal((await animeRouteRecovered.json()).meta.cast[0], "Mamoru Miyano");
+    await Promise.all(waited);
+    assert.equal(imdbAnnotationFetches, 1);
+
+    // Fresh isolate g3 with empty L1/L2 metadata still reuses L2 annotationCache without re-fetching tt0877057.
+    for (const [cacheUrl, res] of edgeStore.entries()) {
+      if (res.headers.get("x-um-meta")) edgeStore.delete(cacheUrl);
+    }
+    const g3 = createGateway(async (u) => upstream(u), () => undefined, () => clock);
+    const recoveredFromL2Ann = await g3.fetch(new Request(`https://gw.test/${key}/meta/series/kitsu%3A1376.json`), enrichEnv, ctx);
+    assert.equal((await recoveredFromL2Ann.json()).meta.videos[0].title, "[Mixed] Rebirth");
+    assert.equal(imdbAnnotationFetches, 1);
   } finally {
     if (prevCaches === undefined) delete globalThis.caches;
     else globalThis.caches = prevCaches;
