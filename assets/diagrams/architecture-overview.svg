@@ -52,7 +52,7 @@
   <rect x="48" y="242" width="864" height="260" rx="14" fill="#ffffff" stroke="#17373a" stroke-width="2"/>
   <rect x="48" y="242" width="864" height="38" rx="14" fill="#17373a"/>
   <rect x="48" y="266" width="864" height="14" fill="#17373a"/>
-  <text x="68" y="266" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">UnifiedMeta Cloudflare Worker Gateway (123.45 kB / 30.74 kB gzip)</text>
+  <text x="68" y="266" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">UnifiedMeta Cloudflare Worker Gateway (151.24 kB / 37.21 kB gzip)</text>
   <text x="892" y="266" text-anchor="end" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#b7ded3">/u2.&lt;sealed&gt;/* · /api/*</text>
 
   <!-- Module Cards Inside Worker -->
@@ -63,10 +63,10 @@
   <text x="82" y="369" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Split Anime Series/Movies · 2 MB catalogs</text>
 
   <rect x="348" y="296" width="264" height="86" rx="8" fill="#eef5f2" stroke="#b9cec6" stroke-width="1.2"/>
-  <text x="362" y="317" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">2. Protocol &amp; Parity</text>
-  <text x="362" y="335" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">src/protocol.ts</text>
-  <text x="362" y="353" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Cross-ID validation · Stub &amp; tail pruning</text>
-  <text x="362" y="369" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">[Filler]/[Mixed]/[Recap] sync · No leaks</text>
+  <text x="362" y="317" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">2. Protocol &amp; OVA Recovery</text>
+  <text x="362" y="335" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">protocol.ts · anime-recovery.ts</text>
+  <text x="362" y="353" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Cross-ID · w500/w1280 · Tail pruning</text>
+  <text x="362" y="369" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">OVA-hijack + S2 recovery · Fillers sync</text>
 
   <rect x="628" y="296" width="264" height="86" rx="8" fill="#eef5f2" stroke="#b9cec6" stroke-width="1.2"/>
   <text x="642" y="317" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">3. Setup &amp; Crypto</text>
@@ -77,9 +77,9 @@
   <!-- Caching & Resilience Strip Inside Worker -->
   <rect x="68" y="396" width="824" height="90" rx="8" fill="#e7f5ef" stroke="#176357" stroke-width="1.3"/>
   <text x="84" y="418" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#114f45">4. Multi-Layer Resilience &amp; Mobile Performance</text>
-  <text x="84" y="438" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• L1 Isolate RAM (single-pass bodyJson, 96 entries / 8 MB)  +  L2 Cloudflare PoP caches.default (SHA-256 keys, zero secrets)</text>
-  <text x="84" y="456" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• In-flight request coalescing · Decoupled getCapabilities/SWR signals · 15–18s waitUntil background recovery</text>
-  <text x="84" y="474" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Last-Known-Good (LKG) stale survival returns HTTP 200 on upstream outages · private Cache-Control everywhere</text>
+  <text x="84" y="438" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• L1 RAM (96 entries, 2.2 MB/item) + L2 Cloudflare PoP caches.default (up to 4 MB meta, ann:v1 annotations)</text>
+  <text x="84" y="456" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Non-poisoning enrichment errors · Non-midnight static SWR · 15–18s waitUntil background recovery</text>
+  <text x="84" y="474" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Last-Known-Good (LKG, 24h cap) returns HTTP 200 on outages · private Cache-Control everywhere</text>
 
   <!-- Output Arrows -->
   <line x1="210" y1="502" x2="210" y2="538" stroke="#17373a" stroke-width="1.8" marker-end="url(#arrow)"/>

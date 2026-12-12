@@ -41,7 +41,7 @@
   <text x="480" y="293" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14.5" font-weight="700" fill="#17373a">Bidirectional Annotation Reconciliation (syncAnimeAnnotations / protocol.ts)</text>
   <text x="480" y="316" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#4b6461">Only for verified matching pairs — merges missing [Filler], [Mixed], and [Recap] badges across tt* &lt;-&gt; kitsu:*</text>
   <text x="480" y="336" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" fill="#114f45">Playback video IDs stay 100% untouched. Scope guard (start-year &amp; Ep-1 air date &lt;= 14d) blocks sequel/remake leaks.</text>
-  <text x="480" y="362" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11.5" font-weight="700" fill="#176357">9/9 Live Pairs Verified: Bleach 366 (204=204) · Death Note 37 (4=4) · One Piece 1181 (137=137) · Naruto · AoT · HxH · FMA</text>
+  <text x="480" y="362" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" font-weight="700" fill="#176357">Bleach 366 · One Piece 1,181 · Dark Summoner 11 · Black Clover tt7441658 S1(170)+S2(12) == kitsu:13209+50024</text>
 
   <!-- Guards Strip -->
   <rect x="44" y="402" width="424" height="60" rx="10" fill="#fdf0ee" stroke="#c74a3c" stroke-width="1.3"/>
@@ -49,6 +49,6 @@
   <text x="256" y="445" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#8b2319">Conflicting aliases · Undated search stubs (Waktu Maghrib)</text>
 
   <rect x="492" y="402" width="424" height="60" rx="10" fill="#e7f5ef" stroke="#176357" stroke-width="1.3"/>
-  <text x="704" y="425" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#114f45">Clean Enrichment &amp; Field Recovery</text>
-  <text x="704" y="445" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#114f45">/3/find/{imdb_id} fallback · Incomplete Primary movie field rescue</text>
+  <text x="704" y="425" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12.5" font-weight="700" fill="#114f45">OVA-Hijack &amp; Field Recovery (anime-recovery.ts)</text>
+  <text x="704" y="445" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#114f45">TVDB/Kitsu verify + S2 air-date match · ann:v1 L2 cache</text>
 </svg>
