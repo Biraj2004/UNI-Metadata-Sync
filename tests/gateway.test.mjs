@@ -135,6 +135,81 @@ test("does not silently choose between conflicting rows with the same video ID",
   assert.equal((await h.request(`/${key}/meta/series/${imdb.id}.json`)).status, 502);
 });
 
+test("preserves a name-only episode label and rejects underscore-delimited release names", async () => {
+  const annotated = { id: native.videos[0].id, season: 1, episode: 64, name: "[Mixed] The verified label" };
+  const filename = { ...native.videos[1], title: "Example_S01E366_1080p_WEB-DL", name: "The finale" };
+  const h = harness((url) => url.pathname.includes("/meta/") ? { meta: { ...native, videos: [annotated, filename] } } : undefined);
+  const { meta } = await (await h.request(`/${key}/meta/series/kitsu%3A244.json`)).json();
+  assert.deepEqual(meta.videos.map(({ id, title }) => [id, title]), [
+    [annotated.id, annotated.name], [filename.id, filename.name],
+  ]);
+});
+
+test("TMDB enrichment preserves rating attribution and cannot leak title identity through a warm cache", async () => {
+  const correct = { id: "tt1375666", type: "movie", name: "Inception", tmdbId: 27205 };
+  const wrong = { id: "tt0482571", type: "movie", name: "The Prestige", tmdbId: 27205, imdbRating: "8.5" };
+  const h = harness((url) => {
+    if (url.pathname === "/3/movie/27205") return { id: 27205, imdb_id: correct.id, runtime: 148, vote_average: 8.7,
+      credits: { cast: [{ id: 1, name: "Fixture Actor", character: "Fixture Character" }] } };
+    if (url.pathname.includes("/meta/")) return { meta: url.pathname.includes(correct.id) ? correct : wrong };
+  }, { TMDB_API_KEY: "fixture-tmdb-key" });
+  const { meta: enriched } = await (await h.request(`/${key}/meta/movie/${correct.id}.json`)).json();
+  assert.ok(enriched.runtime);
+  assert.equal(enriched.imdbRating, undefined);
+  const { meta: kept } = await (await h.request(`/${key}/meta/movie/${wrong.id}.json`)).json();
+  assert.equal(kept.id, wrong.id);
+  assert.equal(kept.imdbRating, wrong.imdbRating);
+  assert.equal(kept.runtime, undefined);
+  assert.equal(kept.imdb_id, undefined);
+  assert.equal(kept.tmdbId, undefined);
+  assert.equal(kept.app_extras?.cast, undefined);
+});
+
+test("optional TMDB data must return the exact source ID that was requested", async () => {
+  const film = { id: "tmdb:27205", type: "movie", name: "Inception", tmdbId: 27205 };
+  const h = harness((url) => {
+    if (url.pathname === "/3/movie/27205") return { id: 999, runtime: 148, imdb_id: "tt1375666" };
+    if (url.pathname.includes("/meta/")) return { meta: film };
+  }, { TMDB_API_KEY: "fixture-tmdb-key" });
+  const { meta } = await (await h.request(`/${key}/meta/movie/tmdb%3A27205.json`)).json();
+  assert.equal(meta.id, film.id);
+  assert.equal(meta.runtime, undefined);
+  assert.equal(meta.imdb_id, undefined);
+});
+
+test("keeps announced episodes with real display fields even when they air far in the future", async () => {
+  const videos = Array.from({ length: 29 }, (_, index) => ({
+    id: `kitsu:244:${index + 1}`, season: 1, episode: index + 1,
+    title: `Verified episode label ${index + 1}`, overview: "A provider-supplied announcement.",
+    released: index < 21 ? "2020-01-01" : "2027-06-01",
+  }));
+  const h = harness((url) => url.pathname.includes("/meta/") ? { meta: { ...native, videos } } : undefined,
+    {}, () => Date.parse("2026-12-12T08:00:00Z"));
+  const { meta } = await (await h.request(`/${key}/meta/series/kitsu%3A244.json`)).json();
+  assert.deepEqual(meta.videos.map(({ id }) => id), videos.map(({ id }) => id));
+});
+
+test("does not let a sparse refresh overwrite usable complete movie metadata", async () => {
+  let now = Date.parse("2026-12-12T08:00:00Z");
+  const film = { id: "tt0482571", type: "movie", name: "The Prestige" };
+  let sparse = false;
+  const complete = { ...film, description: "Fixture overview", poster: "https://cdn.example/poster.jpg", releaseInfo: "2006" };
+  const h = createGateway(async (url) => {
+    if (url.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    return Response.json({ meta: sparse ? film : complete });
+  }, () => {}, () => now);
+  const request = (ctx) => h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env, ctx);
+  const background = [];
+  assert.deepEqual((await (await request()).json()).meta, complete);
+  sparse = true;
+  now += 900_001;
+  assert.deepEqual((await (await request({ waitUntil: (p) => background.push(p) })).json()).meta, complete);
+  await Promise.all(background);
+  assert.deepEqual((await (await request()).json()).meta, complete);
+  now += 3_600_000;
+  assert.deepEqual((await (await request()).json()).meta, film);
+});
+
 test("ends a stalled metadata body within the deadline without caching a failure", { timeout: 6500 }, async () => {
   let stall = true;
   const events = [];
@@ -220,6 +295,42 @@ test("a slow AniSync search can finish once in the background and feed both spli
     assert.equal(catalogCalls, 1);
   } finally {
     blocked.resolve();
+    clearInterval(keepAlive);
+  }
+});
+
+test("a slow native anime detail finishes for retry with the same exact roster", { timeout: 7500 }, async () => {
+  const release = Promise.withResolvers();
+  const background = [];
+  let metaCalls = 0;
+  let metaSignal;
+  const gateway = createGateway(async (url, { signal }) => {
+    if (url.pathname.endsWith("manifest.json")) return Response.json(ani);
+    metaCalls++;
+    metaSignal = signal;
+    await Promise.race([release.promise, new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    })]);
+    return Response.json({ meta: native });
+  }, () => {});
+  const request = () => gateway.fetch(new Request(`http://localhost:8787/${key}/meta/series/kitsu%3A244.json`), env,
+    { waitUntil: (pending) => background.push(pending) });
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const first = await request();
+    assert.equal(first.status, 503);
+    assert.equal(first.headers.get("retry-after"), "1");
+    assert.equal(metaSignal.aborted, false);
+    release.resolve();
+    await Promise.all(background);
+    const next = await request();
+    assert.equal(next.status, 200);
+    const { meta } = await next.json();
+    assert.equal(meta.id, native.id);
+    assert.deepEqual(meta.videos, native.videos);
+    assert.equal(metaCalls, 1);
+  } finally {
+    release.resolve();
     clearInterval(keepAlive);
   }
 });
@@ -524,6 +635,25 @@ test("rejects a different title from the same ID namespace even if it claims the
     meta: { ...imdb, id: "tt0903747", imdb_id: imdb.id },
   } : undefined);
   assert.equal((await h.request(`/${key}/meta/series/${imdb.id}.json`)).status, 502);
+});
+
+test("keeps native identity and removes conflicting aliases from both catalog and detail responses", async () => {
+  const exact = { ...imdb, imdb_id: "tt0903747", ids: { imdb: imdb.id } };
+  const conflict = { id: "tmdb:123", type: "series", name: "Conflict", imdb_id: imdb.id, ids: { imdb: "tt2468101" } };
+  const h = harness((url) => {
+    if (url.pathname.includes("/catalog/")) return { metas: [exact] };
+    if (url.pathname.includes("/meta/")) return { meta: url.pathname.includes("tt2468101") ? conflict : exact };
+  });
+  const catalog = (await (await h.request(`/${key}/catalog/series/aio.series.search.series/search=Bleach.json`)).json()).metas[0];
+  const detail = (await (await h.request(`/${key}/meta/series/${imdb.id}.json`)).json()).meta;
+  assert.equal(catalog.id, imdb.id);
+  assert.equal(catalog.imdb_id, undefined);
+  assert.equal(catalog.ids.imdb, imdb.id);
+  assert.equal(detail.id, imdb.id);
+  assert.equal(detail.imdb_id, imdb.id);
+  assert.equal(detail.ids.imdb, imdb.id);
+  assert.deepEqual(detail.videos, imdb.videos);
+  assert.equal((await h.request(`/${key}/meta/series/tt2468101.json`)).status, 502);
 });
 
 test("preserves catalog offset for an empty page", async () => {

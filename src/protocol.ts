@@ -19,6 +19,11 @@ const textFields = [
 const numericTextFields = new Set(["imdbRating", "runtime", "year", "releaseInfo"]);
 const peopleFields = ["cast", "director", "writer", "writers", "genres", "genre", "country", "countries", "studios"];
 const idFields = ["imdbId", "imdb_id", "_imdbId", "tmdbId", "_tmdbId", "tvdbId", "_tvdbId", "kitsuId", "_kitsuId", "malId", "_malId"];
+const routeAliases = [
+  { key: "imdb", prefix: "tt", fields: ["imdbId", "imdb_id", "_imdbId"] },
+  { key: "tmdb", prefix: "tmdb:", fields: ["tmdbId", "_tmdbId"] },
+  { key: "tvdb", prefix: "tvdb:", fields: ["tvdbId", "_tvdbId"] },
+] as const;
 const credentialQuery = /[?&](?:api[_-]?key|access[_-]?token|key|token|secret|password|authorization|signature|sig)=/i;
 
 export function titleId(value: string) {
@@ -98,7 +103,6 @@ export function episodeReleaseMs(video: ObjectValue): number | undefined {
 export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.now()): ObjectValue[] {
   if (videos.length < 25) return videos;
   const airedCutoff = nowMs + 24 * 3600_000;
-  const announcedWindow = nowMs + 30 * 24 * 3600_000;
   const genericDateCutoff = nowMs + 7 * 24 * 3600_000;
 
   let realPrefixCount = 0;
@@ -121,9 +125,7 @@ export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.
     const hasOverview = (typeof v.overview === "string" && v.overview.trim().length > 0) ||
       (typeof v.description === "string" && v.description.trim().length > 0);
     const generic = isPlaceholderTitle(title);
-    const tailPlaceholder = (ms === undefined && generic && !hasOverview) ||
-      (ms !== undefined && ms > genericDateCutoff && generic && !hasOverview) ||
-      (ms !== undefined && ms > announcedWindow);
+    const tailPlaceholder = generic && !hasOverview && (ms === undefined || ms > genericDateCutoff);
     if (!tailPlaceholder) break;
     lastAnchor--;
   }
@@ -158,7 +160,8 @@ const encodeLabel = /\b(?:\d{3,4}p|blu[ .-]?ray|web[ .-]?(?:dl|rip)|x26[45]|hevc
 
 function episodeLabel(value: unknown, safe: Safe): string | undefined {
   if (!text(value, safe) || !value.trim()) return undefined;
-  if (videoFileExtension.test(value.trim()) || (releaseLabel.test(value) && encodeLabel.test(value))) return undefined;
+  const label = value.replaceAll("_", " ");
+  if (videoFileExtension.test(value.trim()) || (releaseLabel.test(label) && encodeLabel.test(label))) return undefined;
   return value;
 }
 
@@ -169,7 +172,7 @@ function videoEntry(value: unknown, safe: Safe) {
   const title = episodeLabel(entry.title, safe);
   const name = episodeLabel(entry.name, safe);
   if (title) video.title = title;
-  else if (name && typeof entry.title === "string") video.title = name;
+  else if (name) video.title = name;
   else delete video.title;
   if (name) video.name = name;
   else if (title && typeof entry.name === "string") video.name = title;
@@ -245,23 +248,12 @@ function safeAppExtras(value: unknown, safe: Safe) {
 
 export function matchesRequestedId(meta: ObjectValue, requestedId: string): boolean {
   if (meta.id === requestedId) return true;
-  const ids = object(meta.ids);
-  const returnedId = typeof meta.id === "string" ? meta.id : "";
-  if (requestedId.startsWith("tt")) {
-    if (returnedId.startsWith("tt")) return false;
-    return meta.imdb_id === requestedId || meta.imdbId === requestedId || meta._imdbId === requestedId || ids?.imdb === requestedId;
-  }
-  if (requestedId.startsWith("tmdb:")) {
-    if (returnedId.startsWith("tmdb:")) return false;
-    const target = requestedId.slice(5);
-    return String(meta.tmdbId ?? meta._tmdbId ?? ids?.tmdb ?? "") === target;
-  }
-  if (requestedId.startsWith("tvdb:")) {
-    if (returnedId.startsWith("tvdb:")) return false;
-    const target = requestedId.slice(5);
-    return String(meta.tvdbId ?? meta._tvdbId ?? ids?.tvdb ?? "") === target;
-  }
-  return false;
+  const alias = routeAliases.find(({ prefix }) => requestedId.startsWith(prefix));
+  if (!alias || (typeof meta.id === "string" && meta.id.startsWith(alias.prefix))) return false;
+  const target = alias.key === "imdb" ? requestedId : requestedId.slice(alias.prefix.length);
+  const claims = [...alias.fields.map((field) => meta[field]), object(meta.ids)?.[alias.key]]
+    .filter((value) => typeof value === "number" || (typeof value === "string" && value.trim()));
+  return claims.length > 0 && claims.every((value) => String(value) === target);
 }
 
 export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs = Date.now(), onMalformedVideo?: () => void) {
@@ -287,6 +279,16 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
       const value = ids[key];
       if (number(value) || (text(value, safe) && /^(?:tt)?[0-9]{1,12}$/.test(value))) knownIds[key] = value;
     }
+  }
+  for (const { key, prefix, fields } of routeAliases) {
+    const nativeValue = entry.id.startsWith(prefix) ? (key === "imdb" ? entry.id : entry.id.slice(prefix.length)) : undefined;
+    const claims = new Set([...fields.map((field) => result[field]), knownIds[key]]
+      .filter((value) => value !== undefined).map(String));
+    const agreed = nativeValue ?? (claims.size === 1 ? claims.values().next().value : undefined);
+    for (const field of fields) {
+      if (result[field] !== undefined && String(result[field]) !== agreed) delete result[field];
+    }
+    if (knownIds[key] !== undefined && String(knownIds[key]) !== agreed) delete knownIds[key];
   }
   if (details) {
     const promoted: [string, unknown][] = [

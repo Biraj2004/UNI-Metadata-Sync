@@ -47,7 +47,6 @@ interface TmdbEnrichmentData extends TmdbSeasonCredits {
   country?: string;
   language?: string;
   certification?: string;
-  imdbRating?: string;
   seasons: TmdbSeasonSummary[];
 }
 
@@ -340,9 +339,6 @@ function parseTmdbCredits(data: ObjectValue): TmdbSeasonCredits {
 
 function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" | "tv"): TmdbEnrichmentData {
   const baseCredits = parseTmdbCredits(data);
-  const voteAverage = typeof data.vote_average === "number" && Number.isFinite(data.vote_average) && data.vote_average > 0
-    ? data.vote_average.toFixed(1)
-    : undefined;
   const rawSeasons = Array.isArray(data.seasons) ? data.seasons.map(object).filter((x): x is ObjectValue => Boolean(x)) : [];
   const seasons: TmdbSeasonSummary[] = [];
   for (const season of rawSeasons) {
@@ -368,12 +364,11 @@ function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" |
     country: extractCountries(data),
     language: typeof data.original_language === "string" && data.original_language.trim() ? data.original_language.trim() : undefined,
     certification: extractUsCertification(data, mediaType),
-    imdbRating: voteAverage,
     seasons,
   };
 }
 
-function applyDisplayFields(out: ObjectValue, fields: DisplayFallbackData, includeRating?: string): void {
+function applyDisplayFields(out: ObjectValue, fields: DisplayFallbackData): void {
   const existingCastExtras = object(out.app_extras)?.cast;
   const hasRichCast = Array.isArray(existingCastExtras) && existingCastExtras.length > 0;
 
@@ -381,7 +376,6 @@ function applyDisplayFields(out: ObjectValue, fields: DisplayFallbackData, inclu
   if (!out.status && fields.status) out.status = fields.status;
   if (!out.country && fields.country) out.country = fields.country;
   if (!out.language && fields.language) out.language = fields.language;
-  if (!out.imdbRating && includeRating) out.imdbRating = includeRating;
   if (!out.certification && fields.certification) out.certification = fields.certification;
   if ((!Array.isArray(out.trailers) || !out.trailers.length) && fields.trailers.length) {
     out.trailers = fields.trailers;
@@ -410,6 +404,26 @@ function applyDisplayFields(out: ObjectValue, fields: DisplayFallbackData, inclu
 
 function mergeResolvedIntoMeta(meta: ObjectValue, resolved: ResolvedEnrichment): ObjectValue {
   if (!resolved.verifiedMatch && !resolved.malId && !resolved.anilistId && !resolved.fallback) return meta;
+  const id = typeof meta.id === "string" ? meta.id : "";
+  if (!id.startsWith("kitsu:") && resolved.tmdb) {
+    const ids = object(meta.ids);
+    const imdbClaims = [id, meta.imdb_id, meta.imdbId, meta._imdbId, ids?.imdb].map(imdbString).filter(Boolean);
+    const tvdbClaims = [id.startsWith("tvdb:") ? id.slice(5) : undefined, meta.tvdbId, meta._tvdbId, ids?.tvdb]
+      .map(positiveInt).filter(Boolean);
+    const { tmdbId, imdbId, tvdbId } = resolved.tmdb;
+    const nativeImdb = imdbString(id);
+    const nativeTvdb = id.startsWith("tvdb:") ? positiveInt(id.slice(5)) : undefined;
+    if ((nativeImdb && imdbId && nativeImdb !== imdbId) || (nativeTvdb && tvdbId && nativeTvdb !== tvdbId)) {
+      const keptIds = { ...ids };
+      delete keptIds.tmdb;
+      const out: ObjectValue = { ...meta, ids: keptIds };
+      delete out.tmdbId;
+      delete out._tmdbId;
+      return out;
+    }
+    if ((imdbId && imdbClaims.some((claim) => claim !== imdbId)) || (tvdbId && tvdbClaims.some((claim) => claim !== tvdbId))) return meta;
+    if (id !== `tmdb:${tmdbId}` && !(imdbId && imdbClaims.includes(imdbId)) && !(tvdbId && tvdbClaims.includes(tvdbId))) return meta;
+  }
   const out: ObjectValue = { ...meta };
   const ids = { ...object(meta.ids) };
   const kitsuNum = typeof meta.id === "string" && meta.id.startsWith("kitsu:") ? positiveInt(meta.id.slice(6)) : undefined;
@@ -435,7 +449,7 @@ function mergeResolvedIntoMeta(meta: ObjectValue, resolved: ResolvedEnrichment):
       if (ids.imdb === undefined) ids.imdb = resolved.imdbId;
     }
     if (resolved.tmdb) {
-      applyDisplayFields(out, resolved.tmdb, resolved.tmdb.imdbRating);
+      applyDisplayFields(out, resolved.tmdb);
     }
   } else if (resolved.fallback) {
     applyDisplayFields(out, resolved.fallback);
@@ -641,7 +655,7 @@ export function createMetaEnricher(
     url.searchParams.set("language", "en-US");
     url.searchParams.set("append_to_response", "credits,content_ratings,release_dates,videos,external_ids");
     const body = await fetchJson(url, signal);
-    if (!body) return undefined;
+    if (!body || positiveInt(body.id) !== tmdbId) return undefined;
     const parsed = parseTmdbDetail(body, tmdbId, mediaType);
     if (mediaType === "tv" && parsed.appCast.length < 3) {
       const aggUrl = new URL(`https://api.themoviedb.org/3/tv/${tmdbId}/aggregate_credits`);

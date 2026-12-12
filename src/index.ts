@@ -96,8 +96,8 @@ const foregroundTimeoutMs = 5_000;
 const primaryAttemptMs = 3_200;
 const animeSearchWaitMs = 4_200;
 const animeDiscoveryWaitMs = 8_000;
-const animeCatalogRefreshMs = 18_000;
-const animeCatalogCapabilityGraceMs = 15 * 60_000;
+const animeUpstreamRefreshMs = 18_000;
+const animeCapabilityGraceMs = 15 * 60_000;
 const maxDataCacheEntries = 96;
 const maxDataCacheBytes = 8 * 1024 * 1024;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
@@ -958,6 +958,14 @@ export function createGateway(
   function cacheMetaResult(cacheKey: string, data: { meta?: ObjectValue; cacheable?: boolean }, failover = false): string {
     if (!data.meta || !data.cacheable) return "private, no-store";
     const ts = now();
+    const next = data.meta;
+    const previous = object(object(readDataCache(cacheKey, ts).hit?.body)?.meta);
+    if (previous && (failover || previous.id !== next.id || previous.type !== next.type ||
+        ["description", "poster", "background", "logo", "runtime", "imdbRating"].some((field) => previous[field] && !next[field]) ||
+        ((previous.releaseInfo || previous.year) && !(next.releaseInfo || next.year)) ||
+        (Array.isArray(previous.videos) && previous.videos.length > 0 && (!Array.isArray(next.videos) || !next.videos.length)))) {
+      return "private, no-store";
+    }
     const { dynamic, nextReleaseMs } = isDynamicMeta(data.meta, ts);
     const freshMs = failover ? 30_000 : dynamic ? 120_000 : 900_000;
     const staleMs = failover ? 90_000 : dynamic ? 600_000 : 3_600_000;
@@ -1126,13 +1134,14 @@ export function createGateway(
         return finishHead(json(empty, 503), request.method);
       }
       if (resource === "meta") {
+        const recoveryContext = providerName === "ani" ? ctx : undefined;
         const fallback = backup && providerName === "aio" && type === "movie" && (id.startsWith("tt") || id.startsWith("tmdb:"))
           ? backup : undefined;
         const metaCacheKey = `meta:${scope}:${providerName}:${type}:${id}`;
         const runMeta = async () => coalesce(metaCacheKey, async () => {
-          const deadline = AbortSignal.timeout(foregroundTimeoutMs);
+          const deadline = AbortSignal.timeout(recoveryContext ? animeUpstreamRefreshMs : foregroundTimeoutMs);
           const primaryDeadline = fallback ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
-          const model = await getCapabilities(provider, safe, scope, primaryDeadline);
+          const model = await getCapabilities(provider, safe, scope, primaryDeadline, recoveryContext, animeCapabilityGraceMs);
           let failure = new UpstreamError("unavailable", 503);
           let missed = false;
           const skipPrimaryForCooldown = Boolean(fallback && isPrimaryCoolingDown(scope));
@@ -1194,7 +1203,13 @@ export function createGateway(
           if (cached.stale && ctx) ctx.waitUntil(runMeta().catch(() => undefined));
           return finishHead(json(cached.hit.body, 200, { "cache-control": cached.hit.header }), request.method);
         }
-        const resolved = await runMeta();
+        const pending = runMeta();
+        recoveryContext?.waitUntil(pending.catch(() => undefined));
+        const resolved = recoveryContext ? await awaitWithin(pending, AbortSignal.timeout(foregroundTimeoutMs)).catch((error) => {
+          if (!(error instanceof UpstreamError) || error.reason !== "timeout") throw error;
+          diagnostic({ provider: providerName, resource, reason: error.reason });
+          return { body: emptyMeta, status: 503, header: "private, no-store", retryAfter: "1" };
+        }) : await pending;
         const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
         if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
         return finishHead(json(resolved.body, resolved.status, extraHeaders), request.method);
@@ -1211,9 +1226,9 @@ export function createGateway(
         : foregroundTimeoutMs;
       const catalogCacheKey = `cat:${scope}:${providerName}:${type}:${id}:${extra}`;
       const runCatalog = async () => coalesce(catalogCacheKey, async () => {
-        const deadline = AbortSignal.timeout(recoveryContext ? animeCatalogRefreshMs : waitMs);
+        const deadline = AbortSignal.timeout(recoveryContext ? animeUpstreamRefreshMs : waitMs);
         const primaryDeadline = canCatalogFailover ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
-        const model = await getCapabilities(provider, safe, scope, primaryDeadline, recoveryContext, animeCatalogCapabilityGraceMs);
+        const model = await getCapabilities(provider, safe, scope, primaryDeadline, recoveryContext, animeCapabilityGraceMs);
         const activeModel = model ?? (canCatalogFailover && backup ? await getCapabilities(backup, safe, scope, deadline) : undefined);
         const unavailable = { body: empty, header: "private, no-store" };
         if (!activeModel) return { ...unavailable, status: 503 };
