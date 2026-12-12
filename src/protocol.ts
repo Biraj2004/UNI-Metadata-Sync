@@ -73,18 +73,21 @@ function isSafeHttpsUrl(value: string, safe: Safe): boolean {
 }
 
 const tmdbOriginalRasterPattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+const tmdbOversizePosterPattern = /^\/t\/p\/(?:original|w780)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 
-function tmdbTargetSize(field?: string): "w500" | "w780" | "w1280" {
-  if (field === "logo") return "w500";
+function tmdbTargetSize(field?: string): "w500" | "w1280" {
   if (field === "background" || field === "landscapePoster" || field === "landscape_poster") return "w1280";
-  return "w780";
+  return "w500";
 }
 
 function optimizeArtworkUrl(value: string, field?: string): string {
   const parsed = URL.parse(value);
   if (!parsed || parsed.hostname !== "image.tmdb.org" || parsed.search) return value;
-  const match = tmdbOriginalRasterPattern.exec(parsed.pathname);
-  return match ? `https://image.tmdb.org/t/p/${tmdbTargetSize(field)}/${match[1]}` : value;
+  const target = tmdbTargetSize(field);
+  const match = target === "w500"
+    ? tmdbOversizePosterPattern.exec(parsed.pathname)
+    : tmdbOriginalRasterPattern.exec(parsed.pathname);
+  return match ? `https://image.tmdb.org/t/p/${target}/${match[1]}` : value;
 }
 
 function safeArtworkUrl(value: unknown, safe: Safe, field?: string): string | undefined {

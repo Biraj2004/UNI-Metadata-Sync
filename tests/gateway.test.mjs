@@ -2203,7 +2203,7 @@ test("normalizes oversized TMDB original raster artwork and preserves certificat
   const catRes = await h.request(`/${key}/catalog/movie/aio.movie.popular.json`);
   assert.equal(catRes.status, 200);
   const cat = await catRes.json();
-  assert.equal(cat.metas[0].poster, "https://image.tmdb.org/t/p/w780/dalimb-poster.jpg");
+  assert.equal(cat.metas[0].poster, "https://image.tmdb.org/t/p/w500/dalimb-poster.jpg");
   assert.equal(cat.metas[0].background, "https://image.tmdb.org/t/p/w1280/dalimb-bg.jpg");
   assert.equal(cat.metas[0].logo, "https://image.tmdb.org/t/p/w500/dalimb-logo.png");
   assert.equal(cat.metas[1].logo, "https://image.tmdb.org/t/p/original/vector.svg");
@@ -2261,4 +2261,89 @@ test("enrichment falls back to production country certification when US rating i
   assert.equal(meta.country, "IN");
   assert.equal(meta.certification, "UA");
   assert.equal(meta.app_extras.certification, "UA");
+});
+
+test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780 card posters to w500", async () => {
+  const edgeStore = new Map();
+  const prevCaches = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const hit = edgeStore.get(req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req, res) {
+        edgeStore.set(req.url, res.clone());
+      },
+    },
+  };
+  try {
+    let metaCalls = 0;
+    const waited = [];
+    const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
+    const largeVideos = Array.from({ length: 1200 }, (_, i) => ({
+      id: `tvdb:81797:1:${i + 1}`,
+      season: 1,
+      episode: i + 1,
+      title: `Episode ${i + 1}`,
+      overview: "Long adventure recap ".repeat(48),
+      released: "2020-01-01",
+      thumbnail: "https://image.tmdb.org/t/p/w780/ep-thumb.jpg",
+    }));
+    const customAio = {
+      ...aio,
+      catalogs: [{ type: "series", id: "popular", name: "Popular" }],
+    };
+    const upstream = (input) => {
+      const url = new URL(input);
+      if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return Response.json(customAio);
+      if (url.hostname === "ani.example" && url.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (url.pathname.endsWith("/catalog/series/popular.json")) {
+        return Response.json({
+          metas: [{
+            id: "tt0388629",
+            type: "series",
+            name: "One Piece",
+            poster: "https://image.tmdb.org/t/p/w780/op-poster.jpg",
+            background: "https://image.tmdb.org/t/p/w1280/op-bg.jpg",
+          }],
+        });
+      }
+      if (url.pathname.endsWith("/meta/series/tt0388629.json")) {
+        metaCalls += 1;
+        return Response.json({
+          meta: {
+            id: "tt0388629",
+            type: "series",
+            name: "One Piece",
+            videos: largeVideos,
+          },
+        });
+      }
+      return Response.json({}, { status: 404 });
+    };
+
+    const g1 = createGateway(async (u) => upstream(u));
+    const catRes = await g1.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.popular.json`), env, ctx);
+    assert.equal(catRes.status, 200);
+    const cat = await catRes.json();
+    assert.equal(cat.metas[0].poster, "https://image.tmdb.org/t/p/w500/op-poster.jpg");
+    assert.equal(cat.metas[0].background, "https://image.tmdb.org/t/p/w1280/op-bg.jpg");
+
+    const firstMeta = await g1.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    assert.equal(firstMeta.status, 200);
+    const firstPayload = await firstMeta.json();
+    assert.equal(firstPayload.meta.videos.length, 1200);
+    assert.equal(firstPayload.meta.videos[0].thumbnail, "https://image.tmdb.org/t/p/w500/ep-thumb.jpg");
+    await Promise.all(waited);
+    assert.equal(metaCalls, 1);
+
+    const g2 = createGateway(async (u) => upstream(u));
+    const secondMeta = await g2.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    assert.equal(secondMeta.status, 200);
+    assert.equal(metaCalls, 1);
+  } finally {
+    if (prevCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = prevCaches;
+  }
 });

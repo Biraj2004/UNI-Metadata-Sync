@@ -101,7 +101,7 @@ const watchlistId = /^(?:mal|anilist|simkl|combined)_(?:watching|planning|plan_t
 const allowedExtras = new Set(["search", "skip", "genre", "similar", "calendarVideosIds"]);
 const reservedTlds = /\.(?:local|localhost|internal|home|lan|arpa|localdomain|corp|intranet|private|onion|i2p|test|invalid|example)$/i;
 const ipv4Pattern = /^(?:\d{1,3}\.){3}\d{1,3}$|^0x[0-9a-f]+$|^\d+$/i;
-const responseLimits = { manifest: 256 * 1024, catalog: 2 * 1024 * 1024, meta: 2 * 1024 * 1024 };
+const responseLimits = { manifest: 256 * 1024, catalog: 2 * 1024 * 1024, meta: 4 * 1024 * 1024 };
 const capabilityTTL = 300_000;
 const capabilityFreshTTL = 60_000;
 const foregroundTimeoutMs = 5_000;
@@ -824,24 +824,25 @@ export function createGateway(
   function storeData(key: string, entry: Omit<DataCacheEntry, "bytes" | "bodyJson"> & { bodyJson?: string }, ctx?: ExecutionContext): string {
     const bodyJson = entry.bodyJson ?? JSON.stringify(entry.body);
     const approxBytes = bodyJson.length * 2;
-    if (approxBytes > 2_200_000) return bodyJson;
-    const existing = dataCache.get(key);
-    if (existing) {
-      cachedBytes = Math.max(0, cachedBytes - existing.bytes);
-      dataCache.delete(key);
+    if (approxBytes <= 2_200_000) {
+      const existing = dataCache.get(key);
+      if (existing) {
+        cachedBytes = Math.max(0, cachedBytes - existing.bytes);
+        dataCache.delete(key);
+      }
+      while ((dataCache.size >= maxDataCacheEntries || cachedBytes + approxBytes > maxDataCacheBytes) && dataCache.size > 0) {
+        const oldestKey = dataCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        const evicted = dataCache.get(oldestKey);
+        dataCache.delete(oldestKey);
+        if (evicted) cachedBytes = Math.max(0, cachedBytes - evicted.bytes);
+      }
+      const stored: DataCacheEntry = { ...entry, bodyJson, bytes: approxBytes };
+      dataCache.set(key, stored);
+      cachedBytes += approxBytes;
     }
-    while ((dataCache.size >= maxDataCacheEntries || cachedBytes + approxBytes > maxDataCacheBytes) && dataCache.size > 0) {
-      const oldestKey = dataCache.keys().next().value;
-      if (oldestKey === undefined) break;
-      const evicted = dataCache.get(oldestKey);
-      dataCache.delete(oldestKey);
-      if (evicted) cachedBytes = Math.max(0, cachedBytes - evicted.bytes);
-    }
-    const stored: DataCacheEntry = { ...entry, bodyJson, bytes: approxBytes };
-    dataCache.set(key, stored);
-    cachedBytes += approxBytes;
     const edge = edgeCache();
-    if (edge && ctx) {
+    if (edge && ctx && bodyJson.length <= 4 * 1024 * 1024) {
       const metaHeader = JSON.stringify({
         header: entry.header,
         freshUntil: entry.freshUntil,
