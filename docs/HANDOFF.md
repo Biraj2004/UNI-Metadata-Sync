@@ -4,7 +4,7 @@ Updated 12 December 2026.
 
 ## Cellular stability candidate
 
-- Branch `codex/cellular-stability` starts at `56b1833`. Gateway commit `a8e66a8` passed all 76 tests, typecheck, lint, build and dry run. Keep `main` untouched. The feature branch push is pending authorization for its automatic Cloudflare Preview. The Preview Base was empty at the time of review, so a preview would need its own settings for live addon testing.
+- Branch `codex/cellular-stability` starts at `56b1833`. Gateway commit `a8e66a8` passed all 76 tests, typecheck, lint, build and dry run. GitHub and the automatic Cloudflare Preview received feature commit `4949019`. Production remains on `main`. Preview health and assets passed mobile smoke tests. Live acceptance requires a Preview-only `PUBLIC_SETUP_KEY`. Cloudflare denied the current connector the write and the local CLI is signed out.
 - Tested fixes include one Backup attempt per catalog refresh, Primary authority after a hedge, retained in-flight refreshes, preservation of large last-known-good metadata during sparse refreshes, and a 24-hour emergency reuse ceiling. Titles, playback IDs and legitimate dated anime announcements remain intact. Alias claims and manifest values are checked before publication.
 - The physical Airtel 5G run exercised the existing deployed build. Candidate carrier and production CPU gates remain pending. The [compatibility report](COMPATIBILITY-REPORT.md#cellular-stability-candidate--12-december-2026) records browser image delays and remaining acceptance work.
 

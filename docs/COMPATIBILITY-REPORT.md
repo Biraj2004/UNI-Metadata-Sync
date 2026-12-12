@@ -127,3 +127,10 @@ Baseline `56b1833`. Branch `codex/cellular-stability`. Live client observations 
 The local regressions demonstrate publication defects and their fixes. The live observations confirm that slow artwork can coexist with successful JSON. They do not determine whether the bottleneck was the image server, transfer, client scheduling or decoding. Verify those stages with comparable candidate and baseline configurations before adding any image proxy or changing image origins.
 
 The Worker bundle grew from 32.00 kB to 32.85 kB gzip. No binding for durable storage or image infrastructure was added. Workers Free allows 100,000 requests per day, 10 ms of CPU per request, 128 MB memory, and 50 subrequests per request. Use measured sessions × requests per session plus retries and probes for the capacity check. No carrier sample here measures Worker CPU. [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/)
+
+### Deployed feature Preview recheck
+
+- Cloudflare Workers Builds successfully published Git commit `4949019` to the isolated `codex/cellular-stability` Preview. `main` stayed at `56b1833`.
+- On the physical phone over Airtel 5G, production and Preview each returned ten HTTP 200 health responses. Observed medians were 638 ms and 1,828 ms respectively. The runs were sequential, the hosts differ, and setup readiness differs, so these samples cannot establish a gateway or catalog speed change.
+- With 500 kbps and 300 ms added browser latency, the deployed Preview showed the three provider labels. Health, logo, favicon and web manifest returned 200. A tab-only disconnect interrupted the request and reconnect restored HTTP 200. Browser throttling was removed afterwards.
+- Preview `setupReady` was false and setup returned `503 setup_unavailable`. The Preview lacked its own setup key. Cloudflare denied the connector permission to set that key, and the local CLI had no authenticated session. Candidate catalog, search, episode and artwork acceptance remains open. [Preview configuration](https://developers.cloudflare.com/workers/previews/configuration/#secrets)
