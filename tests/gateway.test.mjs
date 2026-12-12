@@ -2144,3 +2144,121 @@ test("admits >512 KB AIOMetadata series catalogs and tvdbc: collection IDs clean
   assert.equal(col.status, 200);
   assert.equal((await col.json()).metas[0].id, "tvdbc:1");
 });
+
+test("normalizes oversized TMDB original raster artwork and preserves certifications and trailerStreams", async () => {
+  const customAio = {
+    ...aio,
+    catalogs: [...aio.catalogs, { type: "movie", id: "popular", name: "Popular Movies" }],
+  };
+  const h = harness((url) => {
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return customAio;
+    if (url.pathname.endsWith("/catalog/movie/popular.json")) {
+      return {
+        metas: [
+          {
+            id: "tt40415766",
+            type: "movie",
+            name: "Dalimb",
+            poster: "https://image.tmdb.org/t/p/original/dalimb-poster.jpg",
+            background: "https://image.tmdb.org/t/p/original/dalimb-bg.jpg",
+            logo: "https://image.tmdb.org/t/p/original/dalimb-logo.png",
+          },
+          {
+            id: "tt40415767",
+            type: "movie",
+            name: "Vector Logo Film",
+            logo: "https://image.tmdb.org/t/p/original/vector.svg",
+          },
+        ],
+      };
+    }
+    if (url.pathname.endsWith("/meta/movie/tt40415766.json")) {
+      return {
+        meta: {
+          id: "tt40415766",
+          type: "movie",
+          name: "Dalimb",
+          country: "India",
+          countries: ["India"],
+          runtime: "2h3min",
+          imdbRating: "7.1",
+          poster: "https://image.tmdb.org/t/p/w600_and_h900_bestv2/su4Wx.jpg",
+          background: "https://image.tmdb.org/t/p/original/uINjs.jpg",
+          logo: `https://aio.example/${profile}/img?url=${encodeURIComponent("https://image.tmdb.org/t/p/original/jqoVw.png")}`,
+          trailerStreams: [
+            { title: "Dalimb | Official Trailer", ytId: "hrJ6pXLE4Ro" },
+            { title: "Bad", ytId: "not valid!" },
+          ],
+          app_extras: {
+            certificationLocal: null,
+            certifications: { IN: "A", US: "R", BAD: "N/A" },
+            cast: [{ name: "Jitendra Kumar", photo: "https://image.tmdb.org/t/p/w276_and_h350_face/jk.jpg" }],
+          },
+        },
+      };
+    }
+    return undefined;
+  });
+
+  const catRes = await h.request(`/${key}/catalog/movie/aio.movie.popular.json`);
+  assert.equal(catRes.status, 200);
+  const cat = await catRes.json();
+  assert.equal(cat.metas[0].poster, "https://image.tmdb.org/t/p/w780/dalimb-poster.jpg");
+  assert.equal(cat.metas[0].background, "https://image.tmdb.org/t/p/w1280/dalimb-bg.jpg");
+  assert.equal(cat.metas[0].logo, "https://image.tmdb.org/t/p/w500/dalimb-logo.png");
+  assert.equal(cat.metas[1].logo, "https://image.tmdb.org/t/p/original/vector.svg");
+
+  const metaRes = await h.request(`/${key}/meta/movie/tt40415766.json`);
+  assert.equal(metaRes.status, 200);
+  const { meta } = await metaRes.json();
+  assert.equal(meta.background, "https://image.tmdb.org/t/p/w1280/uINjs.jpg");
+  assert.equal(meta.logo, "https://image.tmdb.org/t/p/w500/jqoVw.png");
+  assert.equal(meta.certification, "A");
+  assert.equal(meta.app_extras.certification, "A");
+  assert.equal(meta.app_extras.certificationLocal, "A");
+  assert.deepEqual(meta.app_extras.certifications, { IN: "A", US: "R" });
+  assert.deepEqual(meta.trailerStreams, [{ title: "Dalimb | Official Trailer", ytId: "hrJ6pXLE4Ro" }]);
+  assert.equal(meta.app_extras.cast[0].photo, "https://image.tmdb.org/t/p/w276_and_h350_face/jk.jpg");
+});
+
+test("enrichment falls back to production country certification when US rating is absent", async () => {
+  const sampleTmdbKey = "tmdb_test_key_123456";
+  const h = harness((url) => {
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return aio;
+    if (url.pathname.endsWith("/meta/movie/tt9988776.json")) {
+      return {
+        meta: {
+          id: "tt9988776",
+          type: "movie",
+          name: "Regional Film",
+          tmdbId: 556677,
+        },
+      };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/movie/556677") {
+      return {
+        id: 556677,
+        release_date: "2026-12-04",
+        runtime: 123,
+        original_language: "hi",
+        external_ids: { imdb_id: "tt9988776" },
+        production_countries: [{ iso_3166_1: "IN" }],
+        release_dates: {
+          results: [
+            { iso_3166_1: "IN", release_dates: [{ type: 3, certification: "UA" }] },
+          ],
+        },
+        credits: { cast: [{ id: 1, name: "Lead Actor" }], crew: [] },
+      };
+    }
+    return undefined;
+  }, { TMDB_API_KEY: sampleTmdbKey });
+
+  const res = await h.request(`/${key}/meta/movie/tt9988776.json`);
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.language, "hi");
+  assert.equal(meta.country, "IN");
+  assert.equal(meta.certification, "UA");
+  assert.equal(meta.app_extras.certification, "UA");
+});

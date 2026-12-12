@@ -204,21 +204,46 @@ function selectMatchingTmdbSeason(seasons: TmdbSeasonSummary[], subtype?: string
   return closestNum ?? latestPriorNum;
 }
 
-function extractUsCertification(data: ObjectValue, mediaType: "movie" | "tv"): string | undefined {
+function extractCertification(data: ObjectValue, mediaType: "movie" | "tv"): string | undefined {
+  const preferredCountries = ["US"];
+  if (Array.isArray(data.origin_country)) {
+    for (const c of data.origin_country) {
+      if (typeof c === "string" && c.trim() && !preferredCountries.includes(c.trim())) {
+        preferredCountries.push(c.trim());
+      }
+    }
+  }
+  if (Array.isArray(data.production_countries)) {
+    for (const entry of data.production_countries) {
+      const code = object(entry)?.iso_3166_1;
+      if (typeof code === "string" && code.trim() && !preferredCountries.includes(code.trim())) {
+        preferredCountries.push(code.trim());
+      }
+    }
+  }
+
   if (mediaType === "tv") {
     const results = object(data.content_ratings)?.results;
     if (!Array.isArray(results)) return undefined;
-    const us = results.map(object).find((entry) => entry?.iso_3166_1 === "US");
-    return typeof us?.rating === "string" && us.rating.trim() ? us.rating.trim() : undefined;
+    const entries = results.map(object).filter((entry): entry is ObjectValue => Boolean(entry));
+    for (const code of preferredCountries) {
+      const match = entries.find((entry) => entry.iso_3166_1 === code && typeof entry.rating === "string" && entry.rating.trim());
+      if (match) return String(match.rating).trim();
+    }
+    return undefined;
   }
   const results = object(data.release_dates)?.results;
   if (!Array.isArray(results)) return undefined;
-  const us = results.map(object).find((entry) => entry?.iso_3166_1 === "US");
-  const releases = Array.isArray(us?.release_dates) ? us.release_dates.map(object) : [];
-  const theatrical = releases.find((item) => item?.type === 3 && typeof item.certification === "string" && item.certification.trim());
-  const fallback = releases.find((item) => typeof item?.certification === "string" && item.certification.trim());
-  const cert = theatrical?.certification ?? fallback?.certification;
-  return typeof cert === "string" ? cert.trim() : undefined;
+  const entries = results.map(object).filter((entry): entry is ObjectValue => Boolean(entry));
+  for (const code of preferredCountries) {
+    const country = entries.find((entry) => entry.iso_3166_1 === code);
+    const releases = Array.isArray(country?.release_dates) ? country.release_dates.map(object) : [];
+    const theatrical = releases.find((item) => item?.type === 3 && typeof item.certification === "string" && item.certification.trim());
+    const fallback = releases.find((item) => typeof item?.certification === "string" && item.certification.trim());
+    const cert = theatrical?.certification ?? fallback?.certification;
+    if (typeof cert === "string" && cert.trim()) return cert.trim();
+  }
+  return undefined;
 }
 
 function formatTmdbRuntime(data: ObjectValue, mediaType: "movie" | "tv"): string | undefined {
@@ -383,7 +408,7 @@ function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" |
     status: typeof data.status === "string" && data.status.trim() ? data.status.trim() : undefined,
     country: extractCountries(data),
     language: typeof data.original_language === "string" && data.original_language.trim() ? data.original_language.trim() : undefined,
-    certification: extractUsCertification(data, mediaType),
+    certification: extractCertification(data, mediaType),
     seasons,
   };
 }

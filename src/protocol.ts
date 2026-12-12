@@ -72,14 +72,29 @@ function isSafeHttpsUrl(value: string, safe: Safe): boolean {
   );
 }
 
-function safeArtworkUrl(value: unknown, safe: Safe): string | undefined {
+const tmdbOriginalRasterPattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+
+function tmdbTargetSize(field?: string): "w500" | "w780" | "w1280" {
+  if (field === "logo") return "w500";
+  if (field === "background" || field === "landscapePoster" || field === "landscape_poster") return "w1280";
+  return "w780";
+}
+
+function optimizeArtworkUrl(value: string, field?: string): string {
+  const parsed = URL.parse(value);
+  if (!parsed || parsed.hostname !== "image.tmdb.org" || parsed.search) return value;
+  const match = tmdbOriginalRasterPattern.exec(parsed.pathname);
+  return match ? `https://image.tmdb.org/t/p/${tmdbTargetSize(field)}/${match[1]}` : value;
+}
+
+function safeArtworkUrl(value: unknown, safe: Safe, field?: string): string | undefined {
   if (typeof value !== "string" || value.length > 4096) return undefined;
-  if (isSafeHttpsUrl(value, safe)) return value;
+  if (isSafeHttpsUrl(value, safe)) return optimizeArtworkUrl(value, field);
   const parsed = URL.parse(value);
   if (parsed?.protocol !== "https:") return undefined;
   for (const param of ["url", "fallback"]) {
     const candidate = parsed.searchParams.get(param);
-    if (candidate && isSafeHttpsUrl(candidate, safe)) return candidate;
+    if (candidate && isSafeHttpsUrl(candidate, safe)) return optimizeArtworkUrl(candidate, field);
   }
   return undefined;
 }
@@ -223,7 +238,7 @@ function displayFields(input: ObjectValue, safe: Safe): ObjectValue {
         output[field] = value;
       }
     } else if (artFieldSet.has(field)) {
-      const safeUrl = safeArtworkUrl(value, safe);
+      const safeUrl = safeArtworkUrl(value, safe, field);
       if (safeUrl) output[field] = safeUrl;
     }
   }
@@ -289,6 +304,83 @@ function safeTrailers(value: unknown, safe: Safe) {
   return trailers.length ? trailers : undefined;
 }
 
+const ytIdPattern = /^[A-Za-z0-9_-]{6,32}$/;
+
+function safeTrailerStreams(value: unknown, safe: Safe) {
+  if (!Array.isArray(value)) return undefined;
+  const streams: ObjectValue[] = [];
+  for (const raw of value) {
+    if (streams.length >= 10) break;
+    const item = object(raw);
+    if (!item || typeof item.ytId !== "string" || !ytIdPattern.test(item.ytId) || !safe(item.ytId)) continue;
+    const entry: ObjectValue = { ytId: item.ytId };
+    if (text(item.title, safe) && item.title.trim() && item.title.length <= 200) entry.title = item.title.trim();
+    streams.push(entry);
+  }
+  return streams.length ? streams : undefined;
+}
+
+const countryNameToCode: Record<string, string> = {
+  india: "IN",
+  "united states": "US",
+  usa: "US",
+  "united kingdom": "GB",
+  uk: "GB",
+  japan: "JP",
+  "south korea": "KR",
+  korea: "KR",
+  france: "FR",
+  germany: "DE",
+  spain: "ES",
+  italy: "IT",
+  canada: "CA",
+  australia: "AU",
+};
+const placeholderCertificationPattern = /^(?:n\/?a|unknown|not available|none|-)$/i;
+
+function resolveCountryCode(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (/^[A-Z]{2}$/i.test(trimmed)) return trimmed.toUpperCase();
+  return countryNameToCode[trimmed.toLowerCase()];
+}
+
+function safeCertifications(value: unknown, safe: Safe): Record<string, string> | undefined {
+  const raw = object(value);
+  if (!raw) return undefined;
+  const output: Record<string, string> = {};
+  for (const [country, rating] of Object.entries(raw)) {
+    if (Object.keys(output).length >= 24) break;
+    if (!/^[A-Z]{2,3}$/i.test(country) || !text(rating, safe)) continue;
+    const trimmed = rating.trim();
+    if (!trimmed || trimmed.length > 24 || placeholderCertificationPattern.test(trimmed)) continue;
+    output[country.toUpperCase()] = trimmed;
+  }
+  return Object.keys(output).length ? output : undefined;
+}
+
+function resolveCertificationFromMap(
+  certifications: Record<string, string>,
+  country: unknown,
+  countries: unknown,
+): string | undefined {
+  const candidates: string[] = [];
+  if (Array.isArray(countries)) {
+    for (const entry of countries) {
+      const code = resolveCountryCode(entry);
+      if (code) candidates.push(code);
+    }
+  }
+  const single = resolveCountryCode(country);
+  if (single) candidates.push(single);
+  for (const code of candidates) {
+    if (certifications[code]) return certifications[code];
+  }
+  const values = Object.values(certifications);
+  return values.length === 1 ? values[0] : undefined;
+}
+
 function safeAppPeople(value: unknown, safe: Safe): ObjectValue[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const people: ObjectValue[] = [];
@@ -298,9 +390,9 @@ function safeAppPeople(value: unknown, safe: Safe): ObjectValue[] | undefined {
     if (!person || !text(person.name, safe) || !person.name.trim()) continue;
     const item: ObjectValue = { name: person.name };
     if (text(person.character, safe) && person.character.length <= 160) item.character = person.character;
-    const photo = safeArtworkUrl(person.photo, safe);
+    const photo = safeArtworkUrl(person.photo, safe, "photo");
     if (photo) item.photo = photo;
-    const profilePath = safeArtworkUrl(person.profile_path, safe);
+    const profilePath = safeArtworkUrl(person.profile_path, safe, "profile_path");
     if (profilePath) item.profile_path = profilePath;
     if (number(person.tmdbId) && Number.isInteger(person.tmdbId) && person.tmdbId > 0) item.tmdbId = person.tmdbId;
     people.push(item);
@@ -315,6 +407,8 @@ function safeAppExtras(value: unknown, safe: Safe) {
   for (const key of ["certification", "certificationLocal"] as const) {
     if (text(extras[key], safe) && extras[key].length <= 32) output[key] = extras[key];
   }
+  const certifications = safeCertifications(extras.certifications, safe);
+  if (certifications) output.certifications = certifications;
   for (const key of ["cast", "directors", "writers"] as const) {
     const people = safeAppPeople(extras[key], safe);
     if (people) output[key] = people;
@@ -389,8 +483,22 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
   if (links) result.links = links;
   const trailers = safeTrailers(entry.trailers, safe);
   if (trailers) result.trailers = trailers;
+  const trailerStreams = safeTrailerStreams(entry.trailerStreams, safe);
+  if (trailerStreams) result.trailerStreams = trailerStreams;
   const appExtras = safeAppExtras(entry.app_extras, safe);
-  if (appExtras) result.app_extras = appExtras;
+  if (appExtras) {
+    const certMap = object(appExtras.certifications) as Record<string, string> | undefined;
+    if (certMap && !result.certification && !result.certificationLocal &&
+        !appExtras.certification && !appExtras.certificationLocal) {
+      const resolvedCert = resolveCertificationFromMap(certMap, result.country, result.countries);
+      if (resolvedCert) {
+        result.certification = resolvedCert;
+        appExtras.certification = resolvedCert;
+        appExtras.certificationLocal = resolvedCert;
+      }
+    }
+    result.app_extras = appExtras;
+  }
 
   if (entry.videos !== undefined && entry.videos !== null) {
     if (!Array.isArray(entry.videos)) return;
