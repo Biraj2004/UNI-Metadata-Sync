@@ -4,7 +4,7 @@ export function object(value: unknown): ObjectValue | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as ObjectValue : undefined;
 }
 
-const titlePattern = /^(?:tt[0-9]{1,12}|(?:kitsu|tmdb|tvdb|tvmaze):[1-9][0-9]{0,11})$/;
+const titlePattern = /^(?:tt[0-9]{1,12}|(?:kitsu|tmdb|tvdb|tvdbc|tvmaze):[1-9][0-9]{0,11})$/;
 const videoPattern = /^[A-Za-z0-9][A-Za-z0-9:_.-]{0,159}$/;
 const titleTypes = new Set(["movie", "series", "anime"]);
 const artFields = [
@@ -85,6 +85,66 @@ function safeArtworkUrl(value: unknown, safe: Safe): string | undefined {
 }
 
 const placeholderTitlePattern = /^(?:episode|ep\.?)\s*\d+$|^(?:tba|to be announced|tbd|upcoming|untitled)$/i;
+export type EpisodeAnnotation = "Filler" | "Mixed" | "Recap";
+const annotationPrefixPattern = /^\s*\[(filler|mixed|recap)\]\s*/i;
+
+export function detectEpisodeAnnotation(video: ObjectValue): EpisodeAnnotation | undefined {
+  for (const label of [video.title, video.name]) {
+    if (typeof label === "string") {
+      const match = annotationPrefixPattern.exec(label);
+      if (match) {
+        const tag = match[1].toLowerCase();
+        if (tag === "mixed") return "Mixed";
+        if (tag === "filler") return "Filler";
+        if (tag === "recap") return "Recap";
+      }
+    }
+  }
+  if (video.isMixedFiller === true) return "Mixed";
+  if (video.isFiller === true) return "Filler";
+  if (video.isRecap === true) return "Recap";
+  return undefined;
+}
+
+export function extractKitsuAnnotations(videos: unknown, kitsuPrefix: string): Record<string, EpisodeAnnotation> {
+  if (!Array.isArray(videos)) return {};
+  const tags: Record<string, EpisodeAnnotation> = {};
+  for (const raw of videos) {
+    const video = object(raw);
+    if (!video || typeof video.id !== "string" || !video.id.startsWith(kitsuPrefix)) continue;
+    const tag = detectEpisodeAnnotation(video);
+    if (tag) tags[video.id] = tag;
+  }
+  return tags;
+}
+
+export function applyKitsuAnnotations(
+  videos: unknown,
+  kitsuPrefix: string,
+  tags: Record<string, EpisodeAnnotation>,
+  authoritative = false,
+): boolean {
+  if (!Array.isArray(videos) || !Object.keys(tags).length) return false;
+  let changed = false;
+  for (const raw of videos) {
+    const video = object(raw);
+    if (!video || typeof video.id !== "string" || !video.id.startsWith(kitsuPrefix)) continue;
+    const expected = tags[video.id];
+    const current = detectEpisodeAnnotation(video);
+    const nextTag = expected ?? (authoritative ? undefined : current);
+    if (nextTag === current) continue;
+    if (!authoritative && current && expected !== "Mixed") continue;
+    const applyLabel = (label: unknown) => {
+      if (typeof label !== "string" || !label.trim()) return label;
+      const stripped = label.replace(annotationPrefixPattern, "").trimStart();
+      return nextTag ? `[${nextTag}] ${stripped}` : stripped;
+    };
+    if (typeof video.title === "string") video.title = applyLabel(video.title);
+    if (typeof video.name === "string") video.name = applyLabel(video.name);
+    changed = true;
+  }
+  return changed;
+}
 
 function isPlaceholderTitle(value: unknown): boolean {
   return typeof value !== "string" || !value.trim() || placeholderTitlePattern.test(value.trim());
@@ -139,17 +199,21 @@ function number(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+const textFieldSet = new Set<string>(textFields);
+const artFieldSet = new Set<string>(artFields);
+
 function displayFields(input: ObjectValue, safe: Safe): ObjectValue {
   const output: ObjectValue = {};
-  for (const field of textFields) {
+  for (const field of Object.keys(input)) {
     const value = input[field];
-    if (text(value, safe) || (numericTextFields.has(field) && number(value))) {
-      output[field] = value;
+    if (textFieldSet.has(field)) {
+      if (text(value, safe) || (numericTextFields.has(field) && number(value))) {
+        output[field] = value;
+      }
+    } else if (artFieldSet.has(field)) {
+      const safeUrl = safeArtworkUrl(value, safe);
+      if (safeUrl) output[field] = safeUrl;
     }
-  }
-  for (const field of artFields) {
-    const safeUrl = safeArtworkUrl(input[field], safe);
-    if (safeUrl) output[field] = safeUrl;
   }
   return output;
 }

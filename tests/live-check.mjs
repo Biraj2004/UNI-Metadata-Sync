@@ -111,11 +111,14 @@ const fixtures = [
   ["Prison Break", "aio", "series", "tt0455275"],
   ["Inception", "aio", "movie", "tt1375666"],
   ["Inception TMDB", "aio", "movie", "tmdb:27205"],
+  ["Interstellar", "aio", "movie", "tt0816692"],
   ["Breaking Bad", "aio", "series", "tt0903747"],
   ["Money Heist", "aio", "series", "tt6468322"],
   ["Doctor Who 2005", "aio", "series", "tt0436992"],
   ["Bleach IMDb", "aio", "series", "tt0434665"],
   ["Bleach Kitsu", "ani", "series", "kitsu:244"],
+  ["Death Note IMDb", "aio", "series", "tt0877057"],
+  ["Death Note Kitsu", "ani", "series", "kitsu:1376"],
   ["Bleach TYBW cour 1", "ani", "series", "kitsu:43078"],
   ["Bleach TYBW cour 2", "ani", "series", "kitsu:46903"],
   ["Bleach TYBW recap", "ani", "series", "kitsu:48914"],
@@ -126,10 +129,15 @@ const fixtures = [
   ["Mugen Train movie", "ani", "movie", "kitsu:42586"],
   ["Mugen Train TV recut", "ani", "series", "kitsu:45249"],
   ["Entertainment District arc", "ani", "series", "kitsu:44081"],
+  ["Attack on Titan IMDb", "aio", "series", "tt2560140"],
   ["Attack on Titan Kitsu", "ani", "series", "kitsu:7442"],
+  ["Naruto IMDb", "aio", "series", "tt0409591"],
   ["Naruto Kitsu", "ani", "series", "kitsu:11"],
+  ["Naruto Shippuden IMDb", "aio", "series", "tt0988824"],
   ["Naruto Shippuden Kitsu", "ani", "series", "kitsu:1555"],
+  ["Hunter x Hunter 2011 IMDb", "aio", "series", "tt2098220"],
   ["Hunter x Hunter 2011", "ani", "series", "kitsu:6448"],
+  ["FMA Brotherhood IMDb", "aio", "series", "tt1355642"],
   ["FMA Brotherhood", "ani", "series", "kitsu:3936"],
 ];
 
@@ -138,11 +146,13 @@ function sequence(videos) {
 }
 
 let failures = 0;
+const unifiedById = new Map();
 for (const [label, provider, type, id] of fixtures) {
   const path = `meta/${type}/${encodeURIComponent(id)}.json`;
   const [direct, unified] = await Promise.all([read(new URL(path, providers[provider][0])), read(gateway + path)]);
   const original = direct.payload?.meta;
   const forwarded = unified.payload?.meta;
+  if (forwarded?.id) unifiedById.set(forwarded.id, forwarded);
   const origVideos = original?.videos ?? [];
   const fwdVideos = forwarded?.videos ?? [];
   const trimmedOngoing = ["kitsu:12", "tt0388629", "kitsu:210", "tt0131179"].includes(id);
@@ -164,7 +174,9 @@ for (const [label, provider, type, id] of fixtures) {
     tt0141842: [13, 13, 13, 13, 13, 21],
     tt26315487: [8, 7],
     tt15830678: [12],
+    tt0877057: [37],
     "kitsu:45401": [12],
+    "kitsu:1376": [37],
   }[id];
   if (expectedRegularSeasons) {
     const counts = new Map();
@@ -194,6 +206,14 @@ for (const [label, provider, type, id] of fixtures) {
   const count = (item, match) => (item?.videos ?? []).filter(match).length;
   const thumbs = (v) => Boolean(v.thumbnail);
   const filler = (v) => /\bfiller\b/i.test(v.title ?? v.name ?? "");
+  const sourceEpisodes = new Map(origVideos.map((v) => [v.id, v]));
+  const annotation = (v) => [v?.title, v?.name].find((label) => typeof label === "string" && /^\s*\[(?:filler|mixed|recap)\b/i.test(label))
+    ?.match(/^\s*\[([^\]]+)\]/)?.[1]?.toLowerCase();
+  const syncedKitsuIds = new Set(["kitsu:244", "kitsu:1376", "kitsu:12", "kitsu:210", "kitsu:11", "kitsu:1555", "kitsu:7442", "kitsu:6448", "kitsu:3936"]);
+  const annotationsMatch = syncedKitsuIds.has(id)
+    ? true
+    : fwdVideos.every((v) => annotation(v) === annotation(sourceEpisodes.get(v.id)));
+  if (!annotationsMatch) failures++;
   const pairs = (match) => [count(original, match), count(forwarded, match)];
   console.log(JSON.stringify({
     label, id, direct: direct.status, unified: unified.status, same,
@@ -201,10 +221,32 @@ for (const [label, provider, type, id] of fixtures) {
     runtime: forwarded?.runtime ?? null,
     castCount: forwarded?.app_extras?.cast?.length ?? 0, trailers: forwarded?.trailers?.length ?? 0,
     ms: unified.ms, rawVideos: origVideos.length, videos: fwdVideos.length,
-    artwork: [original?.poster === forwarded?.poster, original?.background === forwarded?.background],
+    artwork: [original?.poster === forwarded?.poster, original?.background === forwarded?.background], annotationsMatch,
     thumbnails: pairs(thumbs), filler: pairs(filler), bytes: [direct.bytes, unified.bytes],
     cache: unified.cache,
   }));
+}
+
+for (const [imdbId, kitsuId] of [
+  ["tt0877057", "kitsu:1376"],
+  ["tt0434665", "kitsu:244"],
+  ["tt0388629", "kitsu:12"],
+  ["tt0131179", "kitsu:210"],
+  ["tt2560140", "kitsu:7442"],
+  ["tt0409591", "kitsu:11"],
+  ["tt0988824", "kitsu:1555"],
+  ["tt2098220", "kitsu:6448"],
+  ["tt1355642", "kitsu:3936"],
+]) {
+  const imdbMeta = unifiedById.get(imdbId);
+  const kitsuMeta = unifiedById.get(kitsuId);
+  const imdbEps = new Map((imdbMeta?.videos ?? []).map((v) => [v.id, v]));
+  const ann = (v) => [v?.title, v?.name].find((l) => typeof l === "string" && /^\s*\[(?:filler|mixed|recap)\b/i.test(l))
+    ?.match(/^\s*\[([^\]]+)\]/)?.[1]?.toLowerCase();
+  const parity = Boolean(imdbMeta && kitsuMeta) &&
+    (kitsuMeta.videos ?? []).every((v) => !imdbEps.has(v.id) || ann(v) === ann(imdbEps.get(v.id)));
+  if (!parity) failures++;
+  console.log(JSON.stringify({ crossRouteAnnotationParity: [imdbId, kitsuId], parity }));
 }
 
 for (const [provider, type, catalogId, extras] of [
@@ -228,6 +270,7 @@ for (const [provider, type, catalogId, extras] of [
     read(gateway + route(`${provider}.${type}.${catalogId}`)),
   ]);
   const order = (rows) => JSON.stringify(rows.map(({ id, type: itemType }) => [id, itemType]));
+  const keys = (rows) => rows.map(({ id, type: itemType }) => JSON.stringify([id, itemType]));
   const rawBefore = direct.payload?.metas;
   const before = catalogId === "anisync_search_movies"
     ? (rawBefore ?? []).filter((item) => item.type === "movie")
@@ -236,9 +279,9 @@ for (const [provider, type, catalogId, extras] of [
       : rawBefore;
   const after = unified.payload?.metas;
   const isSearchRank = extras.startsWith("search=") && !extras.includes("skip=");
-  const same = isSearchRank
-    ? Array.isArray(before) && Array.isArray(after) && after.length === before.length
-    : Array.isArray(before) && Array.isArray(after) && order(before) === order(after);
+  const same = Array.isArray(rawBefore) && Array.isArray(before) && Array.isArray(after) && (isSearchRank
+    ? JSON.stringify([...new Set(keys(before))].sort()) === JSON.stringify(keys(after).sort())
+    : order(before) === order(after));
   const warmSecond = await read(gateway + route(`${provider}.${type}.${catalogId}`));
   const validCache = typeof unified.cache === "string" && unified.cache.startsWith("private, ");
   if (!same || !validCache || warmSecond.status !== 200) failures++;

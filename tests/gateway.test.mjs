@@ -177,6 +177,19 @@ test("optional TMDB data must return the exact source ID that was requested", as
   assert.equal(meta.imdb_id, undefined);
 });
 
+test("a TMDB-native title never fetches optional fields from a conflicting TMDB alias", async () => {
+  const film = { id: "tmdb:123", type: "movie", name: "Native title", tmdbId: 456, imdb_id: "tt1234567" };
+  const h = harness((url) => {
+    if (url.pathname === "/3/movie/123") return { id: 123, runtime: 95 };
+    if (url.pathname === "/3/movie/456") return { id: 456, imdb_id: film.imdb_id, runtime: 159 };
+    if (url.pathname.includes("/meta/")) return { meta: film };
+  }, { TMDB_API_KEY: "fixture-tmdb-key" });
+  const { meta } = await (await h.request(`/${key}/meta/movie/tmdb%3A123.json`)).json();
+  assert.equal(meta.id, film.id);
+  assert.equal(meta.runtime, "95min");
+  assert.ok(!h.calls.some(({ url }) => url.pathname === "/3/movie/456"));
+});
+
 test("keeps announced episodes with real display fields even when they air far in the future", async () => {
   const videos = Array.from({ length: 29 }, (_, index) => ({
     id: `kitsu:244:${index + 1}`, season: 1, episode: index + 1,
@@ -1877,4 +1890,214 @@ test("reserves AniSync discovery and search catalogs even when AIOMetadata decla
   assert.ok(manifest.catalogs.some((c) => c.id === "ani.anime.anisync_search_movies"));
   assert.equal(manifest.catalogs.at(-2).id, "ani.anime.anisync_search_series");
   assert.equal(manifest.catalogs.at(-1).id, "ani.anime.anisync_search_movies");
+});
+
+test("reconciles anime [Filler] and [Mixed] annotations consistently across IMDb and Kitsu routes", async () => {
+  const kitsuDn = {
+    id: "kitsu:1376",
+    type: "series",
+    name: "Death Note",
+    releaseInfo: "2006-2007",
+    videos: [
+      { id: "kitsu:1376:1", season: 1, episode: 1, title: "Rebirth", released: "2006-10-04T00:00:00Z" },
+      { id: "kitsu:1376:2", season: 1, episode: 2, title: "Confrontation", released: "2006-10-11T00:00:00Z" },
+    ],
+  };
+  const imdbDn = {
+    id: "tt0877057",
+    type: "series",
+    name: "Death Note",
+    releaseInfo: "2006-2007",
+    tmdbId: 13916,
+    videos: [
+      { id: "kitsu:1376:1", season: 1, episode: 1, title: "[Mixed] Rebirth", released: "2006-10-04T00:00:00Z" },
+      { id: "kitsu:1376:2", season: 1, episode: 2, title: "Confrontation", released: "2006-10-11T00:00:00Z" },
+    ],
+  };
+  const h = harness((url) => {
+    if (url.hostname === "ani.example" && url.pathname.includes("kitsu%3A1376")) return { meta: kitsuDn };
+    if (url.hostname === "aio.example" && url.pathname.includes("tt0877057")) return { meta: imdbDn };
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/1376") {
+      return {
+        data: { attributes: { subtype: "tv", startDate: "2006-10-04", episodeLength: 23, status: "finished" } },
+        included: [{ type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "1535" } }],
+      };
+    }
+    if (url.hostname === "api.mdblist.com" && url.pathname === "/mal/show/1535") {
+      return { ids: { imdb: "tt0877057", tmdb: 13916 } };
+    }
+    if (url.hostname === "api.themoviedb.org" && url.pathname === "/3/tv/13916") {
+      return {
+        id: 13916,
+        first_air_date: "2006-10-04",
+        external_ids: { imdb_id: "tt0877057" },
+        credits: { cast: [{ id: 1, name: "Mamoru Miyano", character: "Light Yagami" }], crew: [] },
+      };
+    }
+    return undefined;
+  }, { TMDB_API_KEY: "fixture-tmdb", MDBLIST_API_KEY: "fixture-mdb" });
+
+  const kitsuRes = await h.request(`/${key}/meta/series/kitsu%3A1376.json`);
+  assert.equal(kitsuRes.status, 200);
+  const kitsuMeta = (await kitsuRes.json()).meta;
+  assert.equal(kitsuMeta.videos[0].title, "[Mixed] Rebirth");
+  assert.equal(kitsuMeta.videos[1].title, "Confrontation");
+});
+
+test("serves expired last-known-good response instead of 503 when upstream subsequently fails", async () => {
+  let clock = Date.parse("2026-12-12T08:00:00Z");
+  let upstreamOk = true;
+  const film = { id: "tt0482571", type: "movie", name: "The Prestige", description: "Cached overview", poster: "https://cdn.example/p.jpg" };
+  const h = createGateway(async (url) => {
+    if (url.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (!upstreamOk) return new Response(null, { status: 503 });
+    return Response.json({ meta: film });
+  }, () => {}, () => clock);
+
+  const first = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env);
+  assert.equal(first.status, 200);
+
+  upstreamOk = false;
+  clock += 4_000_000;
+  const fallback = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env);
+  assert.equal(fallback.status, 200);
+  assert.equal(fallback.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual((await fallback.json()).meta, film);
+});
+
+test("does not promote undated sparse search stubs ahead of dated feature results", async () => {
+  const items = [
+    { id: "tt35682998", type: "movie", name: "The Wailing of the Maghrib 2", releaseInfo: "2025", imdbRating: "5.9" },
+    { id: "tt25872924", type: "movie", name: "The Wailing of the Maghrib", releaseInfo: "2023", imdbRating: "5.8" },
+    { id: "tmdb:1153344", type: "movie", name: "Waktu Maghrib", poster: "https://cdn.example/stub.jpg" },
+  ];
+  const aioSearch = {
+    ...aio,
+    catalogs: [{ type: "movie", id: "search.movie", name: "Search", extra: [{ name: "search", isRequired: true }] }],
+  };
+  const h = harness((url) => {
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return aioSearch;
+    if (url.pathname.includes("/catalog/")) return { metas: items };
+    return undefined;
+  });
+  const res = await h.request(`/${key}/catalog/movie/aio.movie.search.movie/search=Waktu%20Maghrib.json`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.deepEqual(body.metas.map(({ id }) => id), ["tt35682998", "tt25872924", "tmdb:1153344"]);
+});
+
+test("recovers missing core movie fields from verified Backup when Primary returns sparse HTTP 200", async () => {
+  const sparsePrimary = { id: "tt0482571", type: "movie", name: "The Prestige" };
+  const richBackup = {
+    id: "tt0482571",
+    type: "movie",
+    name: "The Prestige",
+    description: "Recovered overview",
+    poster: "https://cdn.example/poster.jpg",
+    background: "https://cdn.example/bg.jpg",
+    runtime: "130min",
+    releaseInfo: "2006",
+  };
+  const h = createGateway(async (url) => {
+    if (url.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (url.hostname === "backup.example") return Response.json({ meta: richBackup });
+    return Response.json({ meta: sparsePrimary });
+  });
+  const res = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt0482571.json`), {
+    ...env,
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/stremio/fixture-backup/manifest.json",
+  });
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.description, richBackup.description);
+  assert.equal(meta.poster, richBackup.poster);
+  assert.equal(meta.background, richBackup.background);
+  assert.equal(meta.runtime, richBackup.runtime);
+});
+
+test("hedges slow Primary discovery catalogs without aborting Primary and shares L2 Edge Cache across cold isolates", async () => {
+  const edgeStore = new Map();
+  const prevCaches = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const hit = edgeStore.get(req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req, res) {
+        edgeStore.set(req.url, res.clone());
+      },
+    },
+  };
+  try {
+    const aioDisc = {
+      ...aio,
+      catalogs: [{ type: "movie", id: "tmdb.trending", name: "Trending" }],
+    };
+    const gwEnv = {
+      ...env,
+      AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+      AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/stremio/fixture-backup/manifest.json",
+    };
+    let upstreamCalls = 0;
+    const fetchMock = async (url) => {
+      upstreamCalls++;
+      if (url.pathname.endsWith("/manifest.json")) return Response.json(aioDisc);
+      return Response.json({ metas: [{ id: "tt1375666", type: "movie", name: "Inception", releaseInfo: "2010" }] });
+    };
+    const pendingBg = [];
+    const ctx = { waitUntil: (p) => pendingBg.push(p) };
+    const isolate1 = createGateway(fetchMock);
+    const first = await isolate1.fetch(new Request(`http://localhost:8787/${key}/catalog/movie/aio.movie.tmdb.trending.json`), gwEnv, ctx);
+    assert.equal(first.status, 200);
+    await Promise.all(pendingBg);
+    assert.ok(edgeStore.size >= 1);
+    for (const cacheUrl of edgeStore.keys()) {
+      assert.equal(cacheUrl.includes(key), false);
+      assert.equal(cacheUrl.includes("fixture-profile"), false);
+    }
+
+    const callsBeforeIsolate2 = upstreamCalls;
+    const isolate2 = createGateway(fetchMock);
+    const second = await isolate2.fetch(new Request(`http://localhost:8787/${key}/catalog/movie/aio.movie.tmdb.trending.json`), gwEnv, ctx);
+    assert.equal(second.status, 200);
+    assert.equal((await second.json()).metas[0].id, "tt1375666");
+    assert.equal(upstreamCalls, callsBeforeIsolate2);
+  } finally {
+    if (prevCaches === undefined) delete globalThis.caches;
+    else globalThis.caches = prevCaches;
+  }
+});
+
+test("admits >512 KB AIOMetadata series catalogs and tvdbc: collection IDs cleanly", async () => {
+  const customAio = {
+    ...aio,
+    idPrefixes: ["tt", "tmdb:", "tvdb:", "tvdbc:"],
+    resources: ["catalog", { name: "meta", types: ["movie", "series"], idPrefixes: ["tt", "tmdb:", "tvdb:", "tvdbc:"] }],
+    catalogs: [
+      { type: "series", id: "streaming.nfx_series", name: "Netflix" },
+      { type: "movie", id: "tvdb.collections", name: "TVDB Collections" },
+    ],
+  };
+  const paddedSeries = Array.from({ length: 20 }, (_, idx) => ({
+    id: `tt02032${59 + idx}`,
+    type: "series",
+    name: `Series ${idx}`,
+    description: "x".repeat(32_000),
+  }));
+  const h = harness((url) => {
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) return customAio;
+    if (url.pathname.includes("streaming.nfx_series")) return { metas: paddedSeries };
+    if (url.pathname.includes("tvdb.collections")) return { metas: [{ id: "tvdbc:1", type: "movie", name: "Scooby-Doo" }] };
+    return undefined;
+  });
+
+  const nfx = await h.request(`/${key}/catalog/series/aio.series.streaming.nfx_series.json`);
+  assert.equal(nfx.status, 200);
+  assert.equal((await nfx.json()).metas.length, 20);
+
+  const col = await h.request(`/${key}/catalog/movie/aio.movie.tvdb.collections.json`);
+  assert.equal(col.status, 200);
+  assert.equal((await col.json()).metas[0].id, "tvdbc:1");
 });

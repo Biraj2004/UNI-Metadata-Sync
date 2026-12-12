@@ -42,6 +42,10 @@ interface TmdbEnrichmentData extends TmdbSeasonCredits {
   tvdbId?: number;
   mediaType: "movie" | "tv";
   startDate?: string;
+  description?: string;
+  poster?: string;
+  background?: string;
+  releaseInfo?: string;
   runtime?: string;
   status?: string;
   country?: string;
@@ -84,6 +88,8 @@ const enrichmentBudgetMs = 2_800;
 const maxParentHops = 2;
 const ytKeyPattern = /^[A-Za-z0-9_-]{11}$/;
 const tmdbImageW500 = "https://image.tmdb.org/t/p/w500";
+const tmdbImageW780 = "https://image.tmdb.org/t/p/w780";
+const tmdbImageW1280 = "https://image.tmdb.org/t/p/w1280";
 const allowedHosts = new Set(["kitsu.app", "api.mdblist.com", "api.themoviedb.org"]);
 const kitsuParentRoleOrder = new Map([
   ["parent_story", 0],
@@ -103,6 +109,13 @@ function nonNegativeInt(value: unknown): number | undefined {
 
 function imdbString(value: unknown): string | undefined {
   return typeof value === "string" && /^tt\d{1,12}$/.test(value.trim()) ? value.trim() : undefined;
+}
+
+function tmdbIdentity(meta: ObjectValue): number | undefined {
+  const id = meta.id;
+  return typeof id === "string" && id.startsWith("tmdb:")
+    ? positiveInt(id.slice(5))
+    : positiveInt(meta.tmdbId ?? meta._tmdbId ?? object(meta.ids)?.tmdb);
 }
 
 function mapKitsuStatus(raw: unknown): string | undefined {
@@ -350,15 +363,22 @@ function parseTmdbDetail(data: ObjectValue, tmdbId: number, mediaType: "movie" |
     });
   }
 
+  const startDate = typeof (mediaType === "movie" ? data.release_date : data.first_air_date) === "string"
+    ? String(mediaType === "movie" ? data.release_date : data.first_air_date).trim()
+    : undefined;
+  const releaseYear = startDate && /^\d{4}/.test(startDate) ? startDate.slice(0, 4) : undefined;
+
   return {
     ...baseCredits,
     tmdbId,
     imdbId: imdbString(object(data.external_ids)?.imdb_id) ?? imdbString(data.imdb_id),
     tvdbId: positiveInt(object(data.external_ids)?.tvdb_id),
     mediaType,
-    startDate: typeof (mediaType === "movie" ? data.release_date : data.first_air_date) === "string"
-      ? String(mediaType === "movie" ? data.release_date : data.first_air_date)
-      : undefined,
+    startDate,
+    description: typeof data.overview === "string" && data.overview.trim() ? data.overview.trim() : undefined,
+    poster: typeof data.poster_path === "string" && data.poster_path.startsWith("/") ? `${tmdbImageW780}${data.poster_path}` : undefined,
+    background: typeof data.backdrop_path === "string" && data.backdrop_path.startsWith("/") ? `${tmdbImageW1280}${data.backdrop_path}` : undefined,
+    releaseInfo: releaseYear,
     runtime: formatTmdbRuntime(data, mediaType),
     status: typeof data.status === "string" && data.status.trim() ? data.status.trim() : undefined,
     country: extractCountries(data),
@@ -449,6 +469,10 @@ function mergeResolvedIntoMeta(meta: ObjectValue, resolved: ResolvedEnrichment):
       if (ids.imdb === undefined) ids.imdb = resolved.imdbId;
     }
     if (resolved.tmdb) {
+      if (!out.description && resolved.tmdb.description) out.description = resolved.tmdb.description;
+      if (!out.poster && resolved.tmdb.poster) out.poster = resolved.tmdb.poster;
+      if (!out.background && resolved.tmdb.background) out.background = resolved.tmdb.background;
+      if (!out.releaseInfo && !out.year && resolved.tmdb.releaseInfo) out.releaseInfo = resolved.tmdb.releaseInfo;
       applyDisplayFields(out, resolved.tmdb);
     }
   } else if (resolved.fallback) {
@@ -854,9 +878,16 @@ export function createMetaEnricher(
 
   async function resolveExistingTmdb(meta: ObjectValue, keys: EnrichmentKeys, signal: AbortSignal): Promise<ResolvedEnrichment | undefined> {
     if (!keys.tmdbApiKey) return undefined;
-    const tmdbId = positiveInt(meta.tmdbId ?? meta._tmdbId ?? object(meta.ids)?.tmdb);
-    if (!tmdbId) return undefined;
     const mediaType: "movie" | "tv" = meta.type === "movie" ? "movie" : "tv";
+    let tmdbId = tmdbIdentity(meta);
+    if (!tmdbId) {
+      const imdbId = imdbString(meta.id) ?? imdbString(meta.imdb_id) ?? imdbString(meta.imdbId) ??
+        imdbString(meta._imdbId) ?? imdbString(object(meta.ids)?.imdb);
+      if (!imdbId) return undefined;
+      const found = await lookupTmdbFromMappings({}, mediaType, keys, signal, undefined, imdbId);
+      tmdbId = found.tmdbId;
+    }
+    if (!tmdbId) return undefined;
     const tmdb = await fetchTmdbDetails(tmdbId, mediaType, keys.tmdbApiKey, signal);
     if (!tmdb) return undefined;
     return {
@@ -911,17 +942,25 @@ export function createMetaEnricher(
     if (isKitsu && !keys.tmdbApiKey && !keys.mdblistApiKey) return meta;
     const rawAppCast = object(meta.app_extras)?.cast;
     const hasAppCast = Array.isArray(rawAppCast) && rawAppCast.length > 0;
-    const needsFallback = !hasAppCast || !meta.country || !meta.language || !Array.isArray(meta.trailers) || !meta.trailers.length;
+    const needsFallback = !hasAppCast || !meta.country || !meta.language ||
+      !Array.isArray(meta.trailers) || !meta.trailers.length ||
+      !meta.description || !meta.poster || !meta.background;
     if (!isKitsu && !needsFallback) return meta;
     if (!isKitsu && !keys.tmdbApiKey) return meta;
 
-    const existingTmdbId = positiveInt(meta.tmdbId ?? meta._tmdbId ?? object(meta.ids)?.tmdb);
-    if (!isKitsu && !existingTmdbId) return meta;
+    const existingTmdbId = tmdbIdentity(meta);
+    const existingImdbId = !isKitsu && !existingTmdbId
+      ? (imdbString(meta.id) ?? imdbString(meta.imdb_id) ?? imdbString(meta.imdbId) ??
+         imdbString(meta._imdbId) ?? imdbString(object(meta.ids)?.imdb))
+      : undefined;
+    if (!isKitsu && !existingTmdbId && !existingImdbId) return meta;
 
     const mediaType = meta.type === "movie" ? "movie" : "tv";
     const cacheKey = isKitsu
       ? `kitsu:${id}:${mediaType}:${Boolean(keys.tmdbApiKey)}:${Boolean(keys.mdblistApiKey)}`
-      : `tmdb:${existingTmdbId}:${mediaType}`;
+      : existingTmdbId
+        ? `tmdb:${existingTmdbId}:${mediaType}`
+        : `imdb:${existingImdbId}:${mediaType}`;
 
     const cached = readCached(cache, cacheKey);
     if (cached) return mergeResolvedIntoMeta(meta, cached);
@@ -931,15 +970,18 @@ export function createMetaEnricher(
   };
 
   enrichMetaPayload.prewarm = async (id: string, type: string, keys: EnrichmentKeys, deadline?: AbortSignal): Promise<void> => {
-    if (!id.startsWith("kitsu:") || (!keys.tmdbApiKey && !keys.mdblistApiKey)) return;
-    const mediaType = type === "movie" ? "movie" : "tv";
+    const kitsuNum = id.startsWith("kitsu:") ? positiveInt(id.slice(6)) : undefined;
+    if (!kitsuNum || (!keys.tmdbApiKey && !keys.mdblistApiKey)) return;
+    const mediaType: "movie" | "tv" = type === "movie" ? "movie" : "tv";
     const cacheKey = `kitsu:${id}:${mediaType}:${Boolean(keys.tmdbApiKey)}:${Boolean(keys.mdblistApiKey)}`;
     if (readCached(cache, cacheKey)) return;
-    const preflightMeta: ObjectValue = { id, type: type === "movie" ? "movie" : "series" };
-    const resolved = await runEnrichTask(cacheKey, id, true, preflightMeta, keys, deadline);
-    // Clear preflight cache entry when verifiedMatch is false unless verified by full meta later;
-    // kitsu/tmdb/season caches remain hot so enrichMetaPayload merges in <1ms with exact releaseInfo/videos.
-    if (resolved && !resolved.verifiedMatch) cache.delete(cacheKey);
+    const budget = AbortSignal.timeout(enrichmentBudgetMs);
+    const signal = deadline ? AbortSignal.any([deadline, budget]) : budget;
+    const info = await fetchKitsuAnime(kitsuNum, signal);
+    const mapped = await lookupTmdbFromMappings(info, mediaType, keys, signal);
+    if (mapped.tmdbId && keys.tmdbApiKey) {
+      await fetchTmdbDetails(mapped.tmdbId, mediaType, keys.tmdbApiKey, signal);
+    }
   };
 
   return enrichMetaPayload;
