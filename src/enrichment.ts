@@ -118,6 +118,28 @@ function tmdbIdentity(meta: ObjectValue): number | undefined {
     : positiveInt(meta.tmdbId ?? meta._tmdbId ?? object(meta.ids)?.tmdb);
 }
 
+function tvdbIdentity(meta: ObjectValue): number | undefined {
+  const id = meta.id;
+  return typeof id === "string" && id.startsWith("tvdb:")
+    ? positiveInt(id.slice(5))
+    : positiveInt(meta.tvdbId ?? meta._tvdbId ?? object(meta.ids)?.tvdb);
+}
+
+async function awaitWithinSignal<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) throw new Error("aborted");
+  let abort: (() => void) | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    abort = () => reject(new Error("aborted"));
+    signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
+  }
+}
+
 function mapKitsuStatus(raw: unknown): string | undefined {
   const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
   if (value === "finished") return "Ended";
@@ -703,22 +725,23 @@ export function createMetaEnricher(
     return { ...result, transientError };
   }
 
-  async function fetchTmdbDetails(
+  async function loadTmdbDetails(
     tmdbId: number,
     mediaType: "movie" | "tv",
     apiKey: string,
     signal: AbortSignal,
-  ): Promise<TmdbEnrichmentData | undefined> {
+  ): Promise<{ tmdb?: TmdbEnrichmentData; transientError?: boolean }> {
     const key = `${mediaType}:${tmdbId}`;
     const cached = readCached(tmdbCache, key);
-    if (cached) return cached;
+    if (cached) return { tmdb: cached };
 
     const url = new URL(`https://api.themoviedb.org/3/${mediaType}/${tmdbId}`);
     url.searchParams.set("api_key", apiKey);
     url.searchParams.set("language", "en-US");
     url.searchParams.set("append_to_response", "credits,content_ratings,release_dates,videos,external_ids");
-    const body = await fetchJson(url, signal);
-    if (!body || positiveInt(body.id) !== tmdbId) return undefined;
+    const res = await fetchJsonStatus(url, signal);
+    const body = res.data;
+    if (!body || positiveInt(body.id) !== tmdbId) return { transientError: res.transientError };
     const parsed = parseTmdbDetail(body, tmdbId, mediaType);
     if (mediaType === "tv" && parsed.appCast.length < 3) {
       const aggUrl = new URL(`https://api.themoviedb.org/3/tv/${tmdbId}/aggregate_credits`);
@@ -734,7 +757,16 @@ export function createMetaEnricher(
       }
     }
     remember(tmdbCache, key, parsed, enrichmentTTL);
-    return parsed;
+    return { tmdb: parsed };
+  }
+
+  async function fetchTmdbDetails(
+    tmdbId: number,
+    mediaType: "movie" | "tv",
+    apiKey: string,
+    signal: AbortSignal,
+  ): Promise<TmdbEnrichmentData | undefined> {
+    return (await loadTmdbDetails(tmdbId, mediaType, apiKey, signal)).tmdb;
   }
 
   async function fetchTmdbSeason(
@@ -921,16 +953,20 @@ export function createMetaEnricher(
     if (!keys.tmdbApiKey) return undefined;
     const mediaType: "movie" | "tv" = meta.type === "movie" ? "movie" : "tv";
     let tmdbId = tmdbIdentity(meta);
+    let transientError = false;
     if (!tmdbId) {
       const imdbId = imdbString(meta.id) ?? imdbString(meta.imdb_id) ?? imdbString(meta.imdbId) ??
         imdbString(meta._imdbId) ?? imdbString(object(meta.ids)?.imdb);
-      if (!imdbId) return undefined;
-      const found = await lookupTmdbFromMappings({}, mediaType, keys, signal, undefined, imdbId);
+      const tvdbId = !imdbId ? tvdbIdentity(meta) : undefined;
+      if (!imdbId && !tvdbId) return undefined;
+      const found = await lookupTmdbFromMappings(tvdbId ? { tvdbId } : {}, mediaType, keys, signal, undefined, imdbId);
       tmdbId = found.tmdbId;
+      transientError = Boolean(found.transientError);
     }
-    if (!tmdbId) return undefined;
-    const tmdb = await fetchTmdbDetails(tmdbId, mediaType, keys.tmdbApiKey, signal);
-    if (!tmdb) return undefined;
+    if (!tmdbId) return transientError ? { verifiedMatch: false, transientError: true } : undefined;
+    const loaded = await loadTmdbDetails(tmdbId, mediaType, keys.tmdbApiKey, signal);
+    if (!loaded.tmdb) return loaded.transientError || transientError ? { verifiedMatch: false, transientError: true } : undefined;
+    const tmdb = loaded.tmdb;
     return {
       verifiedMatch: true,
       tmdbId: tmdb.tmdbId,
@@ -948,33 +984,34 @@ export function createMetaEnricher(
     keys: EnrichmentKeys,
     deadline?: AbortSignal,
   ): Promise<ResolvedEnrichment | undefined> => {
-    const existingFlight = inflight.get(cacheKey);
-    if (existingFlight) return existingFlight;
+    let promise = inflight.get(cacheKey);
+    if (!promise) {
+      const task = async (): Promise<ResolvedEnrichment | undefined> => {
+        const signal = AbortSignal.timeout(enrichmentBudgetMs);
+        const resolved = isKitsu
+          ? await resolveKitsu(meta, keys, signal)
+          : await resolveExistingTmdb(meta, keys, signal);
+        if (resolved && (resolved.verifiedMatch || (!signal.aborted && !resolved.transientError && Boolean(resolved.fallback)))) {
+          remember(cache, cacheKey, resolved, resolved.verifiedMatch ? enrichmentTTL : negativeTTL);
+        }
+        return resolved;
+      };
 
-    const task = async (): Promise<ResolvedEnrichment | undefined> => {
-      const budget = AbortSignal.timeout(enrichmentBudgetMs);
-      const signal = deadline ? AbortSignal.any([deadline, budget]) : budget;
-      const resolved = isKitsu
-        ? await resolveKitsu(meta, keys, signal)
-        : await resolveExistingTmdb(meta, keys, signal);
-      if (resolved && (resolved.verifiedMatch || (!signal.aborted && !resolved.transientError && Boolean(resolved.fallback)))) {
-        remember(cache, cacheKey, resolved, resolved.verifiedMatch ? enrichmentTTL : negativeTTL);
-      }
-      return resolved;
-    };
-
-    const promise = task().finally(() => {
-      if (inflight.get(cacheKey) === promise) inflight.delete(cacheKey);
-    });
-    inflight.set(cacheKey, promise);
+      const created = task().finally(() => {
+        if (inflight.get(cacheKey) === created) inflight.delete(cacheKey);
+      });
+      inflight.set(cacheKey, created);
+      promise = created;
+    }
     void id;
-    return promise;
+    return awaitWithinSignal(promise, deadline);
   };
 
   const enrichMetaPayload = async (
     meta: ObjectValue,
     keys: EnrichmentKeys,
     deadline?: AbortSignal,
+    onDegraded?: () => void,
   ): Promise<ObjectValue> => {
     const id = typeof meta.id === "string" ? meta.id : "";
     if (!id) return meta;
@@ -994,35 +1031,42 @@ export function createMetaEnricher(
       ? (imdbString(meta.id) ?? imdbString(meta.imdb_id) ?? imdbString(meta.imdbId) ??
          imdbString(meta._imdbId) ?? imdbString(object(meta.ids)?.imdb))
       : undefined;
-    if (!isKitsu && !existingTmdbId && !existingImdbId) return meta;
+    const existingTvdbId = !isKitsu && !existingTmdbId && !existingImdbId ? tvdbIdentity(meta) : undefined;
+    if (!isKitsu && !existingTmdbId && !existingImdbId && !existingTvdbId) return meta;
 
     const mediaType = meta.type === "movie" ? "movie" : "tv";
     const cacheKey = isKitsu
       ? `kitsu:${id}:${mediaType}:${Boolean(keys.tmdbApiKey)}:${Boolean(keys.mdblistApiKey)}`
       : existingTmdbId
         ? `tmdb:${existingTmdbId}:${mediaType}`
-        : `imdb:${existingImdbId}:${mediaType}`;
+        : existingImdbId
+          ? `imdb:${existingImdbId}:${mediaType}`
+          : `tvdb:${existingTvdbId}:${mediaType}`;
 
     const cached = readCached(cache, cacheKey);
     if (cached) return mergeResolvedIntoMeta(meta, cached);
 
     const resolved = await runEnrichTask(cacheKey, id, isKitsu, meta, keys, deadline);
+    if (resolved?.transientError) onDegraded?.();
     return resolved ? mergeResolvedIntoMeta(meta, resolved) : meta;
   };
 
-  enrichMetaPayload.prewarm = async (id: string, type: string, keys: EnrichmentKeys, deadline?: AbortSignal): Promise<void> => {
+  enrichMetaPayload.prewarm = async (id: string, type: string, keys: EnrichmentKeys, deadline?: AbortSignal): Promise<string | undefined> => {
     const kitsuNum = id.startsWith("kitsu:") ? positiveInt(id.slice(6)) : undefined;
-    if (!kitsuNum || (!keys.tmdbApiKey && !keys.mdblistApiKey)) return;
+    if (!kitsuNum || (!keys.tmdbApiKey && !keys.mdblistApiKey)) return undefined;
     const mediaType: "movie" | "tv" = type === "movie" ? "movie" : "tv";
     const cacheKey = `kitsu:${id}:${mediaType}:${Boolean(keys.tmdbApiKey)}:${Boolean(keys.mdblistApiKey)}`;
-    if (readCached(cache, cacheKey)) return;
+    const existing = readCached(cache, cacheKey);
+    if (existing) return existing.imdbId;
     const budget = AbortSignal.timeout(enrichmentBudgetMs);
     const signal = deadline ? AbortSignal.any([deadline, budget]) : budget;
     const info = await fetchKitsuAnime(kitsuNum, signal);
     const mapped = await lookupTmdbFromMappings(info, mediaType, keys, signal);
     if (mapped.tmdbId && keys.tmdbApiKey) {
-      await fetchTmdbDetails(mapped.tmdbId, mediaType, keys.tmdbApiKey, signal);
+      const tmdb = await fetchTmdbDetails(mapped.tmdbId, mediaType, keys.tmdbApiKey, signal);
+      return tmdb?.imdbId ?? mapped.imdbId;
     }
+    return mapped.imdbId;
   };
 
   return enrichMetaPayload;

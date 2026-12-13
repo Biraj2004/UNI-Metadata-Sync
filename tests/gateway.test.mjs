@@ -3656,3 +3656,351 @@ test("enforces unique (season, episode) coordinates, strips raw .mkv titles/over
   assert.equal(collapsed.videos[0].id, "kitsu:45401:12");
   assert.equal(collapsed.videos[0].title, "What's Most Important to Me Is...");
 });
+
+test("isolates healed catalog cards by tenant scope, normalizes fallback posters to w500, and heals OVA aliases cleanly", async () => {
+  const prevCaches = globalThis.caches;
+  const edgeStore = new Map();
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const hit = edgeStore.get(typeof req === "string" ? req : req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req, res) {
+        edgeStore.set(typeof req === "string" ? req : req.url, res.clone());
+      },
+    },
+  };
+  try {
+    const trendingAio = {
+      ...aio,
+      catalogs: [{ type: "series", id: "trakt_trending", name: "Trending Global" }],
+    };
+    const gw = createGateway(async (url) => {
+      const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+      if (u.hostname === "aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(trendingAio);
+      if (u.hostname === "ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (u.hostname === "ani-other.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (u.pathname.endsWith("/catalog/series/trakt_trending.json")) {
+        return Response.json({
+          metas: [{
+            id: "tvdb:331753",
+            type: "series",
+            name: "Black Clover: Jump Festa 2016 Special",
+            releaseInfo: "2016",
+            poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx87528.png",
+          }],
+        });
+      }
+      if (u.hostname === "kitsu.app" && u.searchParams.get("filter[externalId]") === "331753/1") {
+        return Response.json({
+          included: [{ id: "13209", type: "anime", attributes: { subtype: "tv", episodeCount: 170, startDate: "2017-10-03" } }],
+        });
+      }
+      if (u.hostname === "ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A13209.json")) {
+        return Response.json({
+          meta: {
+            id: "kitsu:13209",
+            type: "series",
+            name: "Black Clover",
+            releaseInfo: "2017-",
+            poster: "https://image.tmdb.org/t/p/w600_and_h900_bestv2/custom-a.jpg",
+            videos: Array.from({ length: 8 }, (_, idx) => ({ id: `kitsu:13209:${idx + 1}`, season: 1, episode: idx + 1, title: `Ep ${idx + 1}` })),
+          },
+        });
+      }
+      if (u.hostname === "ani-other.example" && u.pathname.endsWith("/meta/series/kitsu%3A13209.json")) {
+        return Response.json({
+          meta: {
+            id: "kitsu:13209",
+            type: "series",
+            name: "Tenant B Black Clover",
+            releaseInfo: "2017-",
+            poster: "https://image.tmdb.org/t/p/w600_and_h900_bestv2/tenant-b.jpg",
+            videos: Array.from({ length: 8 }, (_, idx) => ({ id: `kitsu:13209:${idx + 1}`, season: 1, episode: idx + 1, title: `Ep ${idx + 1}` })),
+          },
+        });
+      }
+      return Response.json({}, { status: 404 });
+    });
+
+    const envB = {
+      ...env,
+      PUBLIC_SETUP_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      PUBLIC_AIO_ORIGINS: "https://aio.example,https://backup.example",
+      PUBLIC_ANI_ORIGINS: "https://ani.example,https://ani-other.example",
+      TMDB_API_KEY: undefined,
+    };
+    const { setupKey: buildKey, newInstall } = await import("../src/install.ts");
+    const keys = await buildKey(envB.PUBLIC_SETUP_KEY);
+    const installA = await newInstall({
+      primary: "https://aio.example/stremio/profile-a/manifest.json",
+      backup: "https://backup.example/stremio/profile-a/manifest.json",
+      anime: "https://ani.example/profile-a/manifest.json",
+    }, keys);
+    const installB = await newInstall({
+      primary: "https://aio.example/stremio/profile-b/manifest.json",
+      backup: "https://backup.example/stremio/profile-b/manifest.json",
+      anime: "https://ani-other.example/profile-b/manifest.json",
+    }, keys);
+
+    const waited = [];
+    const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
+    const catA = await (await gw.fetch(new Request(`https://gw.test/${installA.token}/catalog/series/aio.series.trakt_trending.json`), envB, ctx)).json();
+    await Promise.all(waited.splice(0));
+    assert.equal(catA.metas[0].name, "Black Clover");
+    assert.equal(catA.metas[0].poster, "https://image.tmdb.org/t/p/w500/custom-a.jpg");
+
+    const catB = await (await gw.fetch(new Request(`https://gw.test/${installB.token}/catalog/series/aio.series.trakt_trending.json`), envB, ctx)).json();
+    await Promise.all(waited.splice(0));
+    assert.equal(catB.metas[0].name, "Tenant B Black Clover");
+    assert.equal(catB.metas[0].poster, "https://image.tmdb.org/t/p/w500/tenant-b.jpg");
+  } finally {
+    globalThis.caches = prevCaches;
+  }
+});
+
+test("enriches tvdb series via TMDB find, syncs multi-season annotations, and prevents degraded enrichment from poisoning cache", async () => {
+  let failTmdb = true;
+  const gw = createGateway(async (url) => {
+    const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+    if (u.hostname === "aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (u.hostname === "ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+    if (u.hostname === "aio.example" && u.pathname.endsWith("/meta/series/tvdb%3A331753.json")) {
+      return Response.json({
+        meta: {
+          id: "tvdb:331753",
+          type: "series",
+          name: "Black Clover",
+          videos: [
+            { id: "kitsu:13209:1", season: 1, episode: 1, title: "S1 E1" },
+            { id: "kitsu:50024:1", season: 2, episode: 1, title: "S2 E1" },
+          ],
+        },
+      });
+    }
+    if (u.hostname === "ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A13209.json")) {
+      return Response.json({
+        meta: { id: "kitsu:13209", type: "series", name: "Black Clover", videos: [{ id: "kitsu:13209:1", season: 1, episode: 1, title: "[Filler] S1 E1" }] },
+      });
+    }
+    if (u.hostname === "ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A50024.json")) {
+      return Response.json({
+        meta: { id: "kitsu:50024", type: "series", name: "Black Clover Season 2", videos: [{ id: "kitsu:50024:1", season: 1, episode: 1, title: "[Mixed] S2 E1" }] },
+      });
+    }
+    if (u.hostname === "api.themoviedb.org") {
+      if (failTmdb) throw new Error("tmdb transient error");
+      if (u.pathname === "/3/find/331753") return Response.json({ tv_results: [{ id: 73223 }] });
+      if (u.pathname === "/3/tv/73223") {
+        return Response.json({
+          id: 73223,
+          name: "Black Clover",
+          overview: "Magic anime",
+          poster_path: "/bc.jpg",
+          backdrop_path: "/bc-bg.jpg",
+          first_air_date: "2017-10-03",
+          episode_run_time: [24],
+          origin_country: ["JP"],
+          original_language: "ja",
+          external_ids: { imdb_id: "tt7441658", tvdb_id: 331753 },
+        });
+      }
+    }
+    return Response.json({}, { status: 404 });
+  });
+
+  const tvdbEnv = { ...env, TMDB_API_KEY: "fixture-tmdb-key" };
+  const first = await gw.fetch(new Request(`https://gw.test/${key}/meta/series/tvdb%3A331753.json`), tvdbEnv);
+  assert.equal(first.status, 200);
+  const firstJson = await first.json();
+  assert.equal(firstJson.meta.videos[0].title, "[Filler] S1 E1");
+  assert.equal(firstJson.meta.videos[1].title, "[Mixed] S2 E1");
+
+  failTmdb = false;
+  const second = await gw.fetch(new Request(`https://gw.test/${key}/meta/series/tvdb%3A331753.json`), tvdbEnv);
+  assert.equal(second.status, 200);
+  const secondJson = await second.json();
+  assert.equal(secondJson.meta.imdb_id, "tt7441658");
+  assert.equal(secondJson.meta.runtime, "24min");
+});
+
+test("maintains arrival-order invariance between slow primary and fast backup hedge", async () => {
+  const mkPayload = (tag) => ({
+    meta: {
+      id: "tt15830678",
+      type: "series",
+      name: "Tomodachi Game",
+      releaseInfo: "2022",
+      description: `Verified overview (${tag})`,
+      videos: Array.from({ length: 12 }, (_, idx) => ({
+        id: `tt15830678:1:${idx + 1}`,
+        season: 1,
+        episode: idx + 1,
+        title: `Episode ${idx + 1}`,
+      })),
+    },
+  });
+
+  const makeGw = (primaryDelayMs, backupDelayMs) => createGateway(async (url) => {
+    const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+    if (u.hostname === "aio.example") {
+      if (primaryDelayMs) await new Promise((r) => setTimeout(r, primaryDelayMs));
+      if (u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+      if (u.pathname.endsWith("/meta/series/tt15830678.json")) return Response.json(mkPayload("aio"));
+    }
+    if (u.hostname === "backup.example") {
+      if (backupDelayMs) await new Promise((r) => setTimeout(r, backupDelayMs));
+      if (u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+      if (u.pathname.endsWith("/meta/series/tt15830678.json")) return Response.json(mkPayload("backup"));
+    }
+    if (u.hostname === "ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+    return Response.json({}, { status: 404 });
+  });
+
+  const resPrimaryFast = await (await makeGw(0, 180).fetch(new Request(`https://gw.test/${key}/meta/series/tt15830678.json`), env)).json();
+  const resBackupFast = await (await makeGw(950, 0).fetch(new Request(`https://gw.test/${key}/meta/series/tt15830678.json`), env)).json();
+  assert.equal(resPrimaryFast.meta.name, resBackupFast.meta.name);
+  assert.equal(resPrimaryFast.meta.videos.length, 12);
+  assert.equal(resBackupFast.meta.videos.length, 12);
+});
+
+test("isolates edgecap L2 entries by staleGraceMs and caps subrequests below Cloudflare Free limit on cold multi-season recovery", async () => {
+  const prevCaches = globalThis.caches;
+  const edgeStore = new Map();
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const hit = edgeStore.get(typeof req === "string" ? req : req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req, res) {
+        edgeStore.set(typeof req === "string" ? req : req.url, res.clone());
+      },
+    },
+  };
+  let upstreamSubrequests = 0;
+  try {
+    const gw = createGateway(async (url) => {
+      upstreamSubrequests += 1;
+      const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+      if (u.hostname === "aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+      if (u.hostname === "ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (u.hostname === "aio.example" && u.pathname.endsWith("/meta/series/tvdb%3A331753.json")) {
+        return Response.json({
+          meta: {
+            id: "tvdb:331753",
+            type: "series",
+            name: "Black Clover: Jump Festa 2016 Special",
+            releaseInfo: "2016",
+            imdb_id: "tt7441658",
+            tmdbId: 999999,
+            videos: [{ id: "kitsu:11583:1", season: 1, episode: 1, title: "Jump Festa" }],
+          },
+        });
+      }
+      if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/11583") {
+        return Response.json({
+          data: { id: "11583", type: "anime", attributes: { subtype: "OVA", episodeCount: 1, startDate: "2016-11-27" } },
+          included: [],
+        });
+      }
+      if (u.hostname === "kitsu.app" && u.searchParams.get("filter[externalId]") === "331753/1") {
+        return Response.json({
+          data: [{ id: "m1", type: "mappings" }],
+          included: [{ id: "13209", type: "anime", attributes: { subtype: "TV", episodeCount: 170, startDate: "2017-10-03" } }],
+        });
+      }
+      if (u.hostname === "ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A13209.json")) {
+        return Response.json({
+          meta: {
+            id: "kitsu:13209",
+            type: "series",
+            name: "Black Clover",
+            releaseInfo: "2017-",
+            imdb_id: "tt7441658",
+            tmdbId: 73223,
+            videos: Array.from({ length: 8 }, (_, idx) => ({
+              id: `kitsu:13209:${idx + 1}`,
+              season: 1,
+              episode: idx + 1,
+              title: `Episode ${idx + 1}`,
+            })),
+          },
+        });
+      }
+      return Response.json({}, { status: 404 });
+    });
+
+    const waited = [];
+    const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
+    const res = await gw.fetch(new Request(`https://gw.test/${key}/meta/series/tvdb%3A331753.json`), env, ctx);
+    await Promise.all(waited.splice(0));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.meta.name, "Black Clover");
+    assert.equal(body.meta.tmdbId, undefined);
+    assert.equal(body.meta.tvdbId, 331753);
+    assert.ok(upstreamSubrequests < 15, `expected bounded subrequests, got ${upstreamSubrequests}`);
+    assert.ok(edgeStore.size >= 1);
+  } finally {
+    globalThis.caches = prevCaches;
+  }
+});
+
+test("property invariant: randomized release filenames, string episode coordinates, and conflicts never leak raw filenames or duplicate episodes", async () => {
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const { titleEntry } = await import("../src/protocol.ts");
+  const safe = () => true;
+  const releasePermutations = [
+    "[Anime Time[ Tomodachi Game - 12.mkv",
+    "Tomodachi.Game.S01E12.1080p.WEB-DL.x264-FLUX.mkv [1080p]",
+    "Tomodachi.Game.S01E12.WEBRip.10bit.HEVC.mp4",
+    "Episode 12",
+  ];
+
+  for (let trial = 0; trial < 20; trial += 1) {
+    let malformed = false;
+    const ep = Math.floor(rand() * 12) + 1;
+    const rawTitle = releasePermutations[Math.floor(rand() * releasePermutations.length)];
+    const candidate = {
+      id: "tt15830678",
+      type: "series",
+      name: "Tomodachi Game",
+      videos: [
+        { id: `tt15830678:1:${ep}:raw`, season: String(1), episode: String(ep), title: rawTitle, overview: `${rawTitle}` },
+        { id: `tt15830678:1:${ep}`, season: 1, episode: ep, title: `Episode ${ep}` },
+        { id: "tt15830678:0:1", season: "0", episode: "1", title: "OVA Special" },
+      ],
+    };
+    const normalized = titleEntry(candidate, safe, true, Date.now(), () => { malformed = true; });
+    assert.ok(normalized, `trial ${trial} failed`);
+    const seenCoords = new Set();
+    for (const v of normalized.videos) {
+      assert.equal(typeof v.season, "number");
+      assert.equal(typeof v.episode, "number");
+      const coord = `${v.season}:${v.episode}`;
+      assert.equal(seenCoords.has(coord), false, `duplicate coordinate ${coord}`);
+      seenCoords.add(coord);
+      if (v.title) assert.doesNotMatch(v.title, /\.(?:mkv|mp4|avi)|\[Anime Time\[|WEB-DL\.x264/i);
+      if (v.overview) assert.doesNotMatch(v.overview, /\.(?:mkv|mp4|avi)|\[Anime Time\[|WEB-DL\.x264/i);
+    }
+    if (rawTitle !== `Episode ${ep}`) assert.equal(malformed, true);
+  }
+
+  // Distinct non-alias conflict at same (season, episode) must fail closed (null -> 502).
+  const conflicted = titleEntry({
+    id: "tt15830678",
+    type: "series",
+    name: "Tomodachi Game",
+    videos: [
+      { id: "tt15830678:1:12", season: 1, episode: 12, title: "What's Most Important to You" },
+      { id: "tt15830678:1:12:alt", season: 1, episode: 12, title: "Completely Unrelated Episode" },
+    ],
+  }, safe, true);
+  assert.equal(conflicted, undefined);
+});

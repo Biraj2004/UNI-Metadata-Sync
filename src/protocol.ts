@@ -696,7 +696,8 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
             return;
           }
           onMalformedVideo?.();
-          const nextPreferable = (!isRichLabel(prevLabel) && isRichLabel(nextLabel)) ||
+          const nextPreferable = (!prevLabel && Boolean(nextLabel)) ||
+            (!isRichLabel(prevLabel) && isRichLabel(nextLabel)) ||
             (prevLabel === nextLabel && String(video.id).startsWith("kitsu:") && !existingId.startsWith("kitsu:"));
           if (nextPreferable) {
             videos.delete(existingId);

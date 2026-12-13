@@ -51,6 +51,35 @@ const datePrefixPattern = /^(\d{4}-\d{2}-\d{2})/;
 const jsonContentTypePattern = /^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i;
 const catalogSpecialHijackPattern = /\b(?:jump\s*festa|ova|ona|oav|oad|prologue|recap|special)\b/i;
 const stopTokens = new Set(["the", "a", "an", "and", "of", "in", "to", "for", "season", "part", "arc"]);
+const recoveryCacheTTL = 10 * 60_000;
+const maxRecoveryCacheEntries = 128;
+const recoveryCaches = new WeakMap<UpstreamFetch, Map<string, { value: unknown; expires: number }>>();
+
+function readRecoveryCache<T>(fetchUpstream: UpstreamFetch, key: string): T | undefined {
+  const store = recoveryCaches.get(fetchUpstream);
+  if (!store) return undefined;
+  const hit = store.get(key);
+  if (!hit || hit.expires <= Date.now()) {
+    if (hit) store.delete(key);
+    return undefined;
+  }
+  store.delete(key);
+  store.set(key, hit);
+  return hit.value as T;
+}
+
+function writeRecoveryCache<T>(fetchUpstream: UpstreamFetch, key: string, value: T): void {
+  let store = recoveryCaches.get(fetchUpstream);
+  if (!store) {
+    store = new Map();
+    recoveryCaches.set(fetchUpstream, store);
+  }
+  if (store.size >= maxRecoveryCacheEntries && !store.has(key)) {
+    const oldest = store.keys().next().value;
+    if (oldest !== undefined) store.delete(oldest);
+  }
+  store.set(key, { value, expires: Date.now() + recoveryCacheTTL });
+}
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -196,20 +225,33 @@ async function lookupKitsuByTvdb(
   seasonNumber: number,
   signal: AbortSignal,
 ): Promise<KitsuSummary | undefined> {
+  const cacheKey = `tvdb:${tvdbId}:${seasonNumber}`;
+  const cached = readRecoveryCache<KitsuSummary | null>(fetchUpstream, cacheKey);
+  if (cached !== undefined) return cached ?? undefined;
+  let sawError = false;
   const seasonPayload = await fetchJsonSafe(
     fetchUpstream,
     `${kitsuApiBase}/mappings?filter[externalSite]=thetvdb&filter[externalId]=${encodeURIComponent(`${tvdbId}/${seasonNumber}`)}&include=item`,
     signal,
-  ).catch(() => undefined);
+  ).catch(() => { sawError = true; return undefined; });
   const seasonHit = findMappedAnimeFromPayload(seasonPayload);
-  if (seasonHit || seasonNumber !== 1) return seasonHit;
+  if (seasonHit) {
+    writeRecoveryCache(fetchUpstream, cacheKey, seasonHit);
+    return seasonHit;
+  }
+  if (seasonNumber !== 1) {
+    if (!sawError && !signal.aborted) writeRecoveryCache(fetchUpstream, cacheKey, null);
+    return undefined;
+  }
 
   const seriesPayload = await fetchJsonSafe(
     fetchUpstream,
     `${kitsuApiBase}/mappings?filter[externalSite]=${encodeURIComponent("thetvdb/series")}&filter[externalId]=${encodeURIComponent(tvdbId)}&include=item`,
     signal,
-  ).catch(() => undefined);
-  return findMappedAnimeFromPayload(seriesPayload);
+  ).catch(() => { sawError = true; return undefined; });
+  const seriesHit = findMappedAnimeFromPayload(seriesPayload);
+  if (seriesHit || (!sawError && !signal.aborted)) writeRecoveryCache(fetchUpstream, cacheKey, seriesHit ?? null);
+  return seriesHit;
 }
 
 function parseKitsuSequels(payload: ObjectValue | undefined): KitsuSummary[] {
@@ -242,6 +284,11 @@ async function fetchTmdbTvSummary(
   imdbId: string | undefined,
   signal: AbortSignal,
 ): Promise<TmdbTvSummary | undefined> {
+  const lookupKey = tmdbId ? `tmdb:${tmdbId}` : imdbId ? `imdb:${imdbId}` : undefined;
+  if (lookupKey) {
+    const cached = readRecoveryCache<TmdbTvSummary>(fetchUpstream, lookupKey);
+    if (cached) return cached;
+  }
   let resolvedTmdbId = tmdbId;
   if (!resolvedTmdbId && imdbId && /^tt\d{1,12}$/.test(imdbId)) {
     const found = await fetchJsonSafe(
@@ -251,6 +298,13 @@ async function fetchTmdbTvSummary(
     );
     const firstTv = Array.isArray(found?.tv_results) ? object(found.tv_results[0]) : undefined;
     resolvedTmdbId = numericIdString(firstTv?.id);
+    if (resolvedTmdbId) {
+      const hit = readRecoveryCache<TmdbTvSummary>(fetchUpstream, `tmdb:${resolvedTmdbId}`);
+      if (hit) {
+        if (lookupKey) writeRecoveryCache(fetchUpstream, lookupKey, hit);
+        return hit;
+      }
+    }
   }
   if (!resolvedTmdbId) return undefined;
   const tv = await fetchJsonSafe(
@@ -272,7 +326,7 @@ async function fetchTmdbTvSummary(
         }))
         .filter((s) => s.seasonNumber >= 2 && s.airDate.length === 10 && s.episodeCount >= 1)
     : [];
-  return {
+  const summary: TmdbTvSummary = {
     id,
     name: stringValue(tv.name),
     overview: stringValue(tv.overview),
@@ -284,6 +338,9 @@ async function fetchTmdbTvSummary(
     imdbId: stringValue(ext?.imdb_id),
     seasons,
   };
+  writeRecoveryCache(fetchUpstream, `tmdb:${id}`, summary);
+  if (lookupKey) writeRecoveryCache(fetchUpstream, lookupKey, summary);
+  return summary;
 }
 
 async function fetchVerifiedSequelSeasons<TProvider>(
@@ -494,7 +551,6 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
     tmdbId ??= String(tmdbTv.id);
     tvdbId ??= tmdbTv.tvdbId;
   }
-  const effectiveImdbId = imdbId ?? tmdbTv?.imdbId;
   if (!tvdbId || signal.aborted) return undefined;
 
   const wrongKitsu = parseKitsuAnime(
@@ -611,13 +667,15 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   if (!stringValue(recovered.logo) && stringValue(s1Meta.logo)) recovered.logo = s1Meta.logo;
   if (!stringValue(recovered.background) && stringValue(s1Meta.background)) recovered.background = s1Meta.background;
   if (Array.isArray(s1Meta.links)) recovered.links = s1Meta.links;
-  if (effectiveImdbId) recovered.imdb_id = effectiveImdbId;
-  if (tmdbId) recovered.tmdbId = positiveInt(tmdbId) ?? tmdbId;
+  const verifiedImdbId = tmdbTv?.imdbId ?? (requestedId.startsWith("tt") ? requestedId : undefined);
+  const verifiedTmdbId = tmdbTv ? String(tmdbTv.id) : (requestedId.startsWith("tmdb:") ? requestedId.slice(5) : undefined);
+  if (verifiedImdbId) recovered.imdb_id = verifiedImdbId;
+  if (verifiedTmdbId) recovered.tmdbId = positiveInt(verifiedTmdbId) ?? verifiedTmdbId;
   if (tvdbId) recovered.tvdbId = positiveInt(tvdbId) ?? tvdbId;
   if (primaryFull?.malId) recovered.malId = primaryFull.malId;
   recovered.ids = {
-    ...(effectiveImdbId ? { imdb: effectiveImdbId } : {}),
-    ...(tmdbId ? { tmdb: positiveInt(tmdbId) ?? tmdbId } : {}),
+    ...(verifiedImdbId ? { imdb: verifiedImdbId } : {}),
+    ...(verifiedTmdbId ? { tmdb: positiveInt(verifiedTmdbId) ?? verifiedTmdbId } : {}),
     ...(tvdbId ? { tvdb: positiveInt(tvdbId) ?? tvdbId } : {}),
     kitsu: Number(primaryKitsu.id),
     ...(primaryFull?.malId ? { mal: primaryFull.malId } : {}),
