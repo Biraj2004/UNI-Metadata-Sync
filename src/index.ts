@@ -1,9 +1,9 @@
 import {
   applyKitsuAnnotations,
   decode,
-  ensureTitleDescriptionCue,
   episodeReleaseMs,
   extractKitsuAnnotations,
+  formatMetaDescription,
   matchesRequestedId,
   object,
   privacyFilter,
@@ -649,7 +649,7 @@ function edgeCache(): Cache | undefined {
 async function edgeCacheRequest(key: string): Promise<Request> {
   const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(key));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  return new Request(`https://cache.unifiedmeta.internal/v3/${gatewayVersion}/${hex}`);
+  return new Request(`https://cache.unifiedmeta.internal/v4/${gatewayVersion}/${hex}`);
 }
 
 function isEntryExpired(entry: { dayBucket: string; dayBound?: boolean; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
@@ -691,7 +691,6 @@ function mergeMissingMovieFields(target: ObjectValue, donor: ObjectValue): Objec
     }
     if (Object.keys(nextExtras).length) merged.app_extras = nextExtras;
   }
-  ensureTitleDescriptionCue(merged);
   return merged;
 }
 
@@ -1363,7 +1362,6 @@ export function createGateway(
       for (const field of ["description", "poster", "background", "logo", "runtime", "imdbRating", "releaseInfo", "year"]) {
         if (!mergedNext[field] && previous[field]) mergedNext[field] = previous[field];
       }
-      ensureTitleDescriptionCue(mergedNext);
       next = mergedNext;
     }
     if (previous && (failover || previous.id !== next.id || previous.type !== next.type ||
@@ -1659,9 +1657,27 @@ export function createGateway(
           };
         });
 
+        const formatMetaPayloadJson = (rawMeta: ObjectValue | undefined, fallbackJson: string): string => {
+          if (!rawMeta) return fallbackJson;
+          const formatted = formatMetaDescription(rawMeta.name, rawMeta.description);
+          if (formatted === rawMeta.description) return fallbackJson;
+          const nextMeta = formatted !== undefined ? { ...rawMeta, description: formatted } : { ...rawMeta };
+          return JSON.stringify({ meta: nextMeta });
+        };
+        const formatCachedMetaJson = (entry: DataCacheEntry): string => {
+          try {
+            const rawMeta = entry.body
+              ? object(object(entry.body)?.meta)
+              : object(object(JSON.parse(entry.bodyJson))?.meta);
+            return formatMetaPayloadJson(rawMeta, entry.bodyJson);
+          } catch {
+            return entry.bodyJson;
+          }
+        };
+
         if (cached.hit && !cached.expired) {
           if (cached.stale && ctx) ctx.waitUntil(runMeta().catch(() => undefined));
-          return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": cached.hit.header }, request.method), cached, true);
+          return finishData(jsonCached(formatCachedMetaJson(cached.hit), 200, { "cache-control": cached.hit.header }, request.method), cached, true);
         }
         const pending = runMeta();
         backgroundContext?.waitUntil(pending.catch(() => undefined));
@@ -1676,13 +1692,17 @@ export function createGateway(
           resolved = await pending;
         }
         if (resolved.status >= 500 && cached.hit && canServeEmergency(cached.hit, now())) {
-          return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), cached, true);
+          return finishData(jsonCached(formatCachedMetaJson(cached.hit), 200, { "cache-control": "private, no-store" }, request.method), cached, true);
         }
         const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
         if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
+        const rawResolvedMeta = resolved.status === 200 ? object(object(resolved.body)?.meta) : undefined;
+        const formattedJson = rawResolvedMeta
+          ? formatMetaPayloadJson(rawResolvedMeta, resolved.bodyJson ?? JSON.stringify(resolved.body))
+          : resolved.bodyJson;
         return finishData(
-          resolved.bodyJson
-            ? jsonCached(resolved.bodyJson, resolved.status, extraHeaders, request.method)
+          formattedJson
+            ? jsonCached(formattedJson, resolved.status, extraHeaders, request.method)
             : json(resolved.body, resolved.status, extraHeaders),
           cached, false,
         );

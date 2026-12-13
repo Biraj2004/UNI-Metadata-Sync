@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGateway } from "../src/index.ts";
-import { applyKitsuAnnotations, titleEntry } from "../src/protocol.ts";
+import { applyKitsuAnnotations, formatMetaDescription, titleEntry } from "../src/protocol.ts";
+import { newInstall, setupKey } from "../src/install.ts";
 
 const key = "f".repeat(64);
 const profile = "fixture-profile";
@@ -227,14 +228,16 @@ test("does not let a sparse refresh overwrite usable complete movie metadata", a
   }, () => {}, () => now);
   const request = (ctx) => h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env, ctx);
   const background = [];
-  assert.deepEqual((await (await request()).json()).meta, complete);
+  const expectedComplete = { ...complete, description: formatMetaDescription(complete.name, complete.description) };
+  const expectedFilm = { ...film, description: formatMetaDescription(film.name, film.description) };
+  assert.deepEqual((await (await request()).json()).meta, expectedComplete);
   sparse = true;
   now += 900_001;
-  assert.deepEqual((await (await request({ waitUntil: (p) => background.push(p) })).json()).meta, complete);
+  assert.deepEqual((await (await request({ waitUntil: (p) => background.push(p) })).json()).meta, expectedComplete);
   await Promise.all(background);
-  assert.deepEqual((await (await request()).json()).meta, complete);
+  assert.deepEqual((await (await request()).json()).meta, expectedComplete);
   now += 3_600_000;
-  assert.deepEqual((await (await request()).json()).meta, film);
+  assert.deepEqual((await (await request()).json()).meta, expectedFilm);
 });
 
 test("ends a stalled metadata body within the deadline without caching a failure", { timeout: 6500 }, async () => {
@@ -410,7 +413,7 @@ test("reserves time for an exact backup movie when the primary hangs", { timeout
       AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/stremio/fixture-backup/manifest.json",
     });
     assert.equal(response.status, 200);
-    assert.deepEqual((await response.json()).meta, movie);
+    assert.deepEqual((await response.json()).meta, { ...movie, description: formatMetaDescription(movie.name, movie.description) });
     assert.match(response.headers.get("cache-control"), /max-age=30/);
     assert.ok(eventLog.some(({ provider, reason }) => provider === "aio" && reason === "timeout"));
   } finally {
@@ -445,7 +448,7 @@ test("a shared capabilities lookup cannot consume a movie's backup allowance", {
     const response = await request("movie", movie.id);
     assert.equal(response.status, 200);
     assert.match(response.headers.get("cache-control"), /max-age=30/);
-    assert.deepEqual((await response.json()).meta, movie);
+    assert.deepEqual((await response.json()).meta, { ...movie, description: formatMetaDescription(movie.name, movie.description) });
   } finally {
     clearTimeout(release);
     pendingPrimary.resolve();
@@ -581,7 +584,7 @@ test("routes both Bleach identities independently and retains exact videos", asy
   for (const expected of [native, imdb]) {
     const result = await h.request(`/${key}/meta/series/${encodeURIComponent(expected.id)}.json`);
     assert.equal(result.status, 200);
-    assert.deepEqual(await result.json(), { meta: expected });
+    assert.deepEqual(await result.json(), { meta: { ...expected, description: formatMetaDescription(expected.name, expected.description) } });
   }
   assert.deepEqual(h.calls.slice(2).map(({ url }) => url.hostname), ["ani.example", "aio.example"]);
 });
@@ -723,7 +726,7 @@ test("sanitizes private artwork, extracts safe decorator fallback, and strips em
   const payload = await result.json();
   assert.equal(payload.meta.poster, "https://cdn.example/safe-original.jpg");
   assert.equal(payload.meta.logo, undefined);
-  assert.equal(payload.meta.description, undefined);
+  assert.equal(payload.meta.description, "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗲𝗮𝗰𝗵");
   assert.equal(payload.meta.videos[0].streams, undefined);
   assert.equal(payload.meta.background, "https://cdn.example/back.jpg");
   assert.equal(payload.meta.behaviorHints.defaultVideoId, native.videos[0].id);
@@ -990,7 +993,7 @@ test("recovers an exact IMDb movie and movie catalog from backup when primary fa
   const { manifestPath } = await (await setup(h)).json();
   const response = await h.request(manifestPath.replace("manifest.json", "meta/movie/tt1375666.json"));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { meta: movie });
+  assert.deepEqual(await response.json(), { meta: { ...movie, description: "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻" } });
   assert.deepEqual(h.calls.slice(3).map(({ url }) => url.pathname), [
     "/stremio/primary-profile/meta/movie/tt1375666.json",
     "/stremio/backup-profile/meta/movie/tt1375666.json",
@@ -1356,7 +1359,7 @@ test("uses AIOMETADATA_BACKUP_ORIGIN for cross-host single-tenant movie failover
   // Movie meta & movie catalog recover from backup-aio.example; series meta refuses backup mixing
   const movieMetaRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt1375666.json`), singleTenantEnv);
   assert.equal(movieMetaRes.status, 200);
-  assert.deepEqual(await movieMetaRes.json(), { meta: movie });
+  assert.deepEqual(await movieMetaRes.json(), { meta: { ...movie, description: "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻" } });
 
   const seriesMetaRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/series/tt0434665.json`), singleTenantEnv);
   assert.equal(seriesMetaRes.status, 503);
@@ -2111,7 +2114,7 @@ test("serves expired last-known-good response instead of 503 when upstream subse
   const fallback = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env);
   assert.equal(fallback.status, 200);
   assert.equal(fallback.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual((await fallback.json()).meta, film);
+  assert.deepEqual((await fallback.json()).meta, { ...film, description: "𝗧𝗶𝘁𝗹𝗲: 𝗧𝗵𝗲 𝗣𝗿𝗲𝘀𝘁𝗶𝗴𝗲\n\nCached overview" });
 
   clock += 24 * 3600_000;
   const expired = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env);
@@ -2164,7 +2167,7 @@ test("recovers missing core movie fields from verified Backup when Primary retur
   });
   assert.equal(res.status, 200);
   const { meta } = await res.json();
-  assert.equal(meta.description, richBackup.description);
+  assert.equal(meta.description, "𝗧𝗶𝘁𝗹𝗲: 𝗧𝗵𝗲 𝗣𝗿𝗲𝘀𝘁𝗶𝗴𝗲\n\nRecovered overview");
   assert.equal(meta.poster, richBackup.poster);
   assert.equal(meta.background, richBackup.background);
   assert.equal(meta.runtime, richBackup.runtime);
@@ -3158,46 +3161,189 @@ test("anime recovery supports ongoing/completed ONA main series when hijacked by
   assert.equal(meta.videos[0].id, "kitsu:88882:1");
 });
 
-test("prepends exact Title line above [Next Airing] banners in description whenever logo is present without duplicating", async () => {
-  const gateway = createGateway(async (url) => {
-    const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
-    if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
-    if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
-    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A50024.json")) {
-      return Response.json({
-        meta: {
-          id: "kitsu:50024",
-          type: "series",
-          name: "Black Clover Season 2",
-          logo: "https://artworks.thetvdb.com/banners/v4/series/331753/clearlogo/611c1ac05c2.png",
-          description: "[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
-          videos: [{ id: "kitsu:50024:1", title: "Ep 1", season: 1, episode: 1 }],
-        },
-      });
-    }
-    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/movie/tt3228774.json")) {
-      return Response.json({
-        meta: {
-          id: "tt3228774",
-          type: "movie",
-          name: "Cruella",
-          logo: "https://image.tmdb.org/t/p/original/logo.png",
-        },
-      });
-    }
-    return Response.json({}, { status: 404 });
-  });
+test("formats meta.description with Unicode sans-serif bold Title and normalized Next Airing across all edge cases", () => {
+  // Missing or blank meta.name leaves description unchanged.
+  assert.equal(formatMetaDescription(undefined, "Original synopsis"), "Original synopsis");
+  assert.equal(formatMetaDescription("   \n\t ", "Original synopsis"), "Original synopsis");
+  assert.equal(formatMetaDescription("", undefined), undefined);
 
-  const sRes = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/kitsu%3A50024.json`), env);
-  assert.equal(sRes.status, 200);
-  const { meta: sMeta } = await sRes.json();
+  // Missing or empty description -> title only, no trailing blank lines.
+  assert.equal(formatMetaDescription("Inception", undefined), "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻");
+  assert.equal(formatMetaDescription("Inception", "  \r\n\r\n "), "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻");
+
+  // Only airing line -> title + airing line, no trailing blank lines.
   assert.equal(
-    sMeta.description,
-    "Title: Black Clover Season 2\n\n[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
+    formatMetaDescription("Black Clover Season 2", "  \r\n[Next Airing: Episode 12 releases in 6d]\r\n\r\n  "),
+    "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮\n[Next Airing: Episode 12 releases in 6d]",
   );
 
-  const mRes = await gateway.fetch(new Request(`https://gw.test/${key}/meta/movie/tt3228774.json`), env);
-  assert.equal(mRes.status, 200);
-  const { meta: mMeta } = await mRes.json();
-  assert.equal(mMeta.description, "Title: Cruella");
+  // Airing line in middle and duplicated -> moved to line 2 once, synopsis paragraph break preserved.
+  assert.equal(
+    formatMetaDescription(
+      "Black Clover Season 2",
+      "First paragraph.\r\n\r\n[Next Airing: Episode 12 releases in 6d]\r\n\r\nSecond [Next Airing: Episode 12 releases in 6d] paragraph.",
+    ),
+    "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮\n[Next Airing: Episode 12 releases in 6d]\n\nFirst paragraph.\r\n\r\nSecond paragraph.",
+  );
+
+  // Airing line at end with CRLF and leading spaces around header -> moved to line 2, no trailing blank line.
+  assert.equal(
+    formatMetaDescription("One Piece", "  \r\n\r\n  Luffy sets sail.\r\nTwo lines.\r\n[Next Airing: Ep 1182 in 3d]\r\n\r\n"),
+    "𝗧𝗶𝘁𝗹𝗲: 𝗢𝗻𝗲 𝗣𝗶𝗲𝗰𝗲\n[Next Airing: Ep 1182 in 3d]\n\nLuffy sets sail.\r\nTwo lines.",
+  );
+
+  // Running twice produces identical output across all variants.
+  const samples = [
+    ["Cruella", undefined],
+    ["Black Clover Season 2", "[Next Airing: Ep 12 in 6d]"],
+    ["Black Clover Season 2", "[Next Airing: Ep 12 in 6d]\n\nAs tyranny engulfs the Clover Kingdom..."],
+    ["The Prestige", "Cached overview\n\nSecond para."],
+  ];
+  for (const [n, d] of samples) {
+    const once = formatMetaDescription(n, d);
+    const twice = formatMetaDescription(n, once);
+    assert.equal(twice, once);
+  }
+
+  // Newlines / double spaces in meta.name collapse to one space.
+  assert.equal(
+    formatMetaDescription("Re:ZERO  \n  Starting\t\tLife   09", "Subaru wakes up."),
+    "𝗧𝗶𝘁𝗹𝗲: 𝗥𝗲:𝗭𝗘𝗥𝗢 𝗦𝘁𝗮𝗿𝘁𝗶𝗻𝗴 𝗟𝗶𝗳𝗲 𝟬𝟵\n\nSubaru wakes up.",
+  );
+
+  // Accented letters: normalize only title to NFD before bolding, keep synopsis accents untouched (NFC).
+  assert.equal(
+    formatMetaDescription("Pokémon Amélie", "Pokémon Amélie résumé"),
+    "𝗧𝗶𝘁𝗹𝗲: 𝗣𝗼𝗸𝗲́𝗺𝗼𝗻 𝗔𝗺𝗲́𝗹𝗶𝗲\n\nPokémon Amélie résumé",
+  );
+
+  // Japanese, non-Latin, punctuation, and symbols kept intact; Latin/digits bolded.
+  assert.equal(
+    formatMetaDescription("進撃の巨人: The Final Season! ★ [2024]", "Final arc."),
+    "𝗧𝗶𝘁𝗹𝗲: 進撃の巨人: 𝗧𝗵𝗲 𝗙𝗶𝗻𝗮𝗹 𝗦𝗲𝗮𝘀𝗼𝗻! ★ [𝟮𝟬𝟮𝟰]\n\nFinal arc.",
+  );
+
+  // Very long title not truncated; no season number guessed when missing.
+  const longName = "WorldEnd: What Do You Do at the End of the World? Are You Busy? Will You Save Us? Extended Title Edition 2026";
+  const expectedLongBold =
+    "𝗧𝗶𝘁𝗹𝗲: 𝗪𝗼𝗿𝗹𝗱𝗘𝗻𝗱: 𝗪𝗵𝗮𝘁 𝗗𝗼 𝗬𝗼𝘂 𝗗𝗼 𝗮𝘁 𝘁𝗵𝗲 𝗘𝗻𝗱 𝗼𝗳 𝘁𝗵𝗲 𝗪𝗼𝗿𝗹𝗱? 𝗔𝗿𝗲 𝗬𝗼𝘂 𝗕𝘂𝘀𝘆? 𝗪𝗶𝗹𝗹 𝗬𝗼𝘂 𝗦𝗮𝘃𝗲 𝗨𝘀? 𝗘𝘅𝘁𝗲𝗻𝗱𝗲𝗱 𝗧𝗶𝘁𝗹𝗲 𝗘𝗱𝗶𝘁𝗶𝗼𝗻 𝟮𝟬𝟮𝟲";
+  assert.equal(formatMetaDescription(longName, "Overview."), `${expectedLongBold}\n\nOverview.`);
+  assert.equal(formatMetaDescription("Frieren", "An elf mage travels."), "𝗧𝗶𝘁𝗹𝗲: 𝗙𝗿𝗶𝗲𝗿𝗲𝗻\n\nAn elf mage travels.");
+});
+
+test("caches raw meta description in L1/L2, formats only on response across old u2 tokens, and leaves episodes and catalogs untouched", async () => {
+  const edgeStore = new Map();
+  const prevCaches = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const stored = edgeStore.get(typeof req === "string" ? req : req.url);
+        return stored ? stored.clone() : undefined;
+      },
+      async put(req, res) {
+        edgeStore.set(typeof req === "string" ? req : req.url, res.clone());
+      },
+    },
+  };
+
+  try {
+    const rawSynopsis = "[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...";
+    const rawCatalogDesc = "Catalog raw summary unchanged";
+    const setupKeys = await setupKey("b".repeat(64));
+    const { token: oldU2Token } = await newInstall(
+      {
+        primary: `https://aio.example/stremio/${profile}/manifest.json`,
+        backup: `https://aio.example/stremio/backup-profile/manifest.json`,
+        anime: `https://ani.example/${profile}/manifest.json`,
+      },
+      setupKeys,
+      { watchlists: false },
+    );
+
+    const mockFetch = async (url) => {
+      const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+      if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) {
+        return Response.json({
+          ...aio,
+          catalogs: [{ type: "movie", id: "popular", name: "Popular" }, ...aio.catalogs],
+        });
+      }
+      if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (u.origin === "https://aio.example" && u.pathname.includes("/catalog/movie/popular")) {
+        return Response.json({
+          metas: [{
+            id: "tt3228774",
+            type: "movie",
+            name: "Cruella",
+            description: rawCatalogDesc,
+            poster: "https://cdn.example/p.jpg",
+          }],
+        });
+      }
+      if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A50024.json")) {
+        return Response.json({
+          meta: {
+            id: "kitsu:50024",
+            type: "series",
+            name: "Black Clover Season 2",
+            logo: "https://artworks.thetvdb.com/banners/v4/series/331753/clearlogo/611c1ac05c2.png",
+            description: rawSynopsis,
+            videos: [{ id: "kitsu:50024:1", title: "Ep 1", overview: "Original episode overview.", season: 1, episode: 1 }],
+          },
+        });
+      }
+      return Response.json({}, { status: 404 });
+    };
+
+    const pubEnv = {
+      PUBLIC_SETUP_KEY: "b".repeat(64),
+      PUBLIC_AIO_ORIGINS: "https://aio.example",
+      PUBLIC_ANI_ORIGINS: "https://ani.example",
+    };
+    const gw1 = createGateway(mockFetch);
+    const background = [];
+    const ctx = { waitUntil(p) { background.push(p); }, passThroughOnException() {} };
+
+    // 1. Old u2 token receives formatted meta.description while meta.name, logo, and episode overviews stay raw.
+    const res1 = await gw1.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`), pubEnv, ctx);
+    await Promise.all(background.splice(0));
+    assert.equal(res1.status, 200);
+    const { meta: meta1 } = await res1.json();
+    assert.equal(meta1.name, "Black Clover Season 2");
+    assert.equal(meta1.logo, "https://artworks.thetvdb.com/banners/v4/series/331753/clearlogo/611c1ac05c2.png");
+    assert.equal(meta1.videos[0].overview, "Original episode overview.");
+    assert.equal(
+      meta1.description,
+      "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮\n[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
+    );
+
+    // 2. Verify L2 cached payload stored raw upstream description (no bold Title baked into cache).
+    const cachedMetaEntry = [...edgeStore.values()].find((r) => !r.url);
+    assert.ok(cachedMetaEntry);
+    const cachedTexts = await Promise.all([...edgeStore.values()].map((r) => r.clone().text()));
+    assert.ok(cachedTexts.some((txt) => txt.includes(JSON.stringify(rawSynopsis)) && !txt.includes("𝗧𝗶𝘁𝗹𝗲:")));
+
+    // 3. Second gateway instance (empty L1 RAM) hitting L2 Edge Cache also formats identically on response.
+    const gw2 = createGateway(async () => new Response(null, { status: 500 }));
+    const res2 = await gw2.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`), pubEnv, ctx);
+    assert.equal(res2.status, 200);
+    const { meta: meta2 } = await res2.json();
+    assert.equal(meta2.description, meta1.description);
+
+    // 4. Subsequent L1 hit & HEAD both succeed cleanly with formatted output and untouched cache.
+    const l1Res = await gw2.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`), pubEnv, ctx);
+    assert.equal(l1Res.status, 200);
+    assert.equal((await l1Res.json()).meta.description, meta1.description);
+    const headRes = await gw2.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`, { method: "HEAD" }), pubEnv, ctx);
+    assert.equal(headRes.status, 200);
+    assert.equal(await headRes.text(), "");
+
+    // 5. Catalog responses remain completely unchanged.
+    const catRes = await gw1.fetch(new Request(`https://gw.test/${oldU2Token}/catalog/movie/aio.movie.popular.json`), pubEnv, ctx);
+    assert.equal(catRes.status, 200);
+    const { metas } = await catRes.json();
+    assert.equal(metas[0].description, rawCatalogDesc);
+  } finally {
+    globalThis.caches = prevCaches;
+  }
 });

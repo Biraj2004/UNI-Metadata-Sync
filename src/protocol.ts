@@ -439,19 +439,110 @@ export function matchesRequestedId(meta: ObjectValue, requestedId: string): bool
   return claims.length > 0 && claims.every((value) => String(value) === target);
 }
 
-export function ensureTitleDescriptionCue(meta: ObjectValue): void {
-  if (!meta.logo || typeof meta.name !== "string") return;
-  const name = meta.name.trim();
-  if (!name) return;
-  const prefix = `Title: ${name}`;
-  const desc = typeof meta.description === "string" ? meta.description.trimStart() : "";
-  if (!desc) {
-    meta.description = prefix;
-    return;
+function toBoldSans(value: string): string {
+  let out = "";
+  for (const ch of value.normalize("NFD")) {
+    const cp = ch.codePointAt(0)!;
+    if (cp >= 0x41 && cp <= 0x5a) out += String.fromCodePoint(0x1d5d4 + (cp - 0x41));
+    else if (cp >= 0x61 && cp <= 0x7a) out += String.fromCodePoint(0x1d5ee + (cp - 0x61));
+    else if (cp >= 0x30 && cp <= 0x39) out += String.fromCodePoint(0x1d7ec + (cp - 0x30));
+    else out += ch;
   }
-  if (desc.startsWith(prefix) || /^Title:\s+/i.test(desc)) return;
-  const combined = `${prefix}\n\n${desc}`;
-  if (combined.length <= 16_384) meta.description = combined;
+  return out;
+}
+
+function stripAiringAndPreserveSynopsis(input: string): { airing?: string; synopsis: string } {
+  const airingPattern = /\[Next Airing:[^\r\n\]]*\]/gi;
+  let airing: string | undefined;
+
+  const lineParts = input.split(/(\r?\n)/);
+  const keptLines: { text: string; sepAfter: string; removedAiringLine: boolean }[] = [];
+
+  for (let i = 0; i < lineParts.length; i += 2) {
+    const line = lineParts[i] ?? "";
+    const sepAfter = lineParts[i + 1] ?? "";
+    const matches = line.match(airingPattern);
+    if (matches) {
+      if (!airing) airing = matches[0].trim();
+      const cleaned = line
+        .replace(/([ \t]*)\[Next Airing:[^\r\n\]]*\]([ \t]*)/gi, (fullMatch, pre, post, offset, src) =>
+          offset > 0 && offset + fullMatch.length < src.length && (pre || post) ? " " : "")
+        .replace(/[ \t]+$/, "");
+      if (!cleaned.trim()) {
+        // Record that this line was an airing-only line so surrounding separator gaps collapse cleanly.
+        if (keptLines.length > 0 && keptLines[keptLines.length - 1].sepAfter === "") {
+          keptLines[keptLines.length - 1].sepAfter = sepAfter;
+        }
+        keptLines.push({ text: "", sepAfter, removedAiringLine: true });
+        continue;
+      }
+      keptLines.push({ text: cleaned, sepAfter, removedAiringLine: false });
+      continue;
+    }
+    keptLines.push({ text: line, sepAfter, removedAiringLine: false });
+  }
+
+  // Collapse blank gaps caused solely by removing an airing-only line, keeping original synopsis line breaks intact.
+  const filtered: { text: string; sepAfter: string }[] = [];
+  for (let i = 0; i < keptLines.length; i++) {
+    const entry = keptLines[i];
+    if (entry.removedAiringLine) {
+      // Drop leading blank lines right after a removed airing line when we are at the start or following an empty line.
+      if (filtered.length === 0) {
+        while (i + 1 < keptLines.length && !keptLines[i + 1].removedAiringLine && !keptLines[i + 1].text.trim()) {
+          i++;
+        }
+      } else {
+        // If followed by blank line(s) right at a removal site, drop one redundant blank line before resuming synopsis.
+        if (i + 1 < keptLines.length && !keptLines[i + 1].removedAiringLine && !keptLines[i + 1].text.trim()) {
+          const prevIsBlank = !filtered[filtered.length - 1].text.trim();
+          const hasContentBefore = filtered.some((x) => x.text.trim().length > 0);
+          if (prevIsBlank || !hasContentBefore) {
+            while (i + 1 < keptLines.length && !keptLines[i + 1].removedAiringLine && !keptLines[i + 1].text.trim()) {
+              i++;
+            }
+          } else {
+            // Preserve one paragraph break if the airing line stood between paragraphs; drop duplicate blank line before it if any.
+            i++;
+          }
+        }
+        // If at the end after removing an airing-only line, drop trailing blank/newline separators introduced before it.
+        const anyLaterContent = keptLines.slice(i + 1).some((x) => !x.removedAiringLine && x.text.trim().length > 0);
+        if (!anyLaterContent) {
+          while (filtered.length > 0 && !filtered[filtered.length - 1].text.trim()) {
+            filtered.pop();
+          }
+          if (filtered.length > 0) filtered[filtered.length - 1].sepAfter = "";
+          break;
+        }
+      }
+      continue;
+    }
+    filtered.push({ text: entry.text, sepAfter: entry.sepAfter });
+  }
+
+  // Trim only leading horizontal/vertical whitespace at the header boundary.
+  let synopsis = filtered.map((x) => x.text + x.sepAfter).join("");
+  synopsis = synopsis.replace(/^(?:[ \t]*\r?\n)+/, "").replace(/^[ \t]+/, "");
+  if (!synopsis.trim()) synopsis = "";
+  return { airing, synopsis };
+}
+
+export function formatMetaDescription(name: unknown, description: unknown): string | undefined {
+  if (typeof name !== "string" || !name.trim()) {
+    return typeof description === "string" ? description : undefined;
+  }
+  const cleanName = name.trim().replace(/\s+/g, " ");
+  const headerLine = toBoldSans(`Title: ${cleanName}`);
+
+  let raw = typeof description === "string" ? description : "";
+  if (raw === headerLine) return headerLine;
+  if (raw.startsWith(`${headerLine}\r\n`)) raw = raw.slice(headerLine.length + 2);
+  else if (raw.startsWith(`${headerLine}\n`)) raw = raw.slice(headerLine.length + 1);
+
+  const { airing, synopsis } = stripAiringAndPreserveSynopsis(raw);
+  const head = airing ? `${headerLine}\n${airing}` : headerLine;
+  return synopsis ? `${head}\n\n${synopsis}` : head;
 }
 
 export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs = Date.now(), onMalformedVideo?: () => void) {
@@ -587,6 +678,5 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
       return [item];
     });
   }
-  if (details) ensureTitleDescriptionCue(result);
   return result;
 }
