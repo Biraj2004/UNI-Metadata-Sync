@@ -439,6 +439,21 @@ export function matchesRequestedId(meta: ObjectValue, requestedId: string): bool
   return claims.length > 0 && claims.every((value) => String(value) === target);
 }
 
+export function ensureTitleDescriptionCue(meta: ObjectValue): void {
+  if (!meta.logo || typeof meta.name !== "string") return;
+  const name = meta.name.trim();
+  if (!name) return;
+  const prefix = `Title: ${name}`;
+  const desc = typeof meta.description === "string" ? meta.description.trimStart() : "";
+  if (!desc) {
+    meta.description = prefix;
+    return;
+  }
+  if (desc.startsWith(prefix) || /^Title:\s+/i.test(desc)) return;
+  const combined = `${prefix}\n\n${desc}`;
+  if (combined.length <= 16_384) meta.description = combined;
+}
+
 export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs = Date.now(), onMalformedVideo?: () => void) {
   const entry = object(value);
   if (!entry || typeof entry.id !== "string" || !titleId(entry.id) || !safe(entry.id) ||
@@ -572,5 +587,6 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
       return [item];
     });
   }
+  if (details) ensureTitleDescriptionCue(result);
   return result;
 }

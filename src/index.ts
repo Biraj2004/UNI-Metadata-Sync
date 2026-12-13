@@ -1,6 +1,7 @@
 import {
   applyKitsuAnnotations,
   decode,
+  ensureTitleDescriptionCue,
   episodeReleaseMs,
   extractKitsuAnnotations,
   matchesRequestedId,
@@ -690,6 +691,7 @@ function mergeMissingMovieFields(target: ObjectValue, donor: ObjectValue): Objec
     }
     if (Object.keys(nextExtras).length) merged.app_extras = nextExtras;
   }
+  ensureTitleDescriptionCue(merged);
   return merged;
 }
 
@@ -1361,6 +1363,7 @@ export function createGateway(
       for (const field of ["description", "poster", "background", "logo", "runtime", "imdbRating", "releaseInfo", "year"]) {
         if (!mergedNext[field] && previous[field]) mergedNext[field] = previous[field];
       }
+      ensureTitleDescriptionCue(mergedNext);
       next = mergedNext;
     }
     if (previous && (failover || previous.id !== next.id || previous.type !== next.type ||

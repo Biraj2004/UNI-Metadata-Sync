@@ -3157,3 +3157,47 @@ test("anime recovery supports ongoing/completed ONA main series when hijacked by
   assert.equal(meta.videos.length, 10);
   assert.equal(meta.videos[0].id, "kitsu:88882:1");
 });
+
+test("prepends exact Title line above [Next Airing] banners in description whenever logo is present without duplicating", async () => {
+  const gateway = createGateway(async (url) => {
+    const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A50024.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:50024",
+          type: "series",
+          name: "Black Clover Season 2",
+          logo: "https://artworks.thetvdb.com/banners/v4/series/331753/clearlogo/611c1ac05c2.png",
+          description: "[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
+          videos: [{ id: "kitsu:50024:1", title: "Ep 1", season: 1, episode: 1 }],
+        },
+      });
+    }
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/movie/tt3228774.json")) {
+      return Response.json({
+        meta: {
+          id: "tt3228774",
+          type: "movie",
+          name: "Cruella",
+          logo: "https://image.tmdb.org/t/p/original/logo.png",
+        },
+      });
+    }
+    return Response.json({}, { status: 404 });
+  });
+
+  const sRes = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/kitsu%3A50024.json`), env);
+  assert.equal(sRes.status, 200);
+  const { meta: sMeta } = await sRes.json();
+  assert.equal(
+    sMeta.description,
+    "Title: Black Clover Season 2\n\n[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
+  );
+
+  const mRes = await gateway.fetch(new Request(`https://gw.test/${key}/meta/movie/tt3228774.json`), env);
+  assert.equal(mRes.status, 200);
+  const { meta: mMeta } = await mRes.json();
+  assert.equal(mMeta.description, "Title: Cruella");
+});
