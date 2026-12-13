@@ -3607,3 +3607,52 @@ test("heals hijacked anime OVA catalog cards (Black Clover Jump Festa) with zero
     globalThis.caches = prevCaches;
   }
 });
+
+test("enforces unique (season, episode) coordinates, strips raw .mkv titles/overviews, and normalizes numeric string positions", async () => {
+  // 1. Filename-shaped episode titles/overviews (with trailing tags or malformed brackets) never leak into episode metadata.
+  const polluted = {
+    ...imdb,
+    videos: [
+      { id: "tt15830678:1:1", season: "1", episode: "1", title: "Huh? Yuichi-kun Suspects His Friends?" },
+      { id: "tt15830678:1:11", season: 1, episode: 11, title: "[Anime Time[ Tomodachi Game - 11.mkv", overview: "[Anime Time[ Tomodachi Game - 11.mkv" },
+      { id: "tt15830678:1:12", season: 1, episode: 12, title: "Tomodachi.Game.S01E12.mkv [1080p]" },
+    ],
+  };
+  const h1 = harness((url) => url.pathname.includes("/meta/") ? { meta: polluted } : undefined);
+  const res1 = await h1.request(`/${key}/meta/series/${imdb.id}.json`);
+  assert.equal(res1.status, 200);
+  const { meta: cleanMeta } = await res1.json();
+  assert.equal(cleanMeta.videos[0].season, 1);
+  assert.equal(cleanMeta.videos[0].episode, 1);
+  assert.equal(cleanMeta.videos[1].title, undefined);
+  assert.equal(cleanMeta.videos[1].overview, undefined);
+  assert.equal(cleanMeta.videos[2].title, undefined);
+
+  // 2. Conflicting distinct titles claiming the same (season, episode) with different video IDs fail closed (502).
+  const conflictingPos = {
+    ...imdb,
+    videos: [
+      { id: "tt15830678:1:12", season: 1, episode: 12, title: "What's Most Important to Me Is..." },
+      { id: "tvdb:412031:1:12", season: 1, episode: 12, title: "Completely Unrelated Episode" },
+    ],
+  };
+  const h2 = harness((url) => url.pathname.includes("/meta/") ? { meta: conflictingPos } : undefined);
+  assert.equal((await h2.request(`/${key}/meta/series/${imdb.id}.json`)).status, 502);
+
+  // 3. Equivalent/alias duplicates on the exact same (season, episode) collapse cleanly to one canonical non-cacheable entry.
+  const aliasDup = {
+    ...imdb,
+    videos: [
+      { id: "tt15830678:1:12", season: 1, episode: 12, title: "[Anime Time[ Tomodachi Game - 12.mkv" },
+      { id: "kitsu:45401:12", season: 1, episode: 12, title: "What's Most Important to Me Is..." },
+    ],
+  };
+  const h3 = harness((url) => url.pathname.includes("/meta/") ? { meta: aliasDup } : undefined);
+  const res3 = await h3.request(`/${key}/meta/series/${imdb.id}.json`);
+  assert.equal(res3.status, 200);
+  assert.equal(res3.headers.get("cache-control"), "private, no-store");
+  const { meta: collapsed } = await res3.json();
+  assert.equal(collapsed.videos.length, 1);
+  assert.equal(collapsed.videos[0].id, "kitsu:45401:12");
+  assert.equal(collapsed.videos[0].title, "What's Most Important to Me Is...");
+});

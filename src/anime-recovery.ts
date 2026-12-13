@@ -300,7 +300,10 @@ async function fetchVerifiedSequelSeasons<TProvider>(
   if (!boundedSeasons.length || signal.aborted) return [];
 
   const seenKitsuIds = new Set<string>([primaryKitsuId]);
+  const seenPositions = new Set<string>();
   let searchMetas: ObjectValue[] | undefined;
+  let searchCandidateFetches = 0;
+  const maxSearchCandidateFetches = 8;
 
   async function resolveSeasonVideos(season: TmdbTvSummary["seasons"][number]): Promise<ObjectValue[]> {
     if (signal.aborted) return [];
@@ -356,7 +359,7 @@ async function fetchVerifiedSequelSeasons<TProvider>(
       }
       const firstEpDate = datePrefix(object(seqMeta.videos[0])?.released ?? object(seqMeta.videos[0])?.firstAired);
       if (firstEpDate && daysBetweenDates(firstEpDate, season.airDate) > 1) return [];
-      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds);
+      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds, seenPositions);
     }
 
     // 3. Fallback search ONLY requiring non-movie + title correspondence + exact premiere date + >= 2 eps (when season has >= 2).
@@ -392,11 +395,12 @@ async function fetchVerifiedSequelSeasons<TProvider>(
       .slice(0, 4);
 
     for (const candidate of candidates) {
-      if (signal.aborted) break;
+      if (signal.aborted || searchCandidateFetches >= maxSearchCandidateFetches) break;
       const candidateId = stringValue(candidate.id);
       if (!candidateId) continue;
       const kid = candidateId.slice(6);
       if (seenKitsuIds.has(kid)) continue;
+      searchCandidateFetches += 1;
       const seqPayload = await deps.readUpstream(
         deps.fetchUpstream,
         deps.resourceUrl(deps.animeProvider, "meta", "series", candidateId),
@@ -418,7 +422,7 @@ async function fetchVerifiedSequelSeasons<TProvider>(
       const closeDayWithSeasonTitle = explicitTitle && daysBetweenDates(firstEpDate, season.airDate) <= 1;
       if (!exactDay && !closeDayWithSeasonTitle) continue;
       seenKitsuIds.add(kid);
-      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds);
+      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds, seenPositions);
     }
     return [];
   }
@@ -431,12 +435,19 @@ function collectSeasonVideos(
   rawVideos: unknown[],
   seasonNumber: number,
   seenVideoIds: Set<string>,
+  seenPositions?: Set<string>,
 ): ObjectValue[] {
   const out: ObjectValue[] = [];
   for (const rawVideo of rawVideos) {
     const video = object(rawVideo);
     const vid = stringValue(video?.id);
     if (!video || !vid || seenVideoIds.has(vid)) continue;
+    const ep = positiveInt(video.episode);
+    if (ep && seenPositions) {
+      const posKey = `${seasonNumber}:${ep}`;
+      if (seenPositions.has(posKey)) continue;
+      seenPositions.add(posKey);
+    }
     seenVideoIds.add(vid);
     out.push({ ...video, season: seasonNumber });
   }
@@ -544,13 +555,21 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   const baseName = tmdbTv?.name ?? stringValue(s1Meta.name) ?? "Series";
 
   const seenVideoIds = new Set<string>();
+  const seenS1Positions = new Set<string>();
   const s1Videos: ObjectValue[] = [];
   for (const raw of s1Meta.videos) {
     const v = object(raw);
     const vid = stringValue(v?.id);
     if (!v || !vid || seenVideoIds.has(vid)) continue;
+    const targetSeason = v.season === 0 ? 0 : 1;
+    const ep = positiveInt(v.episode);
+    if (ep) {
+      const posKey = `${targetSeason}:${ep}`;
+      if (seenS1Positions.has(posKey)) continue;
+      seenS1Positions.add(posKey);
+    }
     seenVideoIds.add(vid);
-    s1Videos.push({ ...v, season: v.season === 0 ? 0 : 1 });
+    s1Videos.push({ ...v, season: targetSeason });
   }
 
   const sequelVideos = tmdbTv?.seasons.length
@@ -563,8 +582,10 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
 
   const recovered: ObjectValue = { ...candidate };
   for (const staleKey of [
-    "_kitsuId", "_malId", "_anilistId", "_anidbId", "_metaProvider", "_providerArt",
-    "_rawPosterUrl", "runtime", "cast", "director", "writer", "app_extras", "links",
+    "imdb_id", "imdbId", "_imdbId", "tmdbId", "_tmdbId", "tvdbId", "_tvdbId",
+    "kitsuId", "_kitsuId", "malId", "_malId", "_anilistId", "_anidbId", "ids",
+    "_metaProvider", "_providerArt", "_rawPosterUrl", "runtime", "cast", "director",
+    "writer", "app_extras", "links",
   ]) {
     delete recovered[staleKey];
   }
@@ -702,8 +723,6 @@ export async function recoverHijackedAnimeSeriesCatalogCard<TProvider>(
   }
 
   const startYear = primaryStartYear ?? tmdbStartYear ?? yearPrefix(s1Meta?.releaseInfo);
-  const cardYear = yearPrefix(card.releaseInfo ?? card.year);
-  if (cardYear && startYear && cardYear === startYear) return undefined;
 
   const ongoing = Boolean(tmdbTv && (tmdbTv.status === "Returning Series" || tmdbTv.inProduction || tmdbTv.seasons.length > 0));
   const releaseInfo = ongoing && startYear ? `${startYear}-` : startYear ?? stringValue(s1Meta?.releaseInfo);
