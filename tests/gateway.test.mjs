@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGateway } from "../src/index.ts";
+import { createMetaEnricher } from "../src/enrichment.ts";
 import { applyKitsuAnnotations, formatMetaDescription, isPlaceholderArtworkUrl, titleEntry } from "../src/protocol.ts";
 import { newInstall, setupKey } from "../src/install.ts";
 
@@ -3524,4 +3525,83 @@ test("validated Primary catalog data prevents Backup hedging while its verified 
   assert.equal(response.status, 200);
   assert.equal((await response.json()).metas[0].poster, "https://image.tmdb.org/t/p/w500/verified.jpg");
   assert.deepEqual(backupCalls, []);
+});
+
+test("overlapping catalog requests share one verified poster lookup and both keep first-response artwork", async () => {
+  const done = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let lookups = 0;
+  const gateway = createGateway(async (url) => {
+    if (url.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (url.hostname === "api.themoviedb.org") {
+      lookups++;
+      started.resolve();
+      await done.promise;
+      return Response.json({ id: 45, poster_path: "/verified.jpg" });
+    }
+    return Response.json({ metas: [
+      { id: "tmdb:45", type: "series", name: "Example", poster: "https://cdn.example/missing_poster.png" },
+      { id: "tmdb:46", type: "series", name: "Existing", poster: "https://cdn.example/rated.jpg" },
+    ] });
+  });
+  const fixtureEnv = { ...env, TMDB_API_KEY: "fixture-tmdb" };
+  const request = (query) => gateway.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.search.series/search=${query}.json`), fixtureEnv);
+  const first = request("Example");
+  await started.promise;
+  const second = request("Example%20series");
+  // Keep the first image lookup in flight until both catalog routes can attempt recovery.
+  await new Promise(resolve => setTimeout(resolve, 25));
+  done.resolve();
+  for (const response of await Promise.all([first, second])) {
+    assert.equal(response.status, 200);
+    const { metas } = await response.json();
+    assert.equal(metas.find(m => m.id === "tmdb:45").poster, "https://image.tmdb.org/t/p/w500/verified.jpg");
+    assert.equal(metas.find(m => m.id === "tmdb:46").poster, "https://cdn.example/rated.jpg");
+  }
+  assert.equal(lookups, 1);
+});
+
+test("a catalog's short deadline does not abort another catalog's shared poster lookup", async () => {
+  const done = Promise.withResolvers();
+  const earlyDeadline = new AbortController();
+  const fixture = { id: "tmdb:45", type: "series" };
+  const first = { ...fixture };
+  const second = { ...fixture };
+  let requests = 0;
+  let upstreamSignal;
+  const enricher = createMetaEnricher(async (_url, { signal }) => {
+    requests++;
+    upstreamSignal = signal;
+    return done.promise;
+  });
+  const keys = { tmdbApiKey: "fixture-tmdb" };
+  const stopped = enricher.catalogPosters([first], keys, earlyDeadline.signal);
+  const waiting = enricher.catalogPosters([second], keys);
+  earlyDeadline.abort();
+  await stopped;
+  assert.equal(first.poster, undefined);
+  assert.equal(upstreamSignal.aborted, false);
+  done.resolve(Response.json({ id: 45, poster_path: "/verified.jpg" }));
+  await waiting;
+  assert.equal(second.poster, "https://image.tmdb.org/t/p/w500/verified.jpg");
+  assert.equal(requests, 1);
+});
+
+test("a joining catalog can still recover artwork if the shared lookup fails", async () => {
+  const failure = Promise.withResolvers();
+  const first = { id: "tmdb:45", type: "series" };
+  const second = { ...first };
+  let requests = 0;
+  const enricher = createMetaEnricher(async () => {
+    requests++;
+    return requests === 1 ? failure.promise : Response.json({ id: 45, poster_path: "/verified.jpg" });
+  });
+  const keys = { tmdbApiKey: "fixture-tmdb" };
+  const initial = enricher.catalogPosters([first], keys);
+  const joining = enricher.catalogPosters([second], keys);
+  failure.resolve(new Response(null, { status: 503 }));
+  await Promise.all([initial, joining]);
+  assert.equal(first.poster, undefined);
+  assert.equal(second.poster, "https://image.tmdb.org/t/p/w500/verified.jpg");
+  assert.equal(requests, 2);
 });

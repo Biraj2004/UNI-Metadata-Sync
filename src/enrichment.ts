@@ -523,6 +523,7 @@ export function createMetaEnricher(
   const mdbCache = new Map<string, { value: { tmdbId?: number; imdbId?: string }; expires: number }>();
   const tmdbCache = new Map<string, { value: TmdbEnrichmentData; expires: number }>();
   const catalogPosterCache = new Map<string, { value: string; expires: number }>();
+  const catalogPosterInflight = new Map<string, { apiKey: string; work: Promise<string | undefined> }>();
   const seasonCache = new Map<string, { value: TmdbSeasonCredits; expires: number }>();
   const inflight = new Map<string, Promise<ResolvedEnrichment | undefined>>();
 
@@ -1036,6 +1037,7 @@ export function createMetaEnricher(
     metas: ObjectValue[],
     keys: EnrichmentKeys,
     deadline?: AbortSignal,
+    ctx?: ExecutionContext,
   ): Promise<void> => {
     const apiKey = keys.tmdbApiKey;
     if (!apiKey || !metas.length || deadline?.aborted) return;
@@ -1066,21 +1068,49 @@ export function createMetaEnricher(
     const budget = AbortSignal.timeout(catalogPosterBudgetMs);
     const signal = deadline ? AbortSignal.any([deadline, budget]) : budget;
     await Promise.allSettled([...pendingTargets.entries()].map(async ([key, target]) => {
-      try {
+      if (signal.aborted) return;
+      const fetchPoster = async (fetchSignal: AbortSignal) => {
         const url = new URL(`https://api.themoviedb.org/3/${target.mediaType}/${target.tmdbId}`);
         url.searchParams.set("api_key", apiKey);
         url.searchParams.set("language", "en-US");
-        const body = await fetchJson(url, signal);
-        if (!body || positiveInt(body.id) !== target.tmdbId) return;
+        const body = await fetchJson(url, fetchSignal);
+        if (!body || positiveInt(body.id) !== target.tmdbId) return undefined;
         const posterPath = typeof body.poster_path === "string" ? body.poster_path : undefined;
-        if (!posterPath || !/^\/[^?#\s]+\.(?:jpe?g|png|webp)$/i.test(posterPath)) return;
+        if (!posterPath || !/^\/[^?#\s]+\.(?:jpe?g|png|webp)$/i.test(posterPath)) return undefined;
         const posterUrl = `${tmdbImageW500}${posterPath}`;
         remember(catalogPosterCache, key, posterUrl, enrichmentTTL);
+        return posterUrl;
+      };
+      let abort: (() => void) | undefined;
+      try {
+        const existing = catalogPosterInflight.get(key);
+        let work: Promise<string | undefined>;
+        if (existing?.apiKey === apiKey) {
+          work = existing.work;
+        } else if (existing || catalogPosterInflight.size >= maxEnrichmentEntries) {
+          work = fetchPoster(signal);
+        } else {
+          // Each caller keeps its own deadline. A short deadline must not cancel a shared lookup.
+          work = fetchPoster(AbortSignal.timeout(catalogPosterBudgetMs)).finally(() => catalogPosterInflight.delete(key));
+          catalogPosterInflight.set(key, { apiKey, work });
+          ctx?.waitUntil(work.catch(() => undefined));
+        }
+        const abandoned = new Promise<undefined>(resolve => {
+          abort = () => resolve(undefined);
+          if (signal.aborted) abort();
+          else signal.addEventListener("abort", abort, { once: true });
+        });
+        let posterUrl = await Promise.race([work, abandoned]);
+        // Joining a failed lookup must not suppress the caller's own recovery opportunity.
+        if (!posterUrl && existing?.apiKey === apiKey && !signal.aborted) posterUrl = await fetchPoster(signal);
+        if (!posterUrl) return;
         for (const item of target.items) {
           if (!hasUsableArtwork(item.poster)) item.poster = posterUrl;
         }
       } catch {
         // Catalog poster healing is best-effort and never degrades healthy card delivery.
+      } finally {
+        if (abort) signal.removeEventListener("abort", abort);
       }
     }));
   };

@@ -1324,6 +1324,7 @@ export function createGateway(
     safe: Safe,
     signal: AbortSignal,
     tmdbApiKey?: string,
+    ctx?: ExecutionContext,
     onValidated?: () => void,
   ): Promise<ObjectValue[]> {
     const bypass = parsedExtras.has("search");
@@ -1345,7 +1346,7 @@ export function createGateway(
     if (rawList.length > 0 && !metas.length) throw new UpstreamError("invalid_payload");
     onValidated?.();
     if (tmdbApiKey && !signal.aborted) {
-      await enrichMeta.catalogPosters(metas, { tmdbApiKey }, signal);
+      await enrichMeta.catalogPosters(metas, { tmdbApiKey }, signal, ctx);
     }
     return metas;
   }
@@ -1778,7 +1779,7 @@ export function createGateway(
                 if (Array.isArray(rawBody?.metas)) {
                   if (cachedRaw.stale && ctx) {
                     ctx.waitUntil(coalesce(rawCacheKey, async () => {
-                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000), tmdbApiKey);
+                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000), tmdbApiKey, ctx);
                       cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false, false, ctx);
                       return fresh;
                     }).catch(() => undefined));
@@ -1790,13 +1791,13 @@ export function createGateway(
               }
             }
             return coalesce(rawCacheKey, async () => {
-              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey);
+              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey, ctx);
               cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false, false, ctx);
               return rawMetas;
             });
           }
           // Valid Primary data should not trigger a provider hedge while optional artwork finishes.
-          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey, stopHedgeTimer);
+          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey, ctx, stopHedgeTimer);
         };
         let failure = new UpstreamError("unavailable", 503);
         const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
@@ -1824,7 +1825,7 @@ export function createGateway(
           const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === type);
           if (!backupRow || !parseExtras(extra, backupRow.extra)) throw failure;
           try {
-            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline, tmdbApiKey);
+            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline, tmdbApiKey, ctx);
             const metas = filterAndRankCatalog(rawMetas, parsedExtras);
             if (!metas.length) throw failure;
             if ((!primaryWork || primaryFailed) && !(cached.hit && !cached.expired)) {

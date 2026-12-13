@@ -4,6 +4,8 @@ Updated 13 December 2026.
 
 ## Mobile performance regression
 
+- Overlapping catalog pages now share an in-flight TMDB lookup for the same missing poster and credential. Each page keeps its existing recovery deadline. Valid posters, decorated URLs, verified TMDB identity checks, and first-response recovery stay in place. This reduces duplicate upstream work. The separately measured transfer time from the existing poster host remains outside this change.
+
 - `d5b679a` moved description formatting onto each metadata response and changed the L2 namespace. `d37d2c4` repeated the cache rotation with the app version and added awaited poster recovery to catalog reads. See the [comparison](COMPATIBILITY-REPORT.md#mobile-performance-regression-13-december-2026).
 - `cdf4ee2` serializes the formatted metadata once and preserves legacy snapshots and raw synopsis quality checks. `950448a` preserves the current L2 namespace when the app version changes. Catalogs keep first-response poster recovery, and validated Primary data stops the Backup hedge before optional poster work finishes.
 
