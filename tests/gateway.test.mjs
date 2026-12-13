@@ -3089,3 +3089,71 @@ test("IMDb anime series with partial annotations still syncs missing filler badg
   assert.equal(meta.videos[0].title, "[Filler] Premiering Now");
   assert.equal(meta.videos[1].title, "[Recap] Halfway Clip");
 });
+
+test("anime recovery supports ongoing/completed ONA main series when hijacked by an OVA while still blocking non-series subtypes", async () => {
+  const gateway = createGateway(async (url) => {
+    const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) {
+      return Response.json(aio);
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) {
+      return Response.json(ani);
+    }
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/series/tt4444444.json")) {
+      return Response.json({
+        meta: {
+          id: "tt4444444",
+          type: "series",
+          name: "ONA Special",
+          tvdbId: 444444,
+          videos: [{ id: "kitsu:88881:1", title: "OVA Special", season: 1, episode: 1 }],
+        },
+      });
+    }
+    if (u.origin === "https://kitsu.app" && u.pathname === "/api/edge/anime/88881") {
+      return Response.json({
+        data: { id: "88881", type: "anime", attributes: { subtype: "ova", episodeCount: 1, startDate: "2022-01-01" } },
+        included: [],
+      });
+    }
+    if (u.origin === "https://kitsu.app" && u.pathname === "/api/edge/mappings" &&
+        u.searchParams.get("filter[externalId]") === "444444/1") {
+      return Response.json({
+        data: [{ id: "m1", type: "mappings" }],
+        included: [{ id: "88882", type: "anime", attributes: { subtype: "ona", episodeCount: 10, startDate: "2022-09-13" } }],
+      });
+    }
+    if (u.origin === "https://kitsu.app" && u.pathname === "/api/edge/anime/88882") {
+      return Response.json({
+        data: { id: "88882", type: "anime", attributes: { subtype: "ona", episodeCount: 10, startDate: "2022-09-13" } },
+        included: [],
+      });
+    }
+    if (u.origin === "https://kitsu.app" && u.pathname === "/api/edge/anime/88882/media-relationships") {
+      return Response.json({ data: [], included: [] });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A88882.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:88882",
+          type: "series",
+          name: "Main ONA Series",
+          videos: Array.from({ length: 10 }, (_, idx) => ({
+            id: `kitsu:88882:${idx + 1}`,
+            title: `Episode ${idx + 1}`,
+            season: 1,
+            episode: idx + 1,
+            released: `2022-09-${String(idx + 13).padStart(2, "0")}T00:00:00.000Z`,
+          })),
+        },
+      });
+    }
+    return Response.json({}, { status: 404 });
+  });
+
+  const res = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt4444444.json`), env);
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.videos.length, 10);
+  assert.equal(meta.videos[0].id, "kitsu:88882:1");
+});

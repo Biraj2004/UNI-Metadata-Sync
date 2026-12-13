@@ -498,8 +498,9 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   if (!isSmallWrongEntity || wrongMapsToTvdbSeries) return undefined;
 
   const primaryKitsu = prePrimaryKitsu ?? await lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined);
-  // Allow episodeCount === undefined (null on Kitsu for ongoing TV series); require s1Meta.videos >= 6 below.
-  if (!primaryKitsu || primaryKitsu.id === wrongKitsuId || primaryKitsu.subtype !== "tv" ||
+  // Allow episodeCount === undefined (null on Kitsu for ongoing TV/ONA series); require s1Meta.videos >= 6 below.
+  if (!primaryKitsu || primaryKitsu.id === wrongKitsuId ||
+      (primaryKitsu.subtype !== "tv" && primaryKitsu.subtype !== "ona") ||
       (primaryKitsu.episodeCount !== undefined && primaryKitsu.episodeCount < 6)) {
     return undefined;
   }
