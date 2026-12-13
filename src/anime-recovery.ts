@@ -45,8 +45,11 @@ interface TmdbTvSummary {
   seasons: Array<{ seasonNumber: number; airDate: string; episodeCount: number }>;
 }
 
+const kitsuApiBase = "https://kitsu.app/api/edge";
 const kitsuIdPrefixPattern = /^(kitsu:([1-9]\d{0,11})):/;
 const datePrefixPattern = /^(\d{4}-\d{2}-\d{2})/;
+const jsonContentTypePattern = /^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i;
+const stopTokens = new Set(["the", "a", "an", "and", "of", "in", "to", "for", "season", "part", "arc"]);
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -77,6 +80,22 @@ function normalizeTitleText(value: string): string {
     .replace(/[''`]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 }
 
+function titleTokens(value: string): string[] {
+  return normalizeTitleText(value).split(/\s+/).filter((token) => token.length >= 2 && !stopTokens.has(token));
+}
+
+function hasBaseTitleOverlap(candidateTitle: string, baseTitle: string): boolean {
+  const normCandidate = normalizeTitleText(candidateTitle);
+  const normBase = normalizeTitleText(baseTitle);
+  if (!normCandidate || !normBase) return false;
+  if (normCandidate.startsWith(normBase) || normCandidate.includes(normBase)) return true;
+  const baseTokens = titleTokens(baseTitle);
+  const candidateTokenSet = new Set(titleTokens(candidateTitle));
+  if (!baseTokens.length) return false;
+  const hits = baseTokens.filter((token) => candidateTokenSet.has(token)).length;
+  return hits === baseTokens.length || (baseTokens.length >= 3 && hits >= baseTokens.length - 1);
+}
+
 function matchesSeasonTitle(candidateTitle: string, baseTitle: string, seasonNumber: number): boolean {
   const normCandidate = normalizeTitleText(candidateTitle);
   const normBase = normalizeTitleText(baseTitle);
@@ -96,7 +115,7 @@ function daysBetweenDates(a: string, b: string): number {
 }
 
 function extractSingleKitsuSeriesId(videos: unknown): string | undefined {
-  if (!Array.isArray(videos) || videos.length < 1 || videos.length > 2) return undefined;
+  if (!Array.isArray(videos) || videos.length < 1 || videos.length > 4) return undefined;
   let sharedKitsuId: string | undefined;
   for (const raw of videos) {
     const vid = stringValue(object(raw)?.id);
@@ -113,14 +132,25 @@ async function fetchJsonSafe(
   url: string,
   signal: AbortSignal,
 ): Promise<ObjectValue | undefined> {
+  // Always use redirect: "manual" (workerd rejects redirect: "error") and fail closed on 3xx/non-2xx.
   const response = await fetchUpstream(new URL(url), {
     method: "GET",
     headers: { accept: "application/vnd.api+json, application/json" },
-    redirect: "error",
+    redirect: "manual",
     signal,
   });
-  if (!response.ok) return undefined;
-  return object(await response.json());
+  if (!response.ok || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const contentType = response.headers.get("content-type");
+  if (contentType && !jsonContentTypePattern.test(contentType)) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const text = await response.text();
+  if (!text || text.length > 512 * 1024) return undefined;
+  return object(JSON.parse(text));
 }
 
 function parseKitsuAnime(anime: ObjectValue | undefined, included: unknown[]): KitsuSummary | undefined {
@@ -143,13 +173,65 @@ function parseKitsuAnime(anime: ObjectValue | undefined, included: unknown[]): K
   }
   return {
     id,
-    subtype: stringValue(attrs.subtype),
+    subtype: stringValue(attrs.subtype)?.toLowerCase(),
     episodeCount: positiveInt(attrs.episodeCount),
-    startDate: stringValue(attrs.startDate),
+    startDate: datePrefix(attrs.startDate),
     thetvdbIds,
     malId,
     anilistId,
   };
+}
+
+function findMappedAnimeFromPayload(payload: ObjectValue | undefined): KitsuSummary | undefined {
+  const node = Array.isArray(payload?.included)
+    ? payload.included.map((x) => object(x)).find((x) => x?.type === "anime")
+    : undefined;
+  return parseKitsuAnime(node, []);
+}
+
+async function lookupKitsuByTvdb(
+  fetchUpstream: UpstreamFetch,
+  tvdbId: string,
+  seasonNumber: number,
+  signal: AbortSignal,
+): Promise<KitsuSummary | undefined> {
+  const seasonPayload = await fetchJsonSafe(
+    fetchUpstream,
+    `${kitsuApiBase}/mappings?filter[externalSite]=thetvdb&filter[externalId]=${encodeURIComponent(`${tvdbId}/${seasonNumber}`)}&include=item`,
+    signal,
+  ).catch(() => undefined);
+  const seasonHit = findMappedAnimeFromPayload(seasonPayload);
+  if (seasonHit || seasonNumber !== 1) return seasonHit;
+
+  const seriesPayload = await fetchJsonSafe(
+    fetchUpstream,
+    `${kitsuApiBase}/mappings?filter[externalSite]=${encodeURIComponent("thetvdb/series")}&filter[externalId]=${encodeURIComponent(tvdbId)}&include=item`,
+    signal,
+  ).catch(() => undefined);
+  return findMappedAnimeFromPayload(seriesPayload);
+}
+
+function parseKitsuSequels(payload: ObjectValue | undefined): KitsuSummary[] {
+  const rels = Array.isArray(payload?.data) ? payload.data.map((x) => object(x)).filter((x): x is ObjectValue => Boolean(x)) : [];
+  const included = Array.isArray(payload?.included) ? payload.included.map((x) => object(x)).filter((x): x is ObjectValue => Boolean(x)) : [];
+  const animeById = new Map<string, ObjectValue>();
+  for (const inc of included) {
+    const incId = numericIdString(inc.id);
+    if (inc.type === "anime" && incId) animeById.set(incId, inc);
+  }
+  const sequels: KitsuSummary[] = [];
+  for (const rel of rels) {
+    const attrs = object(rel.attributes);
+    const role = stringValue(attrs?.role)?.toLowerCase();
+    if (role !== "sequel") continue;
+    const dest = object(object(rel.relationships)?.destination);
+    const destData = object(dest?.data);
+    const destId = numericIdString(destData?.id);
+    if (destData?.type !== "anime" || !destId) continue;
+    const parsed = parseKitsuAnime(animeById.get(destId), []);
+    if (parsed) sequels.push(parsed);
+  }
+  return sequels;
 }
 
 async function fetchTmdbTvSummary(
@@ -208,84 +290,58 @@ async function fetchVerifiedSequelSeasons<TProvider>(
   baseName: string,
   primaryKitsuId: string,
   tvdbId: string | undefined,
+  kitsuSequels: KitsuSummary[],
   seasons: TmdbTvSummary["seasons"],
+  seenVideoIds: Set<string>,
   signal: AbortSignal,
 ): Promise<ObjectValue[]> {
-  if (!seasons.length || signal.aborted) return [];
+  const boundedSeasons = seasons.slice(0, 6);
+  if (!boundedSeasons.length || signal.aborted) return [];
+
+  const seenKitsuIds = new Set<string>([primaryKitsuId]);
   let searchMetas: ObjectValue[] | undefined;
-  const recoveredVideos: ObjectValue[] = [];
 
-  for (const season of seasons) {
-    if (signal.aborted) break;
-    let sequelKitsuId: string | undefined;
+  async function resolveSeasonVideos(season: TmdbTvSummary["seasons"][number]): Promise<ObjectValue[]> {
+    if (signal.aborted) return [];
+    let resolvedSequelId: string | undefined;
 
-    const mappingPromise = tvdbId
-      ? fetchJsonSafe(
-          deps.fetchUpstream,
-          `https://kitsu.io/api/edge/mappings?filter[externalSite]=thetvdb&filter[externalId]=${encodeURIComponent(`${tvdbId}/${season.seasonNumber}`)}&include=item`,
-          signal,
-        ).catch(() => undefined)
-      : Promise.resolve(undefined);
+    // 1. Check Kitsu sequel graph edge matched by TV subtype + exact TMDB season air date.
+    const graphSequel = kitsuSequels.find((seq) =>
+      !seenKitsuIds.has(seq.id) &&
+      (seq.subtype === "tv" || seq.subtype === "ona") &&
+      Boolean(seq.startDate) &&
+      daysBetweenDates(seq.startDate!, season.airDate) <= 1,
+    );
+    if (graphSequel) {
+      // Confirm sequel does not own a conflicting TVDB ID when checking its mappings.
+      const detail = await fetchJsonSafe(
+        deps.fetchUpstream,
+        `${kitsuApiBase}/anime/${encodeURIComponent(graphSequel.id)}?include=mappings`,
+        signal,
+      ).catch(() => undefined);
+      const parsedDetail = parseKitsuAnime(
+        object(detail?.data),
+        Array.isArray(detail?.included) ? detail.included : [],
+      );
+      const conflictsTvdb = Boolean(
+        tvdbId &&
+        parsedDetail?.thetvdbIds.some((ext) => !ext.startsWith(`${tvdbId}/`) && ext !== tvdbId),
+      );
+      if (!conflictsTvdb) resolvedSequelId = graphSequel.id;
+    }
 
-    const searchPromise = searchMetas
-      ? Promise.resolve(searchMetas)
-      : deps.readUpstream(
-          deps.fetchUpstream,
-          deps.resourceUrl(deps.animeProvider, "catalog", "anime", "anisync_search", `search=${encodeURIComponent(baseName)}`),
-          "catalog",
-          true,
-          signal,
-        ).then((payload) =>
-          Array.isArray(payload?.metas)
-            ? payload.metas.map((x) => object(x)).filter((x): x is ObjectValue => Boolean(x))
-            : [],
-        ).catch(() => [] as ObjectValue[]);
-
-    const [mapping, loadedSearch] = await Promise.all([mappingPromise, searchPromise]);
-    searchMetas ??= loadedSearch;
-    const includedAnime = Array.isArray(mapping?.included)
-      ? mapping.included.map((x) => object(x)).find((x) => x?.type === "anime")
-      : undefined;
-    const mappedId = numericIdString(includedAnime?.id);
-    if (mappedId && mappedId !== primaryKitsuId) sequelKitsuId = mappedId;
-
-    if (!sequelKitsuId) {
-      const candidates = searchMetas.filter((entry) => {
-        const entryId = stringValue(entry.id);
-        const entryName = stringValue(entry.name);
-        if (!entryId || !entryId.startsWith("kitsu:") || entryId === `kitsu:${primaryKitsuId}` || !entryName) return false;
-        const yearMatch = yearPrefix(entry.releaseInfo) === season.airDate.slice(0, 4);
-        return matchesSeasonTitle(entryName, baseName, season.seasonNumber) || yearMatch;
-      });
-      for (const candidate of candidates) {
-        if (signal.aborted) break;
-        const candidateId = stringValue(candidate.id);
-        if (!candidateId) continue;
-        const seqPayload = await deps.readUpstream(
-          deps.fetchUpstream,
-          deps.resourceUrl(deps.animeProvider, "meta", "series", candidateId),
-          "meta",
-          false,
-          signal,
-        ).catch(() => undefined);
-        const seqMeta = object(seqPayload?.meta);
-        if (!seqMeta || !matchesRequestedId(seqMeta, candidateId) || !Array.isArray(seqMeta.videos) || !seqMeta.videos.length) continue;
-        const firstEpDate = datePrefix(object(seqMeta.videos[0])?.released ?? object(seqMeta.videos[0])?.firstAired);
-        if (!firstEpDate) continue;
-        const explicitTitle = matchesSeasonTitle(stringValue(seqMeta.name) ?? stringValue(candidate.name) ?? "", baseName, season.seasonNumber);
-        const exactDay = firstEpDate === season.airDate;
-        const closeDayWithSeasonTitle = explicitTitle && daysBetweenDates(firstEpDate, season.airDate) <= 1;
-        if (!exactDay && !closeDayWithSeasonTitle) continue;
-        for (const rawVideo of seqMeta.videos) {
-          const video = object(rawVideo);
-          if (!video) continue;
-          recoveredVideos.push({ ...video, season: season.seasonNumber });
-        }
-        sequelKitsuId = candidateId.slice(6);
-        break;
+    // 2. Check explicit Kitsu TVDB season mapping (thetvdb:{tvdbId}/{seasonNumber}).
+    if (!resolvedSequelId && tvdbId) {
+      const mapped = await lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, season.seasonNumber, signal).catch(() => undefined);
+      if (mapped && !seenKitsuIds.has(mapped.id) && (mapped.subtype === "tv" || mapped.subtype === "ona")) {
+        resolvedSequelId = mapped.id;
       }
-    } else {
-      const seqId = `kitsu:${sequelKitsuId}`;
+    }
+
+    if (resolvedSequelId) {
+      if (seenKitsuIds.has(resolvedSequelId)) return [];
+      seenKitsuIds.add(resolvedSequelId);
+      const seqId = `kitsu:${resolvedSequelId}`;
       const seqPayload = await deps.readUpstream(
         deps.fetchUpstream,
         deps.resourceUrl(deps.animeProvider, "meta", "series", seqId),
@@ -294,22 +350,101 @@ async function fetchVerifiedSequelSeasons<TProvider>(
         signal,
       ).catch(() => undefined);
       const seqMeta = object(seqPayload?.meta);
-      if (seqMeta && matchesRequestedId(seqMeta, seqId) && Array.isArray(seqMeta.videos)) {
-        for (const rawVideo of seqMeta.videos) {
-          const video = object(rawVideo);
-          if (!video) continue;
-          recoveredVideos.push({ ...video, season: season.seasonNumber });
-        }
+      if (!seqMeta || seqMeta.type === "movie" || !matchesRequestedId(seqMeta, seqId) || !Array.isArray(seqMeta.videos)) {
+        return [];
       }
+      const firstEpDate = datePrefix(object(seqMeta.videos[0])?.released ?? object(seqMeta.videos[0])?.firstAired);
+      if (firstEpDate && daysBetweenDates(firstEpDate, season.airDate) > 1) return [];
+      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds);
     }
-    void sequelKitsuId;
+
+    // 3. Fallback search ONLY requiring non-movie + title correspondence + exact premiere date + >= 2 eps (when season has >= 2).
+    if (!searchMetas) {
+      const searchPayload = await deps.readUpstream(
+        deps.fetchUpstream,
+        deps.resourceUrl(deps.animeProvider, "catalog", "anime", "anisync_search", `search=${encodeURIComponent(baseName)}`),
+        "catalog",
+        true,
+        signal,
+      ).catch(() => undefined);
+      searchMetas = Array.isArray(searchPayload?.metas)
+        ? searchPayload.metas.map((x) => object(x)).filter((x): x is ObjectValue => Boolean(x))
+        : [];
+    }
+
+    const minExpectedEps = season.episodeCount >= 2 ? Math.min(season.episodeCount, 2) : 1;
+    const candidates = searchMetas
+      .filter((entry) => {
+        const entryId = stringValue(entry.id);
+        const entryName = stringValue(entry.name);
+        if (!entryId || !entryId.startsWith("kitsu:") || !entryName || entry.type === "movie") return false;
+        const kid = entryId.slice(6);
+        if (seenKitsuIds.has(kid)) return false;
+        return matchesSeasonTitle(entryName, baseName, season.seasonNumber) ||
+          (hasBaseTitleOverlap(entryName, baseName) && yearPrefix(entry.releaseInfo) === season.airDate.slice(0, 4));
+      })
+      .sort((a, b) => {
+        const aExplicit = matchesSeasonTitle(stringValue(a.name) ?? "", baseName, season.seasonNumber) ? 0 : 1;
+        const bExplicit = matchesSeasonTitle(stringValue(b.name) ?? "", baseName, season.seasonNumber) ? 0 : 1;
+        return aExplicit - bExplicit;
+      })
+      .slice(0, 4);
+
+    for (const candidate of candidates) {
+      if (signal.aborted) break;
+      const candidateId = stringValue(candidate.id);
+      if (!candidateId) continue;
+      const kid = candidateId.slice(6);
+      if (seenKitsuIds.has(kid)) continue;
+      const seqPayload = await deps.readUpstream(
+        deps.fetchUpstream,
+        deps.resourceUrl(deps.animeProvider, "meta", "series", candidateId),
+        "meta",
+        false,
+        signal,
+      ).catch(() => undefined);
+      const seqMeta = object(seqPayload?.meta);
+      if (!seqMeta || seqMeta.type === "movie" || !matchesRequestedId(seqMeta, candidateId) ||
+          !Array.isArray(seqMeta.videos) || seqMeta.videos.length < minExpectedEps) {
+        continue;
+      }
+      const seqName = stringValue(seqMeta.name) ?? stringValue(candidate.name) ?? "";
+      if (!hasBaseTitleOverlap(seqName, baseName)) continue;
+      const firstEpDate = datePrefix(object(seqMeta.videos[0])?.released ?? object(seqMeta.videos[0])?.firstAired);
+      if (!firstEpDate) continue;
+      const explicitTitle = matchesSeasonTitle(seqName, baseName, season.seasonNumber);
+      const exactDay = firstEpDate === season.airDate;
+      const closeDayWithSeasonTitle = explicitTitle && daysBetweenDates(firstEpDate, season.airDate) <= 1;
+      if (!exactDay && !closeDayWithSeasonTitle) continue;
+      seenKitsuIds.add(kid);
+      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds);
+    }
+    return [];
   }
-  return recoveredVideos;
+
+  const perSeason = await Promise.all(boundedSeasons.map(resolveSeasonVideos));
+  return perSeason.flat();
+}
+
+function collectSeasonVideos(
+  rawVideos: unknown[],
+  seasonNumber: number,
+  seenVideoIds: Set<string>,
+): ObjectValue[] {
+  const out: ObjectValue[] = [];
+  for (const rawVideo of rawVideos) {
+    const video = object(rawVideo);
+    const vid = stringValue(video?.id);
+    if (!video || !vid || seenVideoIds.has(vid)) continue;
+    seenVideoIds.add(vid);
+    out.push({ ...video, season: seasonNumber });
+  }
+  return out;
 }
 
 /**
  * Heals non-Kitsu anime series payloads (`tt*`, `tvdb:*`, `tmdb:*`) when upstream AIOMetadata
- * collides on a 1-episode Kitsu OVA/Special instead of the multi-episode TV series.
+ * collides on a small Kitsu OVA/Special/Movie instead of the verified multi-episode TV series.
  */
 export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   candidate: ObjectValue,
@@ -335,23 +470,19 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
     : Promise.resolve(undefined);
   const wrongKitsuPromise = fetchJsonSafe(
     deps.fetchUpstream,
-    `https://kitsu.io/api/edge/anime/${encodeURIComponent(wrongKitsuId)}?include=mappings`,
+    `${kitsuApiBase}/anime/${encodeURIComponent(wrongKitsuId)}?include=mappings`,
     signal,
   ).catch(() => undefined);
-
   const tvdbMappingPromise = tvdbId
-    ? fetchJsonSafe(
-        deps.fetchUpstream,
-        `https://kitsu.io/api/edge/mappings?filter[externalSite]=thetvdb&filter[externalId]=${encodeURIComponent(`${tvdbId}/1`)}&include=item`,
-        signal,
-      ).catch(() => undefined)
+    ? lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined)
     : Promise.resolve(undefined);
 
-  const [tmdbTv, wrongPayload, preTvdbMapping] = await Promise.all([tmdbPromise, wrongKitsuPromise, tvdbMappingPromise]);
+  const [tmdbTv, wrongPayload, prePrimaryKitsu] = await Promise.all([tmdbPromise, wrongKitsuPromise, tvdbMappingPromise]);
   if (tmdbTv) {
     tmdbId ??= String(tmdbTv.id);
     tvdbId ??= tmdbTv.tvdbId;
   }
+  const effectiveImdbId = imdbId ?? tmdbTv?.imdbId;
   if (!tvdbId || signal.aborted) return undefined;
 
   const wrongKitsu = parseKitsuAnime(
@@ -360,20 +491,16 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   );
   if (!wrongKitsu) return undefined;
 
-  const isSmallSpecial = wrongKitsu.subtype === "special" || wrongKitsu.subtype === "OVA" || (wrongKitsu.episodeCount ?? 99) <= 2;
+  const wrongSubtype = wrongKitsu.subtype;
+  const isSmallWrongEntity = wrongSubtype === "special" || wrongSubtype === "ova" ||
+    wrongSubtype === "movie" || (wrongKitsu.episodeCount !== undefined && wrongKitsu.episodeCount <= 4);
   const wrongMapsToTvdbSeries = wrongKitsu.thetvdbIds.some((ext) => ext === tvdbId || ext === `${tvdbId}/1`);
-  if (!isSmallSpecial || wrongMapsToTvdbSeries) return undefined;
+  if (!isSmallWrongEntity || wrongMapsToTvdbSeries) return undefined;
 
-  const tvdbMappingPayload = preTvdbMapping ?? await fetchJsonSafe(
-    deps.fetchUpstream,
-    `https://kitsu.io/api/edge/mappings?filter[externalSite]=thetvdb&filter[externalId]=${encodeURIComponent(`${tvdbId}/1`)}&include=item`,
-    signal,
-  ).catch(() => undefined);
-  const mappedAnimeNode = Array.isArray(tvdbMappingPayload?.included)
-    ? tvdbMappingPayload.included.map((x) => object(x)).find((x) => x?.type === "anime")
-    : undefined;
-  const primaryKitsu = parseKitsuAnime(mappedAnimeNode, []);
-  if (!primaryKitsu || primaryKitsu.id === wrongKitsuId || primaryKitsu.subtype !== "TV" || (primaryKitsu.episodeCount ?? 0) < 6) {
+  const primaryKitsu = prePrimaryKitsu ?? await lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined);
+  // Allow episodeCount === undefined (null on Kitsu for ongoing TV series); require s1Meta.videos >= 6 below.
+  if (!primaryKitsu || primaryKitsu.id === wrongKitsuId || primaryKitsu.subtype !== "tv" ||
+      (primaryKitsu.episodeCount !== undefined && primaryKitsu.episodeCount < 6)) {
     return undefined;
   }
 
@@ -382,12 +509,7 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   if (tmdbStartYear && primaryStartYear && tmdbStartYear !== primaryStartYear) return undefined;
 
   const s1Id = `kitsu:${primaryKitsu.id}`;
-  const sequelBaseName = tmdbTv?.name ?? stringValue(candidate.name);
-  const sequelPromise = tmdbTv?.seasons.length && sequelBaseName
-    ? fetchVerifiedSequelSeasons(deps, sequelBaseName, primaryKitsu.id, tvdbId, tmdbTv.seasons, signal).catch(() => [] as ObjectValue[])
-    : Promise.resolve([] as ObjectValue[]);
-
-  const [s1Payload, primaryDetailPayload, preSequelVideos] = await Promise.all([
+  const [s1Payload, primaryDetailPayload, sequelRelPayload] = await Promise.all([
     deps.readUpstream(
       deps.fetchUpstream,
       deps.resourceUrl(deps.animeProvider, "meta", "series", s1Id),
@@ -397,10 +519,14 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
     ).catch(() => undefined),
     fetchJsonSafe(
       deps.fetchUpstream,
-      `https://kitsu.io/api/edge/anime/${encodeURIComponent(primaryKitsu.id)}?include=mappings`,
+      `${kitsuApiBase}/anime/${encodeURIComponent(primaryKitsu.id)}?include=mappings`,
       signal,
     ).catch(() => undefined),
-    sequelPromise,
+    fetchJsonSafe(
+      deps.fetchUpstream,
+      `${kitsuApiBase}/anime/${encodeURIComponent(primaryKitsu.id)}/media-relationships?include=destination`,
+      signal,
+    ).catch(() => undefined),
   ]);
 
   const s1Meta = object(s1Payload?.meta);
@@ -412,15 +538,25 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
     object(primaryDetailPayload?.data),
     Array.isArray(primaryDetailPayload?.included) ? primaryDetailPayload.included : [],
   );
+  const kitsuSequels = parseKitsuSequels(sequelRelPayload);
   const baseName = tmdbTv?.name ?? stringValue(s1Meta.name) ?? "Series";
-  const sequelVideos = preSequelVideos.length || !tmdbTv?.seasons.length || sequelBaseName === baseName
-    ? preSequelVideos
-    : await fetchVerifiedSequelSeasons(deps, baseName, primaryKitsu.id, tvdbId, tmdbTv.seasons, signal).catch(() => []);
 
-  const s1Videos = s1Meta.videos
-    .map((raw) => object(raw))
-    .filter((v): v is ObjectValue => Boolean(v))
-    .map((v) => ({ ...v, season: 1 }));
+  const seenVideoIds = new Set<string>();
+  const s1Videos: ObjectValue[] = [];
+  for (const raw of s1Meta.videos) {
+    const v = object(raw);
+    const vid = stringValue(v?.id);
+    if (!v || !vid || seenVideoIds.has(vid)) continue;
+    seenVideoIds.add(vid);
+    s1Videos.push({ ...v, season: v.season === 0 ? 0 : 1 });
+  }
+
+  const sequelVideos = tmdbTv?.seasons.length
+    ? await fetchVerifiedSequelSeasons(
+        deps, baseName, primaryKitsu.id, tvdbId, kitsuSequels, tmdbTv.seasons, seenVideoIds, signal,
+      ).catch(() => [] as ObjectValue[])
+    : [];
+
   const mergedVideos = [...s1Videos, ...sequelVideos];
 
   const recovered: ObjectValue = { ...candidate };
@@ -452,12 +588,12 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   if (!stringValue(recovered.logo) && stringValue(s1Meta.logo)) recovered.logo = s1Meta.logo;
   if (!stringValue(recovered.background) && stringValue(s1Meta.background)) recovered.background = s1Meta.background;
   if (Array.isArray(s1Meta.links)) recovered.links = s1Meta.links;
-  if (imdbId) recovered.imdb_id = imdbId;
+  if (effectiveImdbId) recovered.imdb_id = effectiveImdbId;
   if (tmdbId) recovered.tmdbId = positiveInt(tmdbId) ?? tmdbId;
   if (tvdbId) recovered.tvdbId = positiveInt(tvdbId) ?? tvdbId;
   if (primaryFull?.malId) recovered.malId = primaryFull.malId;
   recovered.ids = {
-    ...(imdbId ? { imdb: imdbId } : {}),
+    ...(effectiveImdbId ? { imdb: effectiveImdbId } : {}),
     ...(tmdbId ? { tmdb: positiveInt(tmdbId) ?? tmdbId } : {}),
     ...(tvdbId ? { tvdb: positiveInt(tvdbId) ?? tvdbId } : {}),
     kitsu: Number(primaryKitsu.id),

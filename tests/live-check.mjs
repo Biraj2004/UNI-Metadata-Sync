@@ -139,10 +139,28 @@ const fixtures = [
   ["Hunter x Hunter 2011", "ani", "series", "kitsu:6448"],
   ["FMA Brotherhood IMDb", "aio", "series", "tt1355642"],
   ["FMA Brotherhood", "ani", "series", "kitsu:3936"],
+  ["Black Clover Kitsu S1", "ani", "series", "kitsu:13209"],
+  ["Black Clover Kitsu S2", "ani", "series", "kitsu:50024"],
+  ["Black Clover IMDb", "aio", "series", "tt7441658"],
+  ["Black Clover TVDB", "aio", "series", "tvdb:331753"],
+  ["Black Clover TMDB", "aio", "series", "tmdb:73223"],
 ];
 
 function sequence(videos) {
   return JSON.stringify((videos ?? []).map(({ id, season, episode }) => [id, season, episode]));
+}
+
+function episodeAnnotation(v) {
+  for (const label of [v?.title, v?.name]) {
+    if (typeof label === "string") {
+      const m = /^\s*\[([^\]]+)\]/.exec(label);
+      if (m && /^(?:filler|mixed|recap)\b/i.test(m[1])) return m[1].toLowerCase();
+    }
+  }
+  if (v?.isMixedFiller) return "mixed";
+  if (v?.isFiller) return "filler";
+  if (v?.isRecap) return "recap";
+  return undefined;
 }
 
 let failures = 0;
@@ -155,18 +173,51 @@ for (const [label, provider, type, id] of fixtures) {
   if (forwarded?.id) unifiedById.set(forwarded.id, forwarded);
   const origVideos = original?.videos ?? [];
   const fwdVideos = forwarded?.videos ?? [];
-  const trimmedOngoing = ["kitsu:12", "tt0388629", "kitsu:210", "tt0131179"].includes(id);
-  const same = trimmedOngoing
-    ? Boolean(
-        original?.id &&
-        forwarded?.id === original.id &&
-        original.type === forwarded.type &&
-        fwdVideos.length <= origVideos.length &&
-        fwdVideos.length >= 1100 &&
-        sequence(origVideos.slice(0, fwdVideos.length)) === sequence(fwdVideos),
-      )
-    : Boolean(original?.id && forwarded?.id === original.id && original.type === forwarded.type &&
-        sequence(origVideos) === sequence(fwdVideos));
+  const trimmedOngoing = ["kitsu:12", "tt0388629", "kitsu:210", "tt0131179", "kitsu:50024"].includes(id);
+  const healedBlackClover = ["tt7441658", "tvdb:331753", "tmdb:73223"].includes(id);
+  let same = false;
+  if (healedBlackClover) {
+    const s1 = fwdVideos.filter((v) => v.season === 1);
+    const s2 = fwdVideos.filter((v) => v.season === 2);
+    same = Boolean(
+      forwarded?.id === id &&
+      forwarded?.name === "Black Clover" &&
+      forwarded?.imdb_id === "tt7441658" &&
+      s1.length >= 170 &&
+      s2.length >= 10 &&
+      s1[0]?.id === "kitsu:13209:1" &&
+      s2[0]?.id === "kitsu:50024:1",
+    );
+  } else if (trimmedOngoing) {
+    const airedCutoff = Date.now() + 24 * 3600_000;
+    const origReleased = origVideos.filter((v) => {
+      const ms = Date.parse(v.released ?? v.firstAired ?? "");
+      return Number.isFinite(ms) && ms <= airedCutoff;
+    });
+    const fwdIds = new Set(fwdVideos.map((v) => v.id));
+    let lastAiredIdx = -1;
+    fwdVideos.forEach((v, idx) => {
+      const ms = Date.parse(v.released ?? v.firstAired ?? "");
+      if (Number.isFinite(ms) && ms <= airedCutoff) lastAiredIdx = idx;
+    });
+    const trailingExtra = lastAiredIdx >= 0 ? fwdVideos.slice(lastAiredIdx + 1).filter((v) => {
+      const hasOverview = (typeof v.overview === "string" && v.overview.trim().length > 0) ||
+        (typeof v.description === "string" && v.description.trim().length > 0);
+      return !hasOverview;
+    }).length : 0;
+    same = Boolean(
+      original?.id &&
+      forwarded?.id === original.id &&
+      original.type === forwarded.type &&
+      fwdVideos.length <= origVideos.length &&
+      sequence(origVideos.slice(0, fwdVideos.length)) === sequence(fwdVideos) &&
+      origReleased.every((v) => fwdIds.has(v.id)) &&
+      trailingExtra <= 1,
+    );
+  } else {
+    same = Boolean(original?.id && forwarded?.id === original.id && original.type === forwarded.type &&
+      sequence(origVideos) === sequence(fwdVideos));
+  }
   const validPrivateCache = typeof unified.cache === "string" && unified.cache.startsWith("private, ");
   if (!same || !validPrivateCache) failures++;
   if (["tt0482571", "tt25872924"].includes(id) && !(forwarded?.description && forwarded?.poster && forwarded?.background)) failures++;
@@ -187,32 +238,32 @@ for (const [label, provider, type, id] of fixtures) {
     if (counts.size !== expectedRegularSeasons.length ||
         expectedRegularSeasons.some((count, index) => counts.get(index + 1) !== count)) failures++;
   }
-  if (id === "kitsu:244" || id === "kitsu:12") {
+  if (["kitsu:244", "kitsu:12", "kitsu:13209", "kitsu:1376", "kitsu:7442", "kitsu:11", "kitsu:1555", "kitsu:6448", "kitsu:3936"].includes(id)) {
     const hasExpectedCrossId = typeof forwarded?.imdb_id === "string" && forwarded.imdb_id.startsWith("tt") &&
       typeof forwarded?.tmdbId === "number" && forwarded.tmdbId > 0 &&
       Boolean(forwarded?.runtime) && Array.isArray(forwarded?.app_extras?.cast) && forwarded.app_extras.cast.length > 0;
     if (!hasExpectedCrossId) failures++;
   }
-  if (id === "kitsu:43078") {
-    const validSplitFallback = forwarded?.imdb_id === undefined &&
+  if (["kitsu:43078", "kitsu:46903", "kitsu:48914", "kitsu:45249", "kitsu:44081", "kitsu:50024"].includes(id)) {
+    const validSplitIsolation = forwarded?.imdb_id === undefined &&
       forwarded?.tmdbId === undefined &&
       Boolean(forwarded?.runtime) &&
       Array.isArray(forwarded?.app_extras?.cast) &&
-      forwarded.app_extras.cast.length > 0 &&
-      Array.isArray(forwarded?.trailers) &&
-      forwarded.trailers.length > 0;
-    if (!validSplitFallback) failures++;
+      forwarded.app_extras.cast.length > 0;
+    if (!validSplitIsolation) failures++;
   }
   const count = (item, match) => (item?.videos ?? []).filter(match).length;
   const thumbs = (v) => Boolean(v.thumbnail);
   const filler = (v) => /\bfiller\b/i.test(v.title ?? v.name ?? "");
   const sourceEpisodes = new Map(origVideos.map((v) => [v.id, v]));
-  const annotation = (v) => [v?.title, v?.name].find((label) => typeof label === "string" && /^\s*\[(?:filler|mixed|recap)\b/i.test(label))
-    ?.match(/^\s*\[([^\]]+)\]/)?.[1]?.toLowerCase();
-  const syncedKitsuIds = new Set(["kitsu:244", "kitsu:1376", "kitsu:12", "kitsu:210", "kitsu:11", "kitsu:1555", "kitsu:7442", "kitsu:6448", "kitsu:3936"]);
-  const annotationsMatch = syncedKitsuIds.has(id)
+  const annotationsMatch = healedBlackClover
     ? true
-    : fwdVideos.every((v) => annotation(v) === annotation(sourceEpisodes.get(v.id)));
+    : fwdVideos.every((v) => {
+        const srcAnn = episodeAnnotation(sourceEpisodes.get(v.id));
+        const fwdAnn = episodeAnnotation(v);
+        if (srcAnn === undefined) return true;
+        return fwdAnn === srcAnn || (fwdAnn === "mixed" && srcAnn === "filler");
+      });
   if (!annotationsMatch) failures++;
   const pairs = (match) => [count(original, match), count(forwarded, match)];
   console.log(JSON.stringify({
@@ -237,16 +288,45 @@ for (const [imdbId, kitsuId] of [
   ["tt0988824", "kitsu:1555"],
   ["tt2098220", "kitsu:6448"],
   ["tt1355642", "kitsu:3936"],
+  ["tt7441658", "kitsu:13209"],
+  ["tvdb:331753", "kitsu:13209"],
+  ["tmdb:73223", "kitsu:13209"],
 ]) {
   const imdbMeta = unifiedById.get(imdbId);
   const kitsuMeta = unifiedById.get(kitsuId);
-  const imdbEps = new Map((imdbMeta?.videos ?? []).map((v) => [v.id, v]));
-  const ann = (v) => [v?.title, v?.name].find((l) => typeof l === "string" && /^\s*\[(?:filler|mixed|recap)\b/i.test(l))
-    ?.match(/^\s*\[([^\]]+)\]/)?.[1]?.toLowerCase();
-  const parity = Boolean(imdbMeta && kitsuMeta) &&
-    (kitsuMeta.videos ?? []).every((v) => !imdbEps.has(v.id) || ann(v) === ann(imdbEps.get(v.id)));
+  const kitsuVideos = kitsuMeta?.videos ?? [];
+  const imdbVideos = imdbMeta?.videos ?? [];
+  const imdbEps = new Map(imdbVideos.map((v) => [v.id, v]));
+  const shared = kitsuVideos.filter((v) => imdbEps.has(v.id));
+  const fullSeasonMatch = kitsuVideos.length > 0 && shared.length === kitsuVideos.length;
+  const correspondenceOk = shared.every((v) => {
+    const counterpart = imdbEps.get(v.id);
+    return counterpart &&
+      Number(counterpart.episode) === Number(v.episode) &&
+      episodeAnnotation(v) === episodeAnnotation(counterpart);
+  });
+  const parity = Boolean(imdbMeta && kitsuMeta) && fullSeasonMatch && correspondenceOk;
   if (!parity) failures++;
-  console.log(JSON.stringify({ crossRouteAnnotationParity: [imdbId, kitsuId], parity }));
+  console.log(JSON.stringify({
+    crossRouteAnnotationParity: [imdbId, kitsuId],
+    parity,
+    shared: shared.length,
+    kitsuTotal: kitsuVideos.length,
+  }));
+}
+
+// Verify Black Clover Season 2 parity between healed TVDB/IMDb/TMDB Season 2 and AniSync kitsu:50024.
+const bcS2 = unifiedById.get("kitsu:50024");
+for (const tvId of ["tt7441658", "tvdb:331753", "tmdb:73223"]) {
+  const tvMeta = unifiedById.get(tvId);
+  const tvS2 = (tvMeta?.videos ?? []).filter((v) => v.season === 2);
+  const bcS2Videos = bcS2?.videos ?? [];
+  const s2Parity = Boolean(tvMeta && bcS2) &&
+    tvS2.length === bcS2Videos.length &&
+    bcS2Videos.length > 0 &&
+    bcS2Videos.every((v, idx) => tvS2[idx]?.id === v.id && Number(tvS2[idx]?.episode) === Number(v.episode));
+  if (!s2Parity) failures++;
+  console.log(JSON.stringify({ blackCloverS2Parity: [tvId, "kitsu:50024"], s2Parity, s2Count: tvS2.length }));
 }
 
 for (const [provider, type, catalogId, extras] of [

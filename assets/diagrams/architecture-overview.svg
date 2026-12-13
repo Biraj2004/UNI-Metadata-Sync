@@ -52,7 +52,7 @@
   <rect x="48" y="242" width="864" height="260" rx="14" fill="#ffffff" stroke="#17373a" stroke-width="2"/>
   <rect x="48" y="242" width="864" height="38" rx="14" fill="#17373a"/>
   <rect x="48" y="266" width="864" height="14" fill="#17373a"/>
-  <text x="68" y="266" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">UnifiedMeta Cloudflare Worker Gateway (151.24 kB / 37.21 kB gzip)</text>
+  <text x="68" y="266" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">UnifiedMeta Cloudflare Worker Gateway (156.72 kB / 38.45 kB gzip)</text>
   <text x="892" y="266" text-anchor="end" font-family="ui-monospace, Consolas, monospace" font-size="12" fill="#b7ded3">/u2.&lt;sealed&gt;/* · /api/*</text>
 
   <!-- Module Cards Inside Worker -->

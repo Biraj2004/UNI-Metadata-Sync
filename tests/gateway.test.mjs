@@ -2682,19 +2682,19 @@ test("hijacked 1-episode OVA anime series recovers verified Season 1 and Season 
         },
       });
     }
-    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/anime/12625") {
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/12625") {
       return Response.json({
         data: { id: "12625", attributes: { subtype: "special", episodeCount: 1, startDate: "2016-11-27" } },
         included: [{ type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "33950" } }],
       });
     }
-    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/anime/77777") {
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/77777") {
       return Response.json({
         data: { id: "77777", attributes: { subtype: "OVA", episodeCount: 1, startDate: "2020-01-01" } },
         included: [{ type: "mappings", attributes: { externalSite: "thetvdb", externalId: "888888/1" } }],
       });
     }
-    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/mappings") {
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/mappings") {
       const extId = u.searchParams.get("filter[externalId]");
       if (extId === "331753/1") {
         return Response.json({
@@ -2704,7 +2704,7 @@ test("hijacked 1-episode OVA anime series recovers verified Season 1 and Season 
       }
       return Response.json({ data: [], included: [] });
     }
-    if (u.hostname === "kitsu.io" && u.pathname === "/api/edge/anime/13209") {
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/13209") {
       return Response.json({
         data: { id: "13209", attributes: { subtype: "TV", episodeCount: 170, startDate: "2017-10-03" } },
         included: [
@@ -2807,4 +2807,285 @@ test("hijacked 1-episode OVA anime series recovers verified Season 1 and Season 
   const legitBody = await legitRes.json();
   assert.equal(legitBody.meta.name, "Legit Short OVA");
   assert.equal(legitBody.meta.videos.length, 1);
+});
+
+test("anime recovery uses manual redirects on kitsu.app, supports ongoing null episodeCount, and verifies sequel graph edges without duplicate video IDs", async () => {
+  const testEnv = { ...env, TMDB_API_KEY: "fixture-tmdb" };
+  let sawUnsupportedRedirectError = false;
+
+  const gateway = createGateway(async (url, init) => {
+    if (init?.redirect === "error") {
+      sawUnsupportedRedirectError = true;
+      throw new TypeError("redirect error is unsupported in workerd");
+    }
+    const u = new URL(String(url));
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/series/tt5555555.json")) {
+      return Response.json({
+        meta: {
+          id: "tt5555555",
+          type: "series",
+          name: "Crimson Knight OVA Pack",
+          releaseInfo: "2020",
+          imdb_id: "tt5555555",
+          _tvdbId: "555555",
+          _tmdbId: "555555",
+          videos: [
+            { id: "kitsu:9001:1", title: "OVA 1", season: 1, episode: 1 },
+            { id: "kitsu:9001:2", title: "OVA 2", season: 1, episode: 2 },
+            { id: "kitsu:9001:3", title: "OVA 3", season: 1, episode: 3 },
+          ],
+        },
+      });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/9001") {
+      return Response.json({
+        data: { id: "9001", attributes: { subtype: "OVA", episodeCount: 3, startDate: "2020-01-10" } },
+        included: [],
+      });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/mappings") {
+      if (u.searchParams.get("filter[externalId]") === "555555/1") {
+        return Response.json({
+          data: [{ id: "m1", type: "mappings" }],
+          // Ongoing series on Kitsu often report episodeCount: null
+          included: [{ type: "anime", id: "9100", attributes: { subtype: "TV", episodeCount: null, startDate: "2022-04-02" } }],
+        });
+      }
+      return Response.json({ data: [], included: [] });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/9100") {
+      return Response.json({
+        data: { id: "9100", attributes: { subtype: "TV", episodeCount: null, startDate: "2022-04-02" } },
+        included: [{ type: "mappings", attributes: { externalSite: "myanimelist/anime", externalId: "91000" } }],
+      });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/9100/media-relationships") {
+      return Response.json({
+        data: [
+          { attributes: { role: "sequel" }, relationships: { destination: { data: { type: "anime", id: "9101" } } } },
+          { attributes: { role: "sequel" }, relationships: { destination: { data: { type: "anime", id: "9102" } } } },
+        ],
+        included: [
+          { type: "anime", id: "9101", attributes: { subtype: "movie", episodeCount: 1, startDate: "2023-07-01" } },
+          { type: "anime", id: "9102", attributes: { subtype: "TV", episodeCount: 12, startDate: "2024-10-05" } },
+        ],
+      });
+    }
+    if (u.hostname === "api.themoviedb.org" && u.pathname === "/3/tv/555555") {
+      return Response.json({
+        id: 555555,
+        name: "Crimson Knight",
+        overview: "Verified TV series.",
+        poster_path: "/ck-tv.jpg",
+        first_air_date: "2022-04-02",
+        status: "Returning Series",
+        in_production: true,
+        external_ids: { imdb_id: "tt5555555", tvdb_id: 555555 },
+        seasons: [
+          { season_number: 1, air_date: "2022-04-02", episode_count: 12 },
+          // Subtitle sequel (no "Season 2" text) plus overlapping TMDB Season 3 pointing to same Kitsu cour
+          { season_number: 2, air_date: "2024-10-05", episode_count: 12 },
+          { season_number: 3, air_date: "2024-10-05", episode_count: 12 },
+        ],
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A9100.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:9100",
+          type: "series",
+          name: "Crimson Knight",
+          releaseInfo: "2022-",
+          videos: [1, 2, 3, 4, 5, 6].map((ep) => ({
+            id: `kitsu:9100:${ep}`,
+            title: `Episode ${ep}`,
+            episode: ep,
+            season: 1,
+            released: "2022-04-02T00:00:00Z",
+          })),
+        },
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A9102.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:9102",
+          type: "series",
+          name: "Crimson Knight: Eclipse Arc",
+          releaseInfo: "2024",
+          videos: [
+            { id: "kitsu:9102:1", title: "Eclipse Begins", episode: 1, season: 1, released: "2024-10-05T00:00:00Z" },
+            { id: "kitsu:9102:2", title: "Eclipse Burns", episode: 2, season: 1, released: "2024-10-12T00:00:00Z" },
+          ],
+        },
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.includes("/catalog/anime/anisync_search/")) {
+      // Unrelated spin-off on the exact same air date must not be attached without title relevance.
+      return Response.json({
+        metas: [{ id: "kitsu:9998", type: "anime", name: "Totally Unrelated Comedy", releaseInfo: "2024" }],
+      });
+    }
+    return Response.json({}, { status: 404 });
+  }, () => undefined, () => Date.parse("2026-12-13T00:00:00Z"));
+
+  const res = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt5555555.json`), testEnv);
+  assert.equal(sawUnsupportedRedirectError, false);
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.name, "Crimson Knight");
+  assert.equal(meta.videos.filter((v) => v.season === 1).length, 6);
+  assert.deepEqual(
+    meta.videos.filter((v) => v.season === 2).map((v) => v.id),
+    ["kitsu:9102:1", "kitsu:9102:2"],
+  );
+  // Movie sequel (9101) rejected and overlapping season 3 cannot emit duplicate video IDs.
+  assert.equal(meta.videos.filter((v) => v.season === 3).length, 0);
+});
+
+test("release-aware caching refreshes delayed new episodes even when optional fields drop transiently and shortens empty annotation cache", async () => {
+  let clock = Date.parse("2026-12-12T12:00:00Z");
+  let seriesStep = 0;
+  let annAttempt = 0;
+
+  const gateway = createGateway(async (url) => {
+    const u = new URL(String(url));
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/series/tt6666666.json")) {
+      seriesStep += 1;
+      if (seriesStep === 1) {
+        return Response.json({
+          meta: {
+            id: "tt6666666",
+            type: "series",
+            name: "Ongoing Delay Show",
+            description: "Synopsis.",
+            poster: "https://cdn.example/p.jpg",
+            background: "https://cdn.example/b.jpg",
+            logo: "https://cdn.example/l.png",
+            runtime: "24min",
+            imdbRating: "8.1",
+            releaseInfo: "2026-",
+            status: "Continuing",
+            videos: [{ id: "kitsu:6601:1", title: "Ep 1", season: 1, episode: 1, released: "2026-12-05T00:00:00Z" }],
+          },
+        });
+      }
+      // Episode 2 publishes slightly delayed, while logo and imdbRating transiently drop.
+      return Response.json({
+        meta: {
+          id: "tt6666666",
+          type: "series",
+          name: "Ongoing Delay Show",
+          description: "Synopsis.",
+          poster: "https://cdn.example/p.jpg",
+          background: "https://cdn.example/b.jpg",
+          releaseInfo: "2026-",
+          status: "Continuing",
+          videos: [
+            { id: "kitsu:6601:1", title: "Ep 1", season: 1, episode: 1, released: "2026-12-05T00:00:00Z" },
+            { id: "kitsu:6601:2", title: "Ep 2", season: 1, episode: 2, released: "2026-12-12T12:15:00Z" },
+          ],
+        },
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A6601.json")) {
+      annAttempt += 1;
+      if (annAttempt === 1) {
+        // First call transiently returns empty annotations.
+        return Response.json({
+          meta: {
+            id: "kitsu:6601",
+            type: "series",
+            name: "Ongoing Delay Show",
+            videos: [{ id: "kitsu:6601:1", title: "Ep 1", season: 1, episode: 1 }],
+          },
+        });
+      }
+      return Response.json({
+        meta: {
+          id: "kitsu:6601",
+          type: "series",
+          name: "Ongoing Delay Show",
+          videos: [
+            { id: "kitsu:6601:1", title: "[Filler] Ep 1", season: 1, episode: 1 },
+            { id: "kitsu:6601:2", title: "Ep 2", season: 1, episode: 2 },
+          ],
+        },
+      });
+    }
+    return Response.json({}, { status: 404 });
+  }, () => undefined, () => clock);
+
+  const background = [];
+  const ctx = { waitUntil(p) { background.push(p); }, passThroughOnException() {} };
+  const r1 = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt6666666.json`), env, ctx);
+  await Promise.all(background.splice(0));
+  assert.equal(r1.status, 200);
+  const b1 = await r1.json();
+  assert.equal(b1.meta.videos.length, 1);
+
+  // Advance 5 minutes (inside 2m..10m SWR window): background refresh picks up Ep 2 and heals logo/imdbRating.
+  clock += 5 * 60_000;
+  await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt6666666.json`), env, ctx);
+  await Promise.all(background.splice(0));
+  const afterSWR = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt6666666.json`), env, ctx);
+  const b2 = await afterSWR.json();
+  assert.equal(b2.meta.videos.length, 2);
+  assert.equal(b2.meta.logo, "https://cdn.example/l.png");
+  assert.equal(b2.meta.imdbRating, "8.1");
+
+  // Advance another 11 minutes (past 10m empty annotation grace + 10m staleUntil): picks up newly published [Filler] tag.
+  clock += 11 * 60_000;
+  const afterAnnGrace = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt6666666.json`), env, ctx);
+  await Promise.all(background.splice(0));
+  assert.equal(afterAnnGrace.status, 200);
+  const b3 = await afterAnnGrace.json();
+  assert.equal(b3.meta.videos[0].title, "[Filler] Ep 1");
+});
+
+test("IMDb anime series with partial annotations still syncs missing filler badges from AniSync", async () => {
+  const gateway = createGateway(async (url) => {
+    const u = new URL(String(url));
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+    if (u.origin === "https://aio.example" && u.pathname.endsWith("/meta/series/tt3936000.json")) {
+      return Response.json({
+        meta: {
+          id: "tt3936000",
+          type: "series",
+          name: "Partial Tag Series",
+          videos: [
+            { id: "kitsu:39360:1", title: "Premiering Now", season: 1, episode: 1 },
+            { id: "kitsu:39360:27", title: "[Recap] Halfway Clip", season: 1, episode: 2 },
+          ],
+        },
+      });
+    }
+    if (u.origin === "https://ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A39360.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:39360",
+          type: "series",
+          name: "Partial Tag Series",
+          videos: [
+            { id: "kitsu:39360:1", title: "[Filler] Premiering Now", season: 1, episode: 1 },
+            { id: "kitsu:39360:27", title: "[Recap] Halfway Clip", season: 1, episode: 2 },
+          ],
+        },
+      });
+    }
+    return Response.json({}, { status: 404 });
+  });
+
+  const res = await gateway.fetch(new Request(`https://gw.test/${key}/meta/series/tt3936000.json`), env);
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.videos[0].title, "[Filler] Premiering Now");
+  assert.equal(meta.videos[1].title, "[Recap] Halfway Clip");
 });

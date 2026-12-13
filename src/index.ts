@@ -1,7 +1,6 @@
 import {
   applyKitsuAnnotations,
   decode,
-  detectEpisodeAnnotation,
   episodeReleaseMs,
   extractKitsuAnnotations,
   matchesRequestedId,
@@ -649,7 +648,7 @@ function edgeCache(): Cache | undefined {
 async function edgeCacheRequest(key: string): Promise<Request> {
   const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(key));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  return new Request(`https://cache.unifiedmeta.internal/v2/${hex}`);
+  return new Request(`https://cache.unifiedmeta.internal/v3/${gatewayVersion}/${hex}`);
 }
 
 function isEntryExpired(entry: { dayBucket: string; dayBound?: boolean; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
@@ -711,16 +710,21 @@ function matchesTomodachiRoster(meta: ObjectValue | undefined): boolean {
 
 function isDynamicMeta(meta: ObjectValue, nowMs: number): { dynamic: boolean; nextReleaseMs?: number } {
   const status = typeof meta.status === "string" ? meta.status : "";
-  const yearNum = new Date(nowMs).getUTCFullYear();
+  const nowDate = new Date(nowMs);
+  const yearNum = nowDate.getUTCFullYear();
   const relStr = String(meta.year ?? meta.releaseInfo ?? "");
-  const recentYear = relStr.includes(String(yearNum)) || relStr.includes(String(yearNum + 1));
-  let dynamic = /current|returning|continuing|airing|upcoming/i.test(status) || recentYear || /-\s*$/.test(relStr);
+  const recentYear = relStr.includes(String(yearNum)) || relStr.includes(String(yearNum + 1)) ||
+    (nowDate.getUTCMonth() === 0 && relStr.includes(String(yearNum - 1)));
+  const desc = typeof meta.description === "string" ? meta.description : "";
+  const nearCountdown = /\[Next Airing:[^\]]*\breleases in\s+\d+[hm]\b/i.test(desc);
+  let dynamic = /current|returning|continuing|airing|upcoming/i.test(status) ||
+    recentYear || /-\s*$/.test(relStr) || nearCountdown;
   let nextReleaseMs: number | undefined;
   if (Array.isArray(meta.videos)) {
     const recentWindowStart = nowMs - 30 * 24 * 3600_000;
     const recentWindowEnd = nowMs + 30 * 24 * 3600_000;
-    const firstDated = meta.videos.length >= 25 && episodeReleaseMs(object(meta.videos[0]) ?? {}) !== undefined;
-    const lastUndated = meta.videos.length >= 25 && episodeReleaseMs(object(meta.videos.at(-1)) ?? {}) === undefined;
+    const firstDated = meta.videos.length >= 2 && episodeReleaseMs(object(meta.videos[0]) ?? {}) !== undefined;
+    const lastUndated = meta.videos.length >= 2 && episodeReleaseMs(object(meta.videos.at(-1)) ?? {}) === undefined;
     if (firstDated && lastUndated) dynamic = true;
     for (const raw of meta.videos) {
       const video = object(raw);
@@ -785,14 +789,15 @@ export function createGateway(
       const oldest = annotationCache.keys().next().value;
       if (oldest !== undefined) annotationCache.delete(oldest);
     }
-    const expires = now() + annotationTTL;
+    const ttlMs = Object.keys(tags).length ? annotationTTL : 10 * 60_000;
+    const expires = now() + ttlMs;
     annotationCache.set(key, { tags, expires });
     const edge = edgeCache();
     if (edge && ctx) {
       ctx.waitUntil((async () => {
         const req = await edgeCacheRequest(`ann:v1:${key}`);
         await edge.put(req, new Response(JSON.stringify({ tags, expires }), {
-          headers: { "content-type": "application/json", "cache-control": `public, max-age=${Math.round(annotationTTL / 1000)}` },
+          headers: { "content-type": "application/json", "cache-control": `public, max-age=${Math.round(ttlMs / 1000)}` },
         }));
       })().catch(() => undefined));
     }
@@ -959,7 +964,8 @@ export function createGateway(
         bytes: bodyJson.length * 2,
       };
       const expired = isEntryExpired(entry, ts);
-      if (!expired && entry.bytes <= 2_200_000 && !dataCache.has(key)) {
+      const l1Current = dataCache.get(key);
+      if (!expired && entry.bytes <= 2_200_000 && (!l1Current || isEntryExpired(l1Current, ts))) {
         storeData(key, entry);
       }
       return { hit: entry, stale: ts > entry.freshUntil, expired };
@@ -1194,7 +1200,7 @@ export function createGateway(
       const work = fetchTags(AbortSignal.timeout(4_500)).catch(() => undefined);
       if (ctx && meta.videos.length > 600) ctx.waitUntil(work);
       try {
-        const waitBudget = AbortSignal.any([signal, AbortSignal.timeout(meta.videos.length > 600 ? 1_800 : 2_200)]);
+        const waitBudget = AbortSignal.any([signal, AbortSignal.timeout(meta.videos.length > 600 ? 2_500 : 2_400)]);
         const tags = await awaitWithin(work, waitBudget);
         if (tags) applyKitsuAnnotations(meta.videos, kitsuPrefix, tags, true);
       } catch {
@@ -1209,8 +1215,6 @@ export function createGateway(
     if (!kitsuMatch) return;
     const kitsuId = kitsuMatch[1];
     const kitsuPrefix = `${kitsuId}:`;
-    const hasAnyTags = meta.videos.some((v) => detectEpisodeAnnotation(object(v) ?? {}) !== undefined);
-    if (hasAnyTags) return;
     const annKey = `${scope}:ani:${kitsuPrefix}`;
     const cachedTags = await readAnnotationCache(annKey, now());
     if (cachedTags) {
@@ -1218,7 +1222,7 @@ export function createGateway(
       return;
     }
     try {
-      const fetchSignal = AbortSignal.any([signal, AbortSignal.timeout(2_200)]);
+      const fetchSignal = AbortSignal.any([signal, AbortSignal.timeout(2_500)]);
       const payload = await readUpstream(fetchUpstream, resourceUrl(animeProvider, "meta", "series", kitsuId), "meta", false, fetchSignal);
       const remote = object(payload.meta);
       if (!remote || !matchesRequestedId(remote, kitsuId)) return;
@@ -1334,10 +1338,10 @@ export function createGateway(
     failover = false,
     ctx?: ExecutionContext,
     accepted?: DataCacheEntry,
-  ): { header: string; bodyJson?: string } {
+  ): { header: string; bodyJson?: string; meta?: ObjectValue } {
     if (!data.meta || !data.cacheable) return { header: "private, no-store" };
     const ts = now();
-    const next = data.meta;
+    let next: ObjectValue = data.meta;
     const prevHit = readDataCache(cacheKey, ts);
     const snapshot = prevHit.hit && !prevHit.expired ? prevHit.hit : accepted;
     let previous: ObjectValue | undefined;
@@ -1348,14 +1352,26 @@ export function createGateway(
         previous = undefined;
       }
     }
+    const prevLen = Array.isArray(previous?.videos) ? previous.videos.length : 0;
+    const nextLen = Array.isArray(next.videos) ? next.videos.length : 0;
+    const gainedEpisodes = !failover && Boolean(previous) && previous!.id === next.id && previous!.type === next.type && nextLen > prevLen;
+    if (gainedEpisodes && previous) {
+      // Carry forward display fields if upstream published new episodes while transiently dropping optional fields.
+      const mergedNext: ObjectValue = { ...next };
+      for (const field of ["description", "poster", "background", "logo", "runtime", "imdbRating", "releaseInfo", "year"]) {
+        if (!mergedNext[field] && previous[field]) mergedNext[field] = previous[field];
+      }
+      next = mergedNext;
+    }
     if (previous && (failover || previous.id !== next.id || previous.type !== next.type ||
-        ["description", "poster", "background", "logo", "runtime", "imdbRating"].some((field) => previous[field] && !next[field]) ||
-        ((previous.releaseInfo || previous.year) && !(next.releaseInfo || next.year)) ||
-        (Array.isArray(previous.videos) && previous.videos.length > 0 &&
-          (!Array.isArray(next.videos) || previous.videos.length > next.videos.length)))) {
+        (!gainedEpisodes && (
+          ["description", "poster", "background", "logo", "runtime", "imdbRating"].some((field) => previous[field] && !next[field]) ||
+          ((previous.releaseInfo || previous.year) && !(next.releaseInfo || next.year))
+        )) ||
+        (prevLen > 0 && (!Array.isArray(next.videos) || prevLen > nextLen)))) {
       return { header: "private, no-store" };
     }
-    const { dynamic, nextReleaseMs } = isDynamicMeta(data.meta, ts);
+    const { dynamic, nextReleaseMs } = isDynamicMeta(next, ts);
     const freshMs = failover ? 30_000 : dynamic ? 120_000 : 900_000;
     const staleMs = failover ? 90_000 : dynamic ? 600_000 : 3_600_000;
     const header = failover
@@ -1364,7 +1380,7 @@ export function createGateway(
         ? "private, max-age=90, stale-while-revalidate=300"
         : "private, max-age=600, stale-while-revalidate=1800";
     const bodyJson = storeData(cacheKey, {
-      body: { meta: data.meta },
+      body: { meta: next },
       header,
       freshUntil: ts + freshMs,
       staleUntil: ts + staleMs,
@@ -1373,7 +1389,7 @@ export function createGateway(
       dayBound: failover || dynamic,
       nextReleaseMs,
     }, ctx);
-    return { header, bodyJson };
+    return { header, bodyJson, meta: next };
   }
 
   function cacheCatalogResult(
@@ -1608,7 +1624,7 @@ export function createGateway(
                   }
                 }
                 const saved = cacheMetaResult(metaCacheKey, { meta: finalMeta, cacheable: isCacheable }, false, ctx, cached.hit);
-                return { body: { meta: finalMeta }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
+                return { body: { meta: saved.meta ?? finalMeta }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
               }
               missed = true;
             } catch (error) {
