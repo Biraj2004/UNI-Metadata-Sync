@@ -2,6 +2,15 @@
 
 Updated 13 December 2026.
 
+## `v0.6.6` — Placeholder poster rejection, bounded TMDB catalog poster recovery & L2 epoch bump
+
+- **Root cause fixed:** Both Primary and Backup AIOMetadata occasionally serve static placeholder PNGs (such as `/missing_poster.png` on *Dhai Chaal* `tt41496092` and *Hathras* `tt42638829`) that passed `safeArtworkUrl` as valid HTTPS image URLs, preventing TMDB fallback in `/meta/` and rendering broken placeholder cards in `/catalog/`.
+- **Gateway changes:**
+  - `src/protocol.ts`: Added `isPlaceholderArtworkUrl` and filtered placeholder image URLs (direct and wrapped `?url=` / `?fallback=`) inside `safeArtworkUrl`.
+  - `src/enrichment.ts`: Treated placeholder URLs identically to missing artwork in `needsFallback` / `mergeResolvedIntoMeta` (recovering real verified `w500` posters on `/meta/` with zero extra subrequests), and added `enrichMeta.catalogPosters` (bounded to `<= 4` unique TMDB lookups per page with exact numeric `tmdbId` verification, `1.2s` sub-budget, `tmdbCache` + `catalogPosterCache` reuse, and fail-open behavior so healthy catalogs trigger `0` subrequests).
+  - `src/index.ts`, `src/setup-page.ts`, `package.json`, `package-lock.json`, `index.html`, `README.md`, `tests/live-check.mjs`: Wired catalog poster healing into `fetchRawCatalogPage` and bumped gateway/manifest version to `0.6.6` (rotating `/v4/0.6.6/` L2 cache keys cleanly).
+- **Verified checks:** `npm run typecheck` (`0` errors), `npm run lint` (`0` warnings/errors), **`86/86`** unit tests (`tests/gateway.test.mjs`), `npm run build` (`40.41 kB` gzip Worker), and `npx cf deploy --dry-run` (`39.29 KiB` gzip upload).
+
 ## `v0.6.0` — Black Clover TVDB/TMDB/IMDb OVA-hijack & Season 2 parity fix
 
 - **Version bump:** Promoted gateway & manifest version from `0.5.5` to `0.6.0` across `package.json`, `src/index.ts`, `src/setup-page.ts`, `index.html`, tests, diagrams, and documentation.

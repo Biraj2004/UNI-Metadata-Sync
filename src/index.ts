@@ -120,7 +120,7 @@ const annotationTTL = 6 * 3_600_000;
 const maxDataCacheEntries = 96;
 const maxDataCacheBytes = 8 * 1024 * 1024;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
-const gatewayVersion = "0.6.0";
+const gatewayVersion = "0.6.6";
 const emptyMeta = { meta: {} };
 const emptyCatalog = { metas: [] };
 const textEncoder = new TextEncoder();
@@ -1299,6 +1299,7 @@ export function createGateway(
     parsedExtras: Map<string, string>,
     safe: Safe,
     signal: AbortSignal,
+    tmdbApiKey?: string,
   ): Promise<ObjectValue[]> {
     const bypass = parsedExtras.has("search");
     const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
@@ -1317,6 +1318,9 @@ export function createGateway(
       metas.push(meta);
     }
     if (rawList.length > 0 && !metas.length) throw new UpstreamError("invalid_payload");
+    if (tmdbApiKey && !signal.aborted) {
+      await enrichMeta.catalogPosters(metas, { tmdbApiKey }, signal);
+    }
     return metas;
   }
 
@@ -1746,6 +1750,7 @@ export function createGateway(
         if (!parsedExtras) return { ...unavailable, status: 400 };
         const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
         const isWatchlist = Boolean(row.watchlist);
+        const tmdbApiKey = env.TMDB_API_KEY?.trim() || undefined;
         const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string, upstreamSignal: AbortSignal) => {
           if (!isWatchlist && (row.mediaTypeFilter || (providerName === "ani" && row.upstreamId === "anisync_search"))) {
             const cachedRaw = await readAnyDataCache(rawCacheKey, now(), true);
@@ -1755,7 +1760,7 @@ export function createGateway(
                 if (Array.isArray(rawBody?.metas)) {
                   if (cachedRaw.stale && ctx) {
                     ctx.waitUntil(coalesce(rawCacheKey, async () => {
-                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000));
+                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000), tmdbApiKey);
                       cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false, false, ctx);
                       return fresh;
                     }).catch(() => undefined));
@@ -1767,12 +1772,12 @@ export function createGateway(
               }
             }
             return coalesce(rawCacheKey, async () => {
-              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal);
+              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey);
               cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false, false, ctx);
               return rawMetas;
             });
           }
-          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal);
+          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey);
         };
         let failure = new UpstreamError("unavailable", 503);
         const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
@@ -1800,7 +1805,7 @@ export function createGateway(
           const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === type);
           if (!backupRow || !parseExtras(extra, backupRow.extra)) throw failure;
           try {
-            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline);
+            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline, tmdbApiKey);
             const metas = filterAndRankCatalog(rawMetas, parsedExtras);
             if (!metas.length) throw failure;
             if ((!primaryWork || primaryFailed) && !(cached.hit && !cached.expired)) {

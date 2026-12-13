@@ -1,4 +1,4 @@
-import { episodeReleaseMs, object } from "./protocol.ts";
+import { episodeReleaseMs, isPlaceholderArtworkUrl, object } from "./protocol.ts";
 import type { ObjectValue } from "./protocol.ts";
 
 export type UpstreamFetch = (url: URL, init: RequestInit) => Promise<Response>;
@@ -86,6 +86,8 @@ const negativeTTL = 15 * 60_000;
 const maxEnrichmentEntries = 128;
 const maxEnrichmentBytes = 1_048_576;
 const enrichmentBudgetMs = 2_800;
+const catalogPosterBudgetMs = 1_200;
+const maxCatalogPosterLookups = 4;
 const maxParentHops = 2;
 const ytKeyPattern = /^[A-Za-z0-9_-]{11}$/;
 const tmdbImageW500 = "https://image.tmdb.org/t/p/w500";
@@ -105,6 +107,10 @@ function positiveInt(value: unknown): number | undefined {
 function nonNegativeInt(value: unknown): number | undefined {
   const num = typeof value === "number" ? value : typeof value === "string" && /^\d{1,6}$/.test(value.trim()) ? Number(value.trim()) : NaN;
   return Number.isSafeInteger(num) && num >= 0 ? num : undefined;
+}
+
+function hasUsableArtwork(value: unknown): boolean {
+  return typeof value === "string" && Boolean(value.trim()) && !isPlaceholderArtworkUrl(value);
 }
 
 function imdbString(value: unknown): string | undefined {
@@ -495,8 +501,8 @@ function mergeResolvedIntoMeta(meta: ObjectValue, resolved: ResolvedEnrichment):
     }
     if (resolved.tmdb) {
       if (!out.description && resolved.tmdb.description) out.description = resolved.tmdb.description;
-      if (!out.poster && resolved.tmdb.poster) out.poster = resolved.tmdb.poster;
-      if (!out.background && resolved.tmdb.background) out.background = resolved.tmdb.background;
+      if (!hasUsableArtwork(out.poster) && resolved.tmdb.poster) out.poster = resolved.tmdb.poster;
+      if (!hasUsableArtwork(out.background) && resolved.tmdb.background) out.background = resolved.tmdb.background;
       if (!out.releaseInfo && !out.year && resolved.tmdb.releaseInfo) out.releaseInfo = resolved.tmdb.releaseInfo;
       applyDisplayFields(out, resolved.tmdb);
     }
@@ -516,6 +522,7 @@ export function createMetaEnricher(
   const kitsuCache = new Map<number, { value: KitsuAnimeInfo; expires: number }>();
   const mdbCache = new Map<string, { value: { tmdbId?: number; imdbId?: string }; expires: number }>();
   const tmdbCache = new Map<string, { value: TmdbEnrichmentData; expires: number }>();
+  const catalogPosterCache = new Map<string, { value: string; expires: number }>();
   const seasonCache = new Map<string, { value: TmdbSeasonCredits; expires: number }>();
   const inflight = new Map<string, Promise<ResolvedEnrichment | undefined>>();
 
@@ -985,7 +992,7 @@ export function createMetaEnricher(
     const hasAppCast = Array.isArray(rawAppCast) && rawAppCast.length > 0;
     const needsFallback = !hasAppCast || !meta.country || !meta.language ||
       !Array.isArray(meta.trailers) || !meta.trailers.length ||
-      !meta.description || !meta.poster || !meta.background;
+      !meta.description || !hasUsableArtwork(meta.poster) || !hasUsableArtwork(meta.background);
     if (!isKitsu && !needsFallback) return meta;
     if (!isKitsu && !keys.tmdbApiKey) return meta;
 
@@ -1023,6 +1030,59 @@ export function createMetaEnricher(
     if (mapped.tmdbId && keys.tmdbApiKey) {
       await fetchTmdbDetails(mapped.tmdbId, mediaType, keys.tmdbApiKey, signal);
     }
+  };
+
+  enrichMetaPayload.catalogPosters = async (
+    metas: ObjectValue[],
+    keys: EnrichmentKeys,
+    deadline?: AbortSignal,
+  ): Promise<void> => {
+    const apiKey = keys.tmdbApiKey;
+    if (!apiKey || !metas.length || deadline?.aborted) return;
+
+    const pendingTargets = new Map<string, { tmdbId: number; mediaType: "movie" | "tv"; items: ObjectValue[] }>();
+    for (const meta of metas) {
+      if (hasUsableArtwork(meta.poster)) continue;
+      if (meta.type !== "movie" && meta.type !== "series") continue;
+      const tmdbId = tmdbIdentity(meta);
+      if (!tmdbId) continue;
+      const mediaType: "movie" | "tv" = meta.type === "movie" ? "movie" : "tv";
+      const key = `${mediaType}:${tmdbId}`;
+      const cachedPoster = readCached(tmdbCache, key)?.poster ?? readCached(catalogPosterCache, key);
+      if (cachedPoster) {
+        meta.poster = cachedPoster;
+        continue;
+      }
+      const existing = pendingTargets.get(key);
+      if (existing) {
+        existing.items.push(meta);
+        continue;
+      }
+      if (pendingTargets.size >= maxCatalogPosterLookups) continue;
+      pendingTargets.set(key, { tmdbId, mediaType, items: [meta] });
+    }
+    if (!pendingTargets.size) return;
+
+    const budget = AbortSignal.timeout(catalogPosterBudgetMs);
+    const signal = deadline ? AbortSignal.any([deadline, budget]) : budget;
+    await Promise.allSettled([...pendingTargets.entries()].map(async ([key, target]) => {
+      try {
+        const url = new URL(`https://api.themoviedb.org/3/${target.mediaType}/${target.tmdbId}`);
+        url.searchParams.set("api_key", apiKey);
+        url.searchParams.set("language", "en-US");
+        const body = await fetchJson(url, signal);
+        if (!body || positiveInt(body.id) !== target.tmdbId) return;
+        const posterPath = typeof body.poster_path === "string" ? body.poster_path : undefined;
+        if (!posterPath || !/^\/[^?#\s]+\.(?:jpe?g|png|webp)$/i.test(posterPath)) return;
+        const posterUrl = `${tmdbImageW500}${posterPath}`;
+        remember(catalogPosterCache, key, posterUrl, enrichmentTTL);
+        for (const item of target.items) {
+          if (!hasUsableArtwork(item.poster)) item.poster = posterUrl;
+        }
+      } catch {
+        // Catalog poster healing is best-effort and never degrades healthy card delivery.
+      }
+    }));
   };
 
   return enrichMetaPayload;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createGateway } from "../src/index.ts";
-import { applyKitsuAnnotations, formatMetaDescription, titleEntry } from "../src/protocol.ts";
+import { applyKitsuAnnotations, formatMetaDescription, isPlaceholderArtworkUrl, titleEntry } from "../src/protocol.ts";
 import { newInstall, setupKey } from "../src/install.ts";
 
 const key = "f".repeat(64);
@@ -468,7 +468,7 @@ test("supports OPTIONS CORS preflight, HEAD requests, and /api/health", async ()
   const health = await h.request("/api/health");
   assert.equal(health.status, 200);
   assert.equal(health.headers.get("access-control-allow-origin"), null);
-  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.6.0" });
+  assert.deepEqual(await health.json(), { ok: true, setupReady: true, version: "0.6.6" });
 
   const preflight = await h.request(`/${key}/manifest.json`, { method: "OPTIONS" });
   assert.equal(preflight.status, 204);
@@ -490,7 +490,7 @@ test("publishes only implemented resources and known catalogs", async () => {
     "ani.anime.anisync_search_series",
     "ani.anime.anisync_search_movies",
   ]);
-  assert.equal(m.version, "0.6.0");
+  assert.equal(m.version, "0.6.6");
   assert.equal(m.logo, "http://localhost:8787/icon-512.png");
   assert.equal(m.background, "http://localhost:8787/addon-background.png");
   assert.equal(m.catalogs[1].name, "Search - Anime Series");
@@ -3350,4 +3350,119 @@ test("caches raw meta description in L1/L2, formats only on response across old 
   } finally {
     globalThis.caches = prevCaches;
   }
+});
+
+test("rejects placeholder poster URLs and recovers missing catalog and meta posters via exact TMDB IDs", async () => {
+  assert.equal(isPlaceholderArtworkUrl("https://aiometadata.example/missing_poster.png"), true);
+  assert.equal(isPlaceholderArtworkUrl("https://proxy.example/img?url=https%3A%2F%2Fcdn.example%2Fno-image.jpg"), true);
+  assert.equal(isPlaceholderArtworkUrl("https://image.tmdb.org/t/p/w500/5qYjU9VXOv5rPJi4qS7Ehas5iWB.jpg"), false);
+
+  const projected = titleEntry({
+    id: "tt41496092",
+    type: "series",
+    name: "Dhai Chaal",
+    poster: "https://aiometadata.example/missing_poster.png",
+    background: "https://image.tmdb.org/t/p/w1280/l0HOdeZSOnwcjqnZyxp7dXjZgcf.jpg",
+    _tmdbId: "342384",
+  }, () => true, false);
+  assert.equal(projected?.poster, undefined);
+  assert.equal(projected?.background, "https://image.tmdb.org/t/p/w1280/l0HOdeZSOnwcjqnZyxp7dXjZgcf.jpg");
+
+  let tmdbCatalogCalls = 0;
+  let tmdbMetaCalls = 0;
+  const gw = createGateway(async (url) => {
+    const href = String(url);
+    if (href === `https://aio.example/stremio/${profile}/manifest.json`) {
+      return Response.json({
+        ...aio,
+        catalogs: [
+          { type: "series", id: "mdblist.126206", name: "Indian OTT" },
+          { type: "series", id: "search.series", name: "Series search", extra: [{ name: "search", isRequired: true }] },
+        ],
+      });
+    }
+    if (href === `https://ani.example/${profile}/manifest.json`) return Response.json(ani);
+    if (href.includes("/catalog/series/mdblist.126206.json")) {
+      return Response.json({
+        metas: [
+          { id: "tt52629807", type: "series", name: "Kiska Kasoor", poster: "https://cdn.example/kiska.jpg", _tmdbId: "312000" },
+          { id: "tt41496092", type: "series", name: "Dhai Chaal", poster: "https://aiometadata.example/missing_poster.png", _tmdbId: "342384" },
+          { id: "tt42638829", type: "series", name: "Hathras", poster: "https://aiometadata.example/missing_poster.png", _tmdbId: "322565" },
+          { id: "tt90000001", type: "series", name: "Duplicate TMDB", poster: "https://aiometadata.example/missing_poster.png", _tmdbId: "342384" },
+          { id: "tt90000002", type: "series", name: "Extra 3", poster: "https://aiometadata.example/missing_poster.png", _tmdbId: "900003" },
+          { id: "tt90000003", type: "series", name: "Extra 4", poster: "https://aiometadata.example/missing_poster.png", _tmdbId: "900004" },
+          { id: "tt90000004", type: "series", name: "Capped 5", poster: "https://aiometadata.example/missing_poster.png", _tmdbId: "900005" },
+        ],
+      });
+    }
+    if (href.includes("/catalog/series/search.series/search=healthy.json")) {
+      return Response.json({
+        metas: [{ id: "tt0434665", type: "series", name: "Bleach", poster: "https://cdn.example/bleach.jpg", _tmdbId: "30984" }],
+      });
+    }
+    if (href.includes("/meta/series/tt41496092.json")) {
+      return Response.json({
+        meta: {
+          id: "tt41496092",
+          type: "series",
+          name: "Dhai Chaal",
+          poster: "https://aiometadata.example/missing_poster.png",
+          background: "https://image.tmdb.org/t/p/w1280/l0HOdeZSOnwcjqnZyxp7dXjZgcf.jpg",
+          description: "A thriller about betrayal and high-stakes decisions.",
+          country: "India",
+          language: "hi",
+          trailers: [{ source: "abc123def45", type: "Trailer" }],
+          app_extras: { cast: [{ name: "Actor One" }] },
+          tmdbId: 342384,
+        },
+      });
+    }
+    if (url.hostname === "api.themoviedb.org") {
+      if (url.searchParams.has("append_to_response")) {
+        tmdbMetaCalls += 1;
+        return Response.json({
+          id: 342384,
+          poster_path: "/5qYjU9VXOv5rPJi4qS7Ehas5iWB.jpg",
+          backdrop_path: "/l0HOdeZSOnwcjqnZyxp7dXjZgcf.jpg",
+          external_ids: { imdb_id: "tt41496092" },
+        });
+      }
+      tmdbCatalogCalls += 1;
+      const tmdbId = url.pathname.split("/").pop();
+      if (tmdbId === "342384") return Response.json({ id: 342384, poster_path: "/5qYjU9VXOv5rPJi4qS7Ehas5iWB.jpg" });
+      if (tmdbId === "322565") return Response.json({ id: 322565, poster_path: "/njA8C3SX84vDyQt8uXogWltXJmS.jpg" });
+      if (tmdbId === "900003") return Response.json({ id: 900003, poster_path: "/extra3.jpg" });
+      if (tmdbId === "900004") return new Response("upstream down", { status: 503 });
+      return Response.json({ id: Number(tmdbId), poster_path: "/should-not-fetch.jpg" });
+    }
+    return Response.json({}, { status: 404 });
+  });
+
+  const testEnv = { ...env, TMDB_API_KEY: "test-tmdb-key" };
+
+  // 1. Healthy catalog performs zero TMDB calls.
+  const healthyRes = await gw.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.search.series/search=healthy.json`), testEnv);
+  assert.equal(healthyRes.status, 200);
+  assert.equal(tmdbCatalogCalls, 0);
+
+  // 2. Catalog rejects missing_poster.png, recovers unique TMDB IDs up to cap of 4, and degrades cleanly on 503.
+  const catRes = await gw.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.mdblist.126206.json`), testEnv);
+  assert.equal(catRes.status, 200);
+  const { metas } = await catRes.json();
+  assert.equal(tmdbCatalogCalls, 4);
+  assert.equal(metas[0].poster, "https://cdn.example/kiska.jpg");
+  assert.equal(metas[1].poster, "https://image.tmdb.org/t/p/w500/5qYjU9VXOv5rPJi4qS7Ehas5iWB.jpg");
+  assert.equal(metas[2].poster, "https://image.tmdb.org/t/p/w500/njA8C3SX84vDyQt8uXogWltXJmS.jpg");
+  assert.equal(metas[3].poster, "https://image.tmdb.org/t/p/w500/5qYjU9VXOv5rPJi4qS7Ehas5iWB.jpg");
+  assert.equal(metas[4].poster, "https://image.tmdb.org/t/p/w500/extra3.jpg");
+  assert.equal(metas[5].poster, undefined);
+  assert.equal(metas[6].poster, undefined);
+
+  // 3. Meta recovers real TMDB poster when only poster was missing_poster.png.
+  const metaRes = await gw.fetch(new Request(`https://gw.test/${key}/meta/series/tt41496092.json`), testEnv);
+  assert.equal(metaRes.status, 200);
+  const { meta } = await metaRes.json();
+  assert.equal(tmdbMetaCalls, 1);
+  assert.equal(meta.poster, "https://image.tmdb.org/t/p/w500/5qYjU9VXOv5rPJi4qS7Ehas5iWB.jpg");
+  assert.equal(meta.background, "https://image.tmdb.org/t/p/w1280/l0HOdeZSOnwcjqnZyxp7dXjZgcf.jpg");
 });

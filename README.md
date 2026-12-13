@@ -12,7 +12,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/Version-0.6.0-176357?style=flat-square" alt="Version: 0.6.0" />
+    <img src="https://img.shields.io/badge/Version-0.6.6-176357?style=flat-square" alt="Version: 0.6.6" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-176357?style=flat-square" alt="License: GNU AGPL-3.0" /></a>
     <img src="https://img.shields.io/badge/Runtime-Cloudflare%20Workers%20Free-F38020?style=flat-square&logo=cloudflare&logoColor=white" alt="Cloudflare Workers Free" />
     <img src="https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript Strict" />

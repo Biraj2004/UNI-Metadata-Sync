@@ -80,6 +80,20 @@ function isSafeHttpsUrl(value: string, safe: Safe): boolean {
 
 const tmdbOriginalRasterPattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 const tmdbOversizePosterPattern = /^\/t\/p\/(?:original|w780)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+const placeholderArtworkPathPattern = /\/(?:missing|placeholder|no)[_-]?(?:poster|image|background|backdrop|logo)\.(?:png|jpe?g|webp|svg|gif)$/i;
+
+export function isPlaceholderArtworkUrl(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > 4096) return false;
+  const parsed = URL.parse(value);
+  if (!parsed || parsed.protocol !== "https:") return false;
+  if (placeholderArtworkPathPattern.test(parsed.pathname)) return true;
+  for (const param of ["url", "fallback"]) {
+    const candidate = parsed.searchParams.get(param);
+    const candidateUrl = candidate ? URL.parse(candidate) : null;
+    if (candidateUrl?.protocol === "https:" && placeholderArtworkPathPattern.test(candidateUrl.pathname)) return true;
+  }
+  return false;
+}
 
 function tmdbTargetSize(field?: string): "w500" | "w1280" {
   if (field === "background" || field === "landscapePoster" || field === "landscape_poster") return "w1280";
@@ -98,12 +112,16 @@ function optimizeArtworkUrl(value: string, field?: string): string {
 
 function safeArtworkUrl(value: unknown, safe: Safe, field?: string): string | undefined {
   if (typeof value !== "string" || value.length > 4096) return undefined;
-  if (isSafeHttpsUrl(value, safe)) return optimizeArtworkUrl(value, field);
+  if (isSafeHttpsUrl(value, safe)) {
+    return isPlaceholderArtworkUrl(value) ? undefined : optimizeArtworkUrl(value, field);
+  }
   const parsed = URL.parse(value);
   if (parsed?.protocol !== "https:") return undefined;
   for (const param of ["url", "fallback"]) {
     const candidate = parsed.searchParams.get(param);
-    if (candidate && isSafeHttpsUrl(candidate, safe)) return optimizeArtworkUrl(candidate, field);
+    if (candidate && isSafeHttpsUrl(candidate, safe) && !isPlaceholderArtworkUrl(candidate)) {
+      return optimizeArtworkUrl(candidate, field);
+    }
   }
   return undefined;
 }
