@@ -2388,6 +2388,7 @@ test("normalizes oversized TMDB original raster artwork and preserves certificat
   const metaRes = await h.request(`/${key}/meta/movie/tt40415766.json`);
   assert.equal(metaRes.status, 200);
   const { meta } = await metaRes.json();
+  assert.equal(meta.poster, "https://image.tmdb.org/t/p/w500/su4Wx.jpg");
   assert.equal(meta.background, "https://image.tmdb.org/t/p/w1280/uINjs.jpg");
   assert.equal(meta.logo, "https://image.tmdb.org/t/p/w500/jqoVw.png");
   assert.equal(meta.certification, "A");

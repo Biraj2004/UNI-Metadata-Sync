@@ -79,7 +79,7 @@ function isSafeHttpsUrl(value: string, safe: Safe): boolean {
 }
 
 const tmdbOriginalRasterPattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
-const tmdbOversizePosterPattern = /^\/t\/p\/(?:original|w780)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+const tmdbOversizePosterPattern = /^\/t\/p\/(?:original|w780|w600_and_h900_bestv2)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 
 function tmdbTargetSize(field?: string): "w500" | "w1280" {
   if (field === "background" || field === "landscapePoster" || field === "landscape_poster") return "w1280";
