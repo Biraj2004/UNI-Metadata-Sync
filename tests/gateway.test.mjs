@@ -2518,8 +2518,29 @@ test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780
     assert.equal(metaCalls, 1);
 
     const g2 = makeGateway();
-    const secondMeta = await g2.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    const parse = JSON.parse;
+    const stringify = JSON.stringify;
+    let rosterParses = 0;
+    let rosterSerializations = 0;
+    JSON.parse = function (input, ...rest) {
+      if (typeof input === "string" && input.length > 1_000_000 && input.includes("tvdb:81797:1:1200")) rosterParses++;
+      return parse(input, ...rest);
+    };
+    JSON.stringify = function (value, ...rest) {
+      if (value?.meta?.videos?.length === 1200) rosterSerializations++;
+      return stringify(value, ...rest);
+    };
+    let secondMeta;
+    try {
+      secondMeta = await g2.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    } finally {
+      JSON.parse = parse;
+      JSON.stringify = stringify;
+    }
     assert.equal(secondMeta.status, 200);
+    assert.equal(rosterParses, 0);
+    assert.equal(rosterSerializations, 0);
+    assert.deepEqual(await secondMeta.json(), firstPayload);
     assert.equal(metaCalls, 1);
 
     clock += 16 * 60_000;
@@ -3235,7 +3256,7 @@ test("formats meta.description with Unicode sans-serif bold Title and normalized
   assert.equal(formatMetaDescription("Frieren", "An elf mage travels."), "[𝗧𝗶𝘁𝗹𝗲: 𝗙𝗿𝗶𝗲𝗿𝗲𝗻]\n\nAn elf mage travels.");
 });
 
-test("caches raw meta description in L1/L2, formats only on response across old u2 tokens, and leaves episodes and catalogs untouched", async () => {
+test("serves metadata formatted once at publication across old u2 tokens, without changing episodes or catalogs", async () => {
   const edgeStore = new Map();
   const prevCaches = globalThis.caches;
   globalThis.caches = {
@@ -3321,18 +3342,18 @@ test("caches raw meta description in L1/L2, formats only on response across old 
       "[𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮]\n[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
     );
 
-    // 2. Verify L2 cached payload stored raw upstream description (no bold Title baked into cache).
-    const cachedMetaEntry = [...edgeStore.values()].find((r) => !r.url);
+    // The formatted response is published once. Older cache records remain readable.
+    const cachedPair = [...edgeStore].find(([, r]) => r.headers.get("x-um-meta")?.includes("metaDescriptionFormatted"));
+    const cachedMetaEntry = cachedPair?.[1];
     assert.ok(cachedMetaEntry);
-    const cachedTexts = await Promise.all([...edgeStore.values()].map((r) => r.clone().text()));
-    assert.ok(cachedTexts.some((txt) => txt.includes(JSON.stringify(rawSynopsis)) && !txt.includes("𝗧𝗶𝘁𝗹𝗲:")));
+    const published = await cachedMetaEntry.clone().text();
+    assert.equal(JSON.parse(published).meta.description, meta1.description);
 
     // 3. Second gateway instance (empty L1 RAM) hitting L2 Edge Cache also formats identically on response.
     const gw2 = createGateway(async () => new Response(null, { status: 500 }));
     const res2 = await gw2.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`), pubEnv, ctx);
     assert.equal(res2.status, 200);
-    const { meta: meta2 } = await res2.json();
-    assert.equal(meta2.description, meta1.description);
+    assert.equal(await res2.text(), published);
 
     // 4. Subsequent L1 hit & HEAD both succeed cleanly with formatted output and untouched cache.
     const l1Res = await gw2.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`), pubEnv, ctx);
@@ -3341,6 +3362,15 @@ test("caches raw meta description in L1/L2, formats only on response across old 
     const headRes = await gw2.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`, { method: "HEAD" }), pubEnv, ctx);
     assert.equal(headRes.status, 200);
     assert.equal(await headRes.text(), "");
+
+    const legacyHeaders = new Headers(cachedMetaEntry.headers);
+    const legacyMetadata = JSON.parse(legacyHeaders.get("x-um-meta"));
+    delete legacyMetadata.metaDescriptionFormatted;
+    legacyHeaders.set("x-um-meta", JSON.stringify(legacyMetadata));
+    edgeStore.set(cachedPair[0], new Response(JSON.stringify({ meta: { ...meta1, description: rawSynopsis } }), { headers: legacyHeaders }));
+    const legacyGateway = createGateway(async () => { throw new Error("Legacy conversion must not use upstream"); });
+    const legacy = await legacyGateway.fetch(new Request(`https://gw.test/${oldU2Token}/meta/series/kitsu%3A50024.json`), pubEnv, ctx);
+    assert.equal(await legacy.text(), published);
 
     // 5. Catalog responses remain completely unchanged.
     const catRes = await gw1.fetch(new Request(`https://gw.test/${oldU2Token}/catalog/movie/aio.movie.popular.json`), pubEnv, ctx);

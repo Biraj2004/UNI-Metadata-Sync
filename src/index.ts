@@ -634,6 +634,8 @@ interface DataCacheEntry {
   dayBucket: string;
   dayBound?: boolean;
   nextReleaseMs?: number;
+  metaDescriptionFormatted?: boolean;
+  sourceDescriptionMissing?: boolean;
   bytes: number;
 }
 
@@ -696,6 +698,11 @@ function mergeMissingMovieFields(target: ObjectValue, donor: ObjectValue): Objec
 
 function utcDayBucket(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
+}
+
+function formattedMetaPayload(meta: ObjectValue): { meta: ObjectValue } {
+  const description = formatMetaDescription(meta.name, meta.description);
+  return { meta: description === undefined || description === meta.description ? meta : { ...meta, description } };
 }
 
 function matchesTomodachiRoster(meta: ObjectValue | undefined): boolean {
@@ -907,6 +914,8 @@ export function createGateway(
         dayBucket: entry.dayBucket,
         ...(entry.dayBound === false ? { dayBound: false } : {}),
         ...(entry.nextReleaseMs !== undefined ? { nextReleaseMs: entry.nextReleaseMs } : {}),
+        ...(entry.metaDescriptionFormatted ? { metaDescriptionFormatted: true } : {}),
+        ...(entry.sourceDescriptionMissing ? { sourceDescriptionMissing: true } : {}),
       });
       const edgeMaxAge = entry.emergencyUntil !== undefined
         ? Math.min(7 * 86_400, Math.max(86_400, Math.ceil((entry.emergencyUntil - entry.freshUntil) / 1000) + 3_600))
@@ -950,10 +959,22 @@ export function createGateway(
           typeof meta.staleUntil !== "number" || typeof meta.dayBucket !== "string") {
         return { stale: false, expired: false };
       }
-      const bodyJson = await match.text();
+      let bodyJson = await match.text();
       if (!bodyJson) return { stale: false, expired: false };
+      let body: unknown;
+      let sourceDescriptionMissing = meta.sourceDescriptionMissing === true;
+      const metadata = key.startsWith("meta:");
+      if (metadata && meta.metaDescriptionFormatted !== true) {
+        body = JSON.parse(bodyJson);
+        const raw = object(object(body)?.meta);
+        if (raw) {
+          sourceDescriptionMissing = !raw.description;
+          bodyJson = JSON.stringify(formattedMetaPayload(raw));
+        }
+      }
       const nextReleaseMs = typeof meta.nextReleaseMs === "number" ? meta.nextReleaseMs : undefined;
       const entry: DataCacheEntry = {
+        body,
         bodyJson,
         header: meta.header,
         freshUntil: meta.freshUntil,
@@ -962,6 +983,8 @@ export function createGateway(
         dayBucket: meta.dayBucket,
         dayBound: meta.dayBound === false ? false : undefined,
         nextReleaseMs,
+        metaDescriptionFormatted: metadata,
+        sourceDescriptionMissing,
         bytes: bodyJson.length * 2,
       };
       const expired = isEntryExpired(entry, ts);
@@ -1353,6 +1376,10 @@ export function createGateway(
     if (snapshot && !isEntryExpired(snapshot, ts)) {
       try {
         previous = object(object(snapshot.body ?? JSON.parse(snapshot.bodyJson))?.meta);
+        if (previous && snapshot.sourceDescriptionMissing) {
+          previous = { ...previous };
+          delete previous.description;
+        }
       } catch {
         previous = undefined;
       }
@@ -1385,7 +1412,7 @@ export function createGateway(
         ? "private, max-age=90, stale-while-revalidate=300"
         : "private, max-age=600, stale-while-revalidate=1800";
     const bodyJson = storeData(cacheKey, {
-      body: { meta: next },
+      body: formattedMetaPayload(next),
       header,
       freshUntil: ts + freshMs,
       staleUntil: ts + staleMs,
@@ -1393,6 +1420,8 @@ export function createGateway(
       dayBucket: utcDayBucket(ts),
       dayBound: failover || dynamic,
       nextReleaseMs,
+      metaDescriptionFormatted: true,
+      sourceDescriptionMissing: !next.description,
     }, ctx);
     return { header, bodyJson, meta: next };
   }
@@ -1661,27 +1690,9 @@ export function createGateway(
           };
         });
 
-        const formatMetaPayloadJson = (rawMeta: ObjectValue | undefined, fallbackJson: string): string => {
-          if (!rawMeta) return fallbackJson;
-          const formatted = formatMetaDescription(rawMeta.name, rawMeta.description);
-          if (formatted === rawMeta.description) return fallbackJson;
-          const nextMeta = formatted !== undefined ? { ...rawMeta, description: formatted } : { ...rawMeta };
-          return JSON.stringify({ meta: nextMeta });
-        };
-        const formatCachedMetaJson = (entry: DataCacheEntry): string => {
-          try {
-            const rawMeta = entry.body
-              ? object(object(entry.body)?.meta)
-              : object(object(JSON.parse(entry.bodyJson))?.meta);
-            return formatMetaPayloadJson(rawMeta, entry.bodyJson);
-          } catch {
-            return entry.bodyJson;
-          }
-        };
-
         if (cached.hit && !cached.expired) {
           if (cached.stale && ctx) ctx.waitUntil(runMeta().catch(() => undefined));
-          return finishData(jsonCached(formatCachedMetaJson(cached.hit), 200, { "cache-control": cached.hit.header }, request.method), cached, true);
+          return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": cached.hit.header }, request.method), cached, true);
         }
         const pending = runMeta();
         backgroundContext?.waitUntil(pending.catch(() => undefined));
@@ -1696,18 +1707,16 @@ export function createGateway(
           resolved = await pending;
         }
         if (resolved.status >= 500 && cached.hit && canServeEmergency(cached.hit, now())) {
-          return finishData(jsonCached(formatCachedMetaJson(cached.hit), 200, { "cache-control": "private, no-store" }, request.method), cached, true);
+          return finishData(jsonCached(cached.hit.bodyJson, 200, { "cache-control": "private, no-store" }, request.method), cached, true);
         }
         const extraHeaders: Record<string, string> = { "cache-control": resolved.header };
         if (resolved.retryAfter) extraHeaders["retry-after"] = resolved.retryAfter;
-        const rawResolvedMeta = resolved.status === 200 ? object(object(resolved.body)?.meta) : undefined;
-        const formattedJson = rawResolvedMeta
-          ? formatMetaPayloadJson(rawResolvedMeta, resolved.bodyJson ?? JSON.stringify(resolved.body))
-          : resolved.bodyJson;
+        const rawResolvedMeta = !resolved.bodyJson && resolved.status === 200 && request.method !== "HEAD"
+          ? object(object(resolved.body)?.meta) : undefined;
         return finishData(
-          formattedJson
-            ? jsonCached(formattedJson, resolved.status, extraHeaders, request.method)
-            : json(resolved.body, resolved.status, extraHeaders),
+          resolved.bodyJson || request.method === "HEAD"
+            ? jsonCached(resolved.bodyJson ?? "", resolved.status, extraHeaders, request.method)
+            : json(rawResolvedMeta ? formattedMetaPayload(rawResolvedMeta) : resolved.body, resolved.status, extraHeaders),
           cached, false,
         );
       }
