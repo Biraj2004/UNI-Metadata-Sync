@@ -1324,6 +1324,7 @@ export function createGateway(
     safe: Safe,
     signal: AbortSignal,
     tmdbApiKey?: string,
+    onValidated?: () => void,
   ): Promise<ObjectValue[]> {
     const bypass = parsedExtras.has("search");
     const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
@@ -1342,6 +1343,7 @@ export function createGateway(
       metas.push(meta);
     }
     if (rawList.length > 0 && !metas.length) throw new UpstreamError("invalid_payload");
+    onValidated?.();
     if (tmdbApiKey && !signal.aborted) {
       await enrichMeta.catalogPosters(metas, { tmdbApiKey }, signal);
     }
@@ -1761,6 +1763,12 @@ export function createGateway(
         const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
         const isWatchlist = Boolean(row.watchlist);
         const tmdbApiKey = env.TMDB_API_KEY?.trim() || undefined;
+        let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+        let backupStarted = false;
+        const stopHedgeTimer = () => {
+          if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+          hedgeTimer = undefined;
+        };
         const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string, upstreamSignal: AbortSignal) => {
           if (!isWatchlist && (row.mediaTypeFilter || (providerName === "ani" && row.upstreamId === "anisync_search"))) {
             const cachedRaw = await readAnyDataCache(rawCacheKey, now(), true);
@@ -1787,7 +1795,8 @@ export function createGateway(
               return rawMetas;
             });
           }
-          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey);
+          // Valid Primary data should not trigger a provider hedge while optional artwork finishes.
+          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, tmdbApiKey, stopHedgeTimer);
         };
         let failure = new UpstreamError("unavailable", 503);
         const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
@@ -1842,12 +1851,11 @@ export function createGateway(
           const primaryWork = tryPrimary();
           retain(primaryWork);
           ctx?.waitUntil(primaryWork.catch(() => undefined));
-          let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
           const backupTrigger = new Promise<CatalogResult>((resolve, reject) => {
             const launchBackup = () => {
-              if (hedgeTimer === undefined) return;
-              clearTimeout(hedgeTimer);
-              hedgeTimer = undefined;
+              if (backupStarted) return;
+              backupStarted = true;
+              stopHedgeTimer();
               tryBackup(primaryWork).then(resolve, reject);
             };
             hedgeTimer = setTimeout(launchBackup, hedgeMs);
@@ -1858,7 +1866,7 @@ export function createGateway(
           } catch {
             // Both failed; return captured failure below.
           } finally {
-            if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+            stopHedgeTimer();
           }
         } else {
           if (primaryRow) {

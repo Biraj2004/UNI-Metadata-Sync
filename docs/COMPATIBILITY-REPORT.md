@@ -161,3 +161,17 @@ The Worker bundle grew from 32.00 kB to 32.85 kB gzip. No binding for durable st
   - **Native Nuvio App (`com.nuvio.app`) on Airtel `5G+`:** Cold launch decoded Home (`Continue Watching`, `Latest Global - Movies`, `TMDB Trending - Movies`) within `6s`; Discover (`UnifiedMeta · Movies`) rendered cleanly; searching *Black Clover* under `TVDB - Search · Series` opened `Black Clover` (`2017-`, `24m`, `TV-14`, `Play S1 E1`, `IMDb 8.3`, `TMDB 85`, `Trakt 84`, `MAL 8.1`, `89%`, both `Season 1` and `Season 2` terminating cleanly at `S2 E11 Partner` + `S2 E12 UNAVAILABLE`) vs baseline's pre-fix `Jump Festa 2016` `27m` single-ep OVA; *One Piece* (`TVDB - Search · Series`) loaded `1999-`, `24m`, `IMDb 9.0`. *(Note: Nuvio native Hero artwork displays logos without text titles when logos exist, e.g. `Black Clover Season 2` / `BLEACH TYBW Part 3`, unlike `NuvioWebEnhanced`; that UI rendering lives inside the native Nuvio client.)*
   - **Brave Mobile Web (`com.brave.browser` -> `NuvioWebEnhanced`) on Airtel `5G+`:** Dashboard loaded cleanly (`7s` capture) with top-to-bottom catalogs (`Latest Global Movies`, `TMDB Trending Movies`) matching native Nuvio order; `Black Clover` (`TVDB - Search · Series`) showed both heading text and logo (`2017 · JA · TV-14 · 24m / ep`), `Showing 16 of 170 episodes` (`Season 1`), and `[Filler]` badge on `3. [Filler] To the Royal Capital of the Clover Kingdom!`.
   - **Blocked / Pending Hardware Checks:** Jio/Vi cellular SIM tests and stock Stremio client UI checks remain pending availability of those carriers/clients; Cloudflare Dashboard Worker CPU `p50`/`p95` telemetry requires authenticated Cloudflare dashboard inspection.
+## Mobile performance regression — 13 December 2026
+
+| Commit | Relevant change |
+|---|---|
+| `43cacd75` | Saved physical Airtel 5G+ baseline. Native Home loaded within 6 s, mobile web dashboard in 7 s, and one Black Clover IMDb probe measured 2.216 s cold and 82 ms warm. |
+| `265fc469` | ONA recovery eligibility expanded. AIO background time rose from 15 to 20 s. Foreground deadlines stayed the same. |
+| `8b8b7024` | Added title formatting at projection and publication. |
+| `d5b679a6` | Moved title formatting to response time. Large L2 hits parsed and serialized the roster again. All edge keys changed from `v3/0.6.0` to `v4/0.6.0`. |
+| `af14a5a4` | Adjusted title brackets. Response-time formatting stayed in place. |
+| `d37d2c42` | Version bump changed all L2 keys again. Optional catalog poster recovery could add up to 1.2 s and cause unnecessary Backup work. |
+
+The fixed warm-cache fixture verifies zero full-roster parse or stringify calls for a 1,200-episode L2-only response. New snapshots publish the final bytes. Legacy raw snapshots remain readable without extending their deadlines. The gateway keeps the current storage namespace through release changes and keeps verified poster recovery on the first response. A delayed-poster fixture verifies first-response artwork and zero Backup calls after valid Primary data has arrived. Existing annotation and OVA/ONA validation remain covered by the gateway suite.
+
+Before these changes, the physical Nuvio Web Prison Break search returned four catalog responses with 0.74–1.44 s observed TTFB. The first matching poster decoded after 11.1 s at the configured 500 kbps and 300 ms browser latency. Independent source comparisons establish the code changes above. This single live sample does not attribute its image-transfer time to these gateway changes or establish a historical per-commit latency curve.

@@ -3496,3 +3496,32 @@ test("rejects placeholder poster URLs and recovers missing catalog and meta post
   assert.equal(meta.poster, "https://image.tmdb.org/t/p/w500/5qYjU9VXOv5rPJi4qS7Ehas5iWB.jpg");
   assert.equal(meta.background, "https://image.tmdb.org/t/p/w1280/l0HOdeZSOnwcjqnZyxp7dXjZgcf.jpg");
 });
+
+test("validated Primary catalog data prevents Backup hedging while its verified poster is recovered", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const posterStarted = Promise.withResolvers();
+  const poster = Promise.withResolvers();
+  const backupCalls = [];
+  const gateway = createGateway(async (url) => {
+    if (url.hostname === "backup.example") backupCalls.push(url.pathname);
+    if (url.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (url.hostname === "api.themoviedb.org") {
+      posterStarted.resolve();
+      return poster.promise;
+    }
+    return Response.json({ metas: [{ id: "tmdb:45", type: "series", name: "Example", poster: "https://cdn.example/missing_poster.png" }] });
+  });
+  const pending = gateway.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.search.series/search=Example.json`), {
+    ...env,
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/stremio/backup-profile/manifest.json",
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+    TMDB_API_KEY: "fixture-key",
+  });
+  await posterStarted.promise;
+  t.mock.timers.tick(2500);
+  poster.resolve(Response.json({ id: 45, poster_path: "/verified.jpg" }));
+  const response = await pending;
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).metas[0].poster, "https://image.tmdb.org/t/p/w500/verified.jpg");
+  assert.deepEqual(backupCalls, []);
+});
