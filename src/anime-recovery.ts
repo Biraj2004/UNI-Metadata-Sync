@@ -20,7 +20,6 @@ export interface AnimeRecoveryDeps<TProvider> {
     extra?: string,
   ) => URL;
   signal: AbortSignal;
-  onTransientError?: () => void;
 }
 
 interface KitsuSummary {
@@ -52,35 +51,6 @@ const datePrefixPattern = /^(\d{4}-\d{2}-\d{2})/;
 const jsonContentTypePattern = /^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i;
 const catalogSpecialHijackPattern = /\b(?:jump\s*festa|ova|ona|oav|oad|prologue|recap|special)\b/i;
 const stopTokens = new Set(["the", "a", "an", "and", "of", "in", "to", "for", "season", "part", "arc"]);
-const recoveryCacheTTL = 10 * 60_000;
-const maxRecoveryCacheEntries = 128;
-const recoveryCaches = new WeakMap<UpstreamFetch, Map<string, { value: unknown; expires: number }>>();
-
-function readRecoveryCache<T>(fetchUpstream: UpstreamFetch, key: string): T | undefined {
-  const store = recoveryCaches.get(fetchUpstream);
-  if (!store) return undefined;
-  const hit = store.get(key);
-  if (!hit || hit.expires <= Date.now()) {
-    if (hit) store.delete(key);
-    return undefined;
-  }
-  store.delete(key);
-  store.set(key, hit);
-  return hit.value as T;
-}
-
-function writeRecoveryCache<T>(fetchUpstream: UpstreamFetch, key: string, value: T): void {
-  let store = recoveryCaches.get(fetchUpstream);
-  if (!store) {
-    store = new Map();
-    recoveryCaches.set(fetchUpstream, store);
-  }
-  if (store.size >= maxRecoveryCacheEntries && !store.has(key)) {
-    const oldest = store.keys().next().value;
-    if (oldest !== undefined) store.delete(oldest);
-  }
-  store.set(key, { value, expires: Date.now() + recoveryCacheTTL });
-}
 
 function stringValue(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
@@ -158,44 +128,30 @@ function extractSingleKitsuSeriesId(videos: unknown): string | undefined {
   return sharedKitsuId;
 }
 
-async function fetchJsonStatusSafe(
-  fetchUpstream: UpstreamFetch,
-  url: string,
-  signal: AbortSignal,
-): Promise<{ data?: ObjectValue; transientError?: boolean }> {
-  // Always use redirect: "manual" (workerd rejects redirect: "error") and fail closed on 3xx/non-2xx.
-  try {
-    const response = await fetchUpstream(new URL(url), {
-      method: "GET",
-      headers: { accept: "application/vnd.api+json, application/json" },
-      redirect: "manual",
-      signal,
-    });
-    if (!response.ok || (response.status >= 300 && response.status < 400)) {
-      await response.body?.cancel().catch(() => undefined);
-      // Treat 429/5xx/3xx/401/403 as transient errors so L1 negative cache never poisons across tenants.
-      return response.status === 404 ? {} : { transientError: true };
-    }
-    const contentType = response.headers.get("content-type");
-    if (contentType && !jsonContentTypePattern.test(contentType)) {
-      await response.body?.cancel().catch(() => undefined);
-      return { transientError: true };
-    }
-    const text = await response.text();
-    if (!text) return {};
-    if (text.length > 512 * 1024) return { transientError: true };
-    return { data: object(JSON.parse(text)) };
-  } catch {
-    return { transientError: true };
-  }
-}
-
 async function fetchJsonSafe(
   fetchUpstream: UpstreamFetch,
   url: string,
   signal: AbortSignal,
 ): Promise<ObjectValue | undefined> {
-  return (await fetchJsonStatusSafe(fetchUpstream, url, signal)).data;
+  // Always use redirect: "manual" (workerd rejects redirect: "error") and fail closed on 3xx/non-2xx.
+  const response = await fetchUpstream(new URL(url), {
+    method: "GET",
+    headers: { accept: "application/vnd.api+json, application/json" },
+    redirect: "manual",
+    signal,
+  });
+  if (!response.ok || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const contentType = response.headers.get("content-type");
+  if (contentType && !jsonContentTypePattern.test(contentType)) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const text = await response.text();
+  if (!text || text.length > 512 * 1024) return undefined;
+  return object(JSON.parse(text));
 }
 
 function parseKitsuAnime(anime: ObjectValue | undefined, included: unknown[]): KitsuSummary | undefined {
@@ -239,39 +195,21 @@ async function lookupKitsuByTvdb(
   tvdbId: string,
   seasonNumber: number,
   signal: AbortSignal,
-  onTransientError?: () => void,
 ): Promise<KitsuSummary | undefined> {
-  const cacheKey = `tvdb:${tvdbId}:${seasonNumber}`;
-  const cached = readRecoveryCache<KitsuSummary | null>(fetchUpstream, cacheKey);
-  if (cached !== undefined) return cached ?? undefined;
-  let sawError = false;
-  const seasonRes = await fetchJsonStatusSafe(
+  const seasonPayload = await fetchJsonSafe(
     fetchUpstream,
     `${kitsuApiBase}/mappings?filter[externalSite]=thetvdb&filter[externalId]=${encodeURIComponent(`${tvdbId}/${seasonNumber}`)}&include=item`,
     signal,
-  );
-  if (seasonRes.transientError) sawError = true;
-  const seasonHit = findMappedAnimeFromPayload(seasonRes.data);
-  if (seasonHit) {
-    writeRecoveryCache(fetchUpstream, cacheKey, seasonHit);
-    return seasonHit;
-  }
-  if (seasonNumber !== 1) {
-    if (sawError) onTransientError?.();
-    else if (!signal.aborted) writeRecoveryCache(fetchUpstream, cacheKey, null);
-    return undefined;
-  }
+  ).catch(() => undefined);
+  const seasonHit = findMappedAnimeFromPayload(seasonPayload);
+  if (seasonHit || seasonNumber !== 1) return seasonHit;
 
-  const seriesRes = await fetchJsonStatusSafe(
+  const seriesPayload = await fetchJsonSafe(
     fetchUpstream,
     `${kitsuApiBase}/mappings?filter[externalSite]=${encodeURIComponent("thetvdb/series")}&filter[externalId]=${encodeURIComponent(tvdbId)}&include=item`,
     signal,
-  );
-  if (seriesRes.transientError) sawError = true;
-  const seriesHit = findMappedAnimeFromPayload(seriesRes.data);
-  if (sawError) onTransientError?.();
-  if (seriesHit || (!sawError && !signal.aborted)) writeRecoveryCache(fetchUpstream, cacheKey, seriesHit ?? null);
-  return seriesHit;
+  ).catch(() => undefined);
+  return findMappedAnimeFromPayload(seriesPayload);
 }
 
 function parseKitsuSequels(payload: ObjectValue | undefined): KitsuSummary[] {
@@ -303,72 +241,9 @@ async function fetchTmdbTvSummary(
   tmdbId: string | undefined,
   imdbId: string | undefined,
   signal: AbortSignal,
-  expectedTvdbId?: string,
 ): Promise<TmdbTvSummary | undefined> {
-  const matchesExpectation = (summary: TmdbTvSummary) => {
-    if (expectedTvdbId && summary.tvdbId && summary.tvdbId !== expectedTvdbId) return false;
-    if (imdbId && summary.imdbId && summary.imdbId !== imdbId) return false;
-    // If candidate supplied a tmdbId alongside native imdb/tvdb identity, require external_ids confirmation.
-    if (tmdbId && (expectedTvdbId || imdbId) &&
-        !(expectedTvdbId && summary.tvdbId === expectedTvdbId) &&
-        !(imdbId && summary.imdbId === imdbId)) {
-      return false;
-    }
-    return true;
-  };
-  const lookupKey = expectedTvdbId ? `findtvdb:${expectedTvdbId}` : imdbId ? `imdb:${imdbId}` : tmdbId ? `tmdb:${tmdbId}` : undefined;
-  if (lookupKey) {
-    const cached = readRecoveryCache<TmdbTvSummary>(fetchUpstream, lookupKey);
-    if (cached && matchesExpectation(cached)) return cached;
-  }
-  const loadDetails = async (targetTmdbId: string): Promise<TmdbTvSummary | undefined> => {
-    const cached = readRecoveryCache<TmdbTvSummary>(fetchUpstream, `tmdb:${targetTmdbId}`);
-    if (cached) return cached;
-    const tv = await fetchJsonSafe(
-      fetchUpstream,
-      `https://api.themoviedb.org/3/tv/${encodeURIComponent(targetTmdbId)}?append_to_response=external_ids&api_key=${encodeURIComponent(tmdbApiKey)}`,
-      signal,
-    );
-    const id = positiveInt(tv?.id);
-    if (!tv || !id || String(id) !== targetTmdbId) return undefined;
-    const ext = object(tv.external_ids);
-    const seasons = Array.isArray(tv.seasons)
-      ? tv.seasons
-          .map((raw) => object(raw))
-          .filter((s): s is ObjectValue => Boolean(s))
-          .map((s) => ({
-            seasonNumber: positiveInt(s.season_number) ?? 0,
-            airDate: datePrefix(s.air_date) ?? "",
-            episodeCount: positiveInt(s.episode_count) ?? 0,
-          }))
-          .filter((s) => s.seasonNumber >= 2 && s.airDate.length === 10 && s.episodeCount >= 1)
-      : [];
-    const summary: TmdbTvSummary = {
-      id,
-      name: stringValue(tv.name),
-      overview: stringValue(tv.overview),
-      posterPath: stringValue(tv.poster_path),
-      firstAirDate: datePrefix(tv.first_air_date),
-      status: stringValue(tv.status),
-      inProduction: tv.in_production === true,
-      tvdbId: numericIdString(ext?.tvdb_id),
-      imdbId: stringValue(ext?.imdb_id),
-      seasons,
-    };
-    writeRecoveryCache(fetchUpstream, `tmdb:${id}`, summary);
-    return summary;
-  };
-
-  if (tmdbId) {
-    const candidateSummary = await loadDetails(tmdbId);
-    if (candidateSummary && matchesExpectation(candidateSummary)) {
-      if (lookupKey) writeRecoveryCache(fetchUpstream, lookupKey, candidateSummary);
-      return candidateSummary;
-    }
-  }
-
-  let resolvedTmdbId: string | undefined;
-  if (imdbId && /^tt\d{1,12}$/.test(imdbId)) {
+  let resolvedTmdbId = tmdbId;
+  if (!resolvedTmdbId && imdbId && /^tt\d{1,12}$/.test(imdbId)) {
     const found = await fetchJsonSafe(
       fetchUpstream,
       `https://api.themoviedb.org/3/find/${encodeURIComponent(imdbId)}?external_source=imdb_id&api_key=${encodeURIComponent(tmdbApiKey)}`,
@@ -377,22 +252,38 @@ async function fetchTmdbTvSummary(
     const firstTv = Array.isArray(found?.tv_results) ? object(found.tv_results[0]) : undefined;
     resolvedTmdbId = numericIdString(firstTv?.id);
   }
-  if (!resolvedTmdbId && expectedTvdbId && /^\d{1,12}$/.test(expectedTvdbId)) {
-    const found = await fetchJsonSafe(
-      fetchUpstream,
-      `https://api.themoviedb.org/3/find/${encodeURIComponent(expectedTvdbId)}?external_source=tvdb_id&api_key=${encodeURIComponent(tmdbApiKey)}`,
-      signal,
-    );
-    const firstTv = Array.isArray(found?.tv_results) ? object(found.tv_results[0]) : undefined;
-    resolvedTmdbId = numericIdString(firstTv?.id);
-  }
   if (!resolvedTmdbId) return undefined;
-  const summary = await loadDetails(resolvedTmdbId);
-  if (!summary) return undefined;
-  if (expectedTvdbId && summary.tvdbId && summary.tvdbId !== expectedTvdbId) return undefined;
-  if (imdbId && summary.imdbId && summary.imdbId !== imdbId) return undefined;
-  if (lookupKey) writeRecoveryCache(fetchUpstream, lookupKey, summary);
-  return summary;
+  const tv = await fetchJsonSafe(
+    fetchUpstream,
+    `https://api.themoviedb.org/3/tv/${encodeURIComponent(resolvedTmdbId)}?append_to_response=external_ids&api_key=${encodeURIComponent(tmdbApiKey)}`,
+    signal,
+  );
+  const id = positiveInt(tv?.id);
+  if (!tv || !id) return undefined;
+  const ext = object(tv.external_ids);
+  const seasons = Array.isArray(tv.seasons)
+    ? tv.seasons
+        .map((raw) => object(raw))
+        .filter((s): s is ObjectValue => Boolean(s))
+        .map((s) => ({
+          seasonNumber: positiveInt(s.season_number) ?? 0,
+          airDate: datePrefix(s.air_date) ?? "",
+          episodeCount: positiveInt(s.episode_count) ?? 0,
+        }))
+        .filter((s) => s.seasonNumber >= 2 && s.airDate.length === 10 && s.episodeCount >= 1)
+    : [];
+  return {
+    id,
+    name: stringValue(tv.name),
+    overview: stringValue(tv.overview),
+    posterPath: stringValue(tv.poster_path),
+    firstAirDate: datePrefix(tv.first_air_date),
+    status: stringValue(tv.status),
+    inProduction: tv.in_production === true,
+    tvdbId: numericIdString(ext?.tvdb_id),
+    imdbId: stringValue(ext?.imdb_id),
+    seasons,
+  };
 }
 
 async function fetchVerifiedSequelSeasons<TProvider>(
@@ -409,10 +300,7 @@ async function fetchVerifiedSequelSeasons<TProvider>(
   if (!boundedSeasons.length || signal.aborted) return [];
 
   const seenKitsuIds = new Set<string>([primaryKitsuId]);
-  const seenPositions = new Set<string>();
-  let searchMetasPromise: Promise<ObjectValue[]> | undefined;
-  let searchCandidateFetches = 0;
-  const maxSearchCandidateFetches = 8;
+  let searchMetas: ObjectValue[] | undefined;
 
   async function resolveSeasonVideos(season: TmdbTvSummary["seasons"][number]): Promise<ObjectValue[]> {
     if (signal.aborted) return [];
@@ -468,24 +356,22 @@ async function fetchVerifiedSequelSeasons<TProvider>(
       }
       const firstEpDate = datePrefix(object(seqMeta.videos[0])?.released ?? object(seqMeta.videos[0])?.firstAired);
       if (firstEpDate && daysBetweenDates(firstEpDate, season.airDate) > 1) return [];
-      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds, seenPositions);
+      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds);
     }
 
     // 3. Fallback search ONLY requiring non-movie + title correspondence + exact premiere date + >= 2 eps (when season has >= 2).
-    if (!searchMetasPromise) {
-      searchMetasPromise = deps.readUpstream(
+    if (!searchMetas) {
+      const searchPayload = await deps.readUpstream(
         deps.fetchUpstream,
         deps.resourceUrl(deps.animeProvider, "catalog", "anime", "anisync_search", `search=${encodeURIComponent(baseName)}`),
         "catalog",
         true,
         signal,
-      )
-        .then((searchPayload) => (Array.isArray(searchPayload?.metas)
-          ? searchPayload.metas.map((x) => object(x)).filter((x): x is ObjectValue => Boolean(x))
-          : []))
-        .catch(() => [] as ObjectValue[]);
+      ).catch(() => undefined);
+      searchMetas = Array.isArray(searchPayload?.metas)
+        ? searchPayload.metas.map((x) => object(x)).filter((x): x is ObjectValue => Boolean(x))
+        : [];
     }
-    const searchMetas = await searchMetasPromise;
 
     const minExpectedEps = season.episodeCount >= 2 ? Math.min(season.episodeCount, 2) : 1;
     const candidates = searchMetas
@@ -506,12 +392,11 @@ async function fetchVerifiedSequelSeasons<TProvider>(
       .slice(0, 4);
 
     for (const candidate of candidates) {
-      if (signal.aborted || searchCandidateFetches >= maxSearchCandidateFetches) break;
+      if (signal.aborted) break;
       const candidateId = stringValue(candidate.id);
       if (!candidateId) continue;
       const kid = candidateId.slice(6);
       if (seenKitsuIds.has(kid)) continue;
-      searchCandidateFetches += 1;
       const seqPayload = await deps.readUpstream(
         deps.fetchUpstream,
         deps.resourceUrl(deps.animeProvider, "meta", "series", candidateId),
@@ -533,7 +418,7 @@ async function fetchVerifiedSequelSeasons<TProvider>(
       const closeDayWithSeasonTitle = explicitTitle && daysBetweenDates(firstEpDate, season.airDate) <= 1;
       if (!exactDay && !closeDayWithSeasonTitle) continue;
       seenKitsuIds.add(kid);
-      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds, seenPositions);
+      return collectSeasonVideos(seqMeta.videos, season.seasonNumber, seenVideoIds);
     }
     return [];
   }
@@ -546,19 +431,12 @@ function collectSeasonVideos(
   rawVideos: unknown[],
   seasonNumber: number,
   seenVideoIds: Set<string>,
-  seenPositions?: Set<string>,
 ): ObjectValue[] {
   const out: ObjectValue[] = [];
   for (const rawVideo of rawVideos) {
     const video = object(rawVideo);
     const vid = stringValue(video?.id);
     if (!video || !vid || seenVideoIds.has(vid)) continue;
-    const ep = positiveInt(video.episode);
-    if (ep && seenPositions) {
-      const posKey = `${seasonNumber}:${ep}`;
-      if (seenPositions.has(posKey)) continue;
-      seenPositions.add(posKey);
-    }
     seenVideoIds.add(vid);
     out.push({ ...video, season: seasonNumber });
   }
@@ -589,24 +467,23 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   const signal = AbortSignal.any([deps.signal, AbortSignal.timeout(3_500)]);
 
   const tmdbPromise = deps.tmdbApiKey
-    ? fetchTmdbTvSummary(deps.fetchUpstream, deps.tmdbApiKey, tmdbId, imdbId, signal, tvdbId).catch(() => undefined)
+    ? fetchTmdbTvSummary(deps.fetchUpstream, deps.tmdbApiKey, tmdbId, imdbId, signal).catch(() => undefined)
     : Promise.resolve(undefined);
-  const wrongKitsuPromise = fetchJsonStatusSafe(
+  const wrongKitsuPromise = fetchJsonSafe(
     deps.fetchUpstream,
     `${kitsuApiBase}/anime/${encodeURIComponent(wrongKitsuId)}?include=mappings`,
     signal,
-  );
+  ).catch(() => undefined);
   const tvdbMappingPromise = tvdbId
-    ? lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal, deps.onTransientError)
+    ? lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined)
     : Promise.resolve(undefined);
 
-  const [tmdbTv, wrongRes, prePrimaryKitsu] = await Promise.all([tmdbPromise, wrongKitsuPromise, tvdbMappingPromise]);
-  if (wrongRes.transientError) deps.onTransientError?.();
-  const wrongPayload = wrongRes.data;
+  const [tmdbTv, wrongPayload, prePrimaryKitsu] = await Promise.all([tmdbPromise, wrongKitsuPromise, tvdbMappingPromise]);
   if (tmdbTv) {
-    tmdbId = String(tmdbTv.id);
+    tmdbId ??= String(tmdbTv.id);
     tvdbId ??= tmdbTv.tvdbId;
   }
+  const effectiveImdbId = imdbId ?? tmdbTv?.imdbId;
   if (!tvdbId || signal.aborted) return undefined;
 
   const wrongKitsu = parseKitsuAnime(
@@ -621,7 +498,7 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   const wrongMapsToTvdbSeries = wrongKitsu.thetvdbIds.some((ext) => ext === tvdbId || ext === `${tvdbId}/1`);
   if (!isSmallWrongEntity || wrongMapsToTvdbSeries) return undefined;
 
-  const primaryKitsu = prePrimaryKitsu ?? await lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal, deps.onTransientError);
+  const primaryKitsu = prePrimaryKitsu ?? await lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined);
   // Allow episodeCount === undefined (null on Kitsu for ongoing TV/ONA series); require s1Meta.videos >= 6 below.
   if (!primaryKitsu || primaryKitsu.id === wrongKitsuId ||
       (primaryKitsu.subtype !== "tv" && primaryKitsu.subtype !== "ona") ||
@@ -667,21 +544,13 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   const baseName = tmdbTv?.name ?? stringValue(s1Meta.name) ?? "Series";
 
   const seenVideoIds = new Set<string>();
-  const seenS1Positions = new Set<string>();
   const s1Videos: ObjectValue[] = [];
   for (const raw of s1Meta.videos) {
     const v = object(raw);
     const vid = stringValue(v?.id);
     if (!v || !vid || seenVideoIds.has(vid)) continue;
-    const targetSeason = v.season === 0 ? 0 : 1;
-    const ep = positiveInt(v.episode);
-    if (ep) {
-      const posKey = `${targetSeason}:${ep}`;
-      if (seenS1Positions.has(posKey)) continue;
-      seenS1Positions.add(posKey);
-    }
     seenVideoIds.add(vid);
-    s1Videos.push({ ...v, season: targetSeason });
+    s1Videos.push({ ...v, season: v.season === 0 ? 0 : 1 });
   }
 
   const sequelVideos = tmdbTv?.seasons.length
@@ -694,10 +563,8 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
 
   const recovered: ObjectValue = { ...candidate };
   for (const staleKey of [
-    "imdb_id", "imdbId", "_imdbId", "tmdbId", "_tmdbId", "tvdbId", "_tvdbId",
-    "kitsuId", "_kitsuId", "malId", "_malId", "_anilistId", "_anidbId", "ids",
-    "_metaProvider", "_providerArt", "_rawPosterUrl", "runtime", "cast", "director",
-    "writer", "app_extras", "links",
+    "_kitsuId", "_malId", "_anilistId", "_anidbId", "_metaProvider", "_providerArt",
+    "_rawPosterUrl", "runtime", "cast", "director", "writer", "app_extras", "links",
   ]) {
     delete recovered[staleKey];
   }
@@ -723,15 +590,13 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   if (!stringValue(recovered.logo) && stringValue(s1Meta.logo)) recovered.logo = s1Meta.logo;
   if (!stringValue(recovered.background) && stringValue(s1Meta.background)) recovered.background = s1Meta.background;
   if (Array.isArray(s1Meta.links)) recovered.links = s1Meta.links;
-  const verifiedImdbId = tmdbTv?.imdbId ?? (requestedId.startsWith("tt") ? requestedId : undefined);
-  const verifiedTmdbId = tmdbTv ? String(tmdbTv.id) : (requestedId.startsWith("tmdb:") ? requestedId.slice(5) : undefined);
-  if (verifiedImdbId) recovered.imdb_id = verifiedImdbId;
-  if (verifiedTmdbId) recovered.tmdbId = positiveInt(verifiedTmdbId) ?? verifiedTmdbId;
+  if (effectiveImdbId) recovered.imdb_id = effectiveImdbId;
+  if (tmdbId) recovered.tmdbId = positiveInt(tmdbId) ?? tmdbId;
   if (tvdbId) recovered.tvdbId = positiveInt(tvdbId) ?? tvdbId;
   if (primaryFull?.malId) recovered.malId = primaryFull.malId;
   recovered.ids = {
-    ...(verifiedImdbId ? { imdb: verifiedImdbId } : {}),
-    ...(verifiedTmdbId ? { tmdb: positiveInt(verifiedTmdbId) ?? verifiedTmdbId } : {}),
+    ...(effectiveImdbId ? { imdb: effectiveImdbId } : {}),
+    ...(tmdbId ? { tmdb: positiveInt(tmdbId) ?? tmdbId } : {}),
     ...(tvdbId ? { tvdb: positiveInt(tvdbId) ?? tvdbId } : {}),
     kitsu: Number(primaryKitsu.id),
     ...(primaryFull?.malId ? { mal: primaryFull.malId } : {}),
@@ -780,7 +645,7 @@ export async function recoverHijackedAnimeSeriesCatalogCard<TProvider>(
   const signal = AbortSignal.any([deps.signal, AbortSignal.timeout(1_100)]);
 
   const tmdbPromise = deps.tmdbApiKey
-    ? fetchTmdbTvSummary(deps.fetchUpstream, deps.tmdbApiKey, tmdbId, imdbId, signal, tvdbId).catch(() => undefined)
+    ? fetchTmdbTvSummary(deps.fetchUpstream, deps.tmdbApiKey, tmdbId, imdbId, signal).catch(() => undefined)
     : Promise.resolve(undefined);
   const tvdbPromise = tvdbId
     ? lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined)
@@ -788,7 +653,7 @@ export async function recoverHijackedAnimeSeriesCatalogCard<TProvider>(
 
   const [tmdbTv, prePrimaryKitsu] = await Promise.all([tmdbPromise, tvdbPromise]);
   if (tmdbTv) {
-    tmdbId = String(tmdbTv.id);
+    tmdbId ??= String(tmdbTv.id);
     tvdbId ??= tmdbTv.tvdbId;
   }
   const effectiveImdbId = imdbId ?? tmdbTv?.imdbId;
@@ -837,6 +702,8 @@ export async function recoverHijackedAnimeSeriesCatalogCard<TProvider>(
   }
 
   const startYear = primaryStartYear ?? tmdbStartYear ?? yearPrefix(s1Meta?.releaseInfo);
+  const cardYear = yearPrefix(card.releaseInfo ?? card.year);
+  if (cardYear && startYear && cardYear === startYear) return undefined;
 
   const ongoing = Boolean(tmdbTv && (tmdbTv.status === "Returning Series" || tmdbTv.inProduction || tmdbTv.seasons.length > 0));
   const releaseInfo = ongoing && startYear ? `${startYear}-` : startYear ?? stringValue(s1Meta?.releaseInfo);

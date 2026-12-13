@@ -91,40 +91,21 @@ export function normalizePrefs(raw: unknown): InstallPrefs | undefined {
   return { watchlists: input.watchlists };
 }
 
-const setupKeyCache = new Map<string, Promise<SetupKeys | undefined>>();
-
-export function setupKey(secret?: string): Promise<SetupKeys | undefined> {
-  if (!secret || !/^[a-f0-9]{64}$/i.test(secret) || /^0{64}$/.test(secret)) return Promise.resolve(undefined);
-  const hit = setupKeyCache.get(secret);
-  if (hit) {
-    setupKeyCache.delete(secret);
-    setupKeyCache.set(secret, hit);
-    return hit;
-  }
-  const derived = (async (): Promise<SetupKeys | undefined> => {
-    const bytes = Uint8Array.from(secret.match(/.{2}/g) ?? [], (hex) => parseInt(hex, 16));
-    const [v1, master] = await Promise.all([
-      crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]),
-      crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]),
-    ]);
-    const v2 = await crypto.subtle.deriveKey(
-      { name: "HKDF", hash: "SHA-256", salt: hkdfSalt, info: hkdfInfo },
-      master,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["encrypt", "decrypt"],
-    );
-    return { v1, v2 };
-  })().catch((err) => {
-    if (setupKeyCache.get(secret) === derived) setupKeyCache.delete(secret);
-    throw err;
-  });
-  if (setupKeyCache.size >= 8) {
-    const oldest = setupKeyCache.keys().next().value;
-    if (oldest !== undefined) setupKeyCache.delete(oldest);
-  }
-  setupKeyCache.set(secret, derived);
-  return derived;
+export async function setupKey(secret?: string): Promise<SetupKeys | undefined> {
+  if (!secret || !/^[a-f0-9]{64}$/i.test(secret) || /^0{64}$/.test(secret)) return undefined;
+  const bytes = Uint8Array.from(secret.match(/.{2}/g) ?? [], (hex) => parseInt(hex, 16));
+  const [v1, master] = await Promise.all([
+    crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]),
+    crypto.subtle.importKey("raw", bytes, "HKDF", false, ["deriveKey"]),
+  ]);
+  const v2 = await crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: hkdfSalt, info: hkdfInfo },
+    master,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  return { v1, v2 };
 }
 
 export async function newInstall(links: InstallLinks, keys: SetupKeys, prefs?: InstallPrefs) {

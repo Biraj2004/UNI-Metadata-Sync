@@ -1,13 +1,6 @@
 # UnifiedMeta handoff
 
-Updated 14 December 2026.
-
-## Antigravity handoff audit
-
-- Production baseline is `975d03e`. Local `main` has three unpublished Antigravity commits plus reviewed worktree changes. The last ten commits cover title formatting, one-time metadata serialization, annotation overlap, OVA recovery, TMDB poster downsizing, identity validation, scoped recovery caches and resilience.
-- Retained tenant-scoped recovery, verified TVDB enrichment and transient-error retries. Corrected a false catalog miss when Backup does not advertise a slow Primary's catalog. Duplicate episode coordinates now prefer the exact parent video ID when it is unique. Recovery requires TMDB details for the requested TMDB ID. Existing edge snapshots remain addressable across version bumps. Kept the production manifest, metadata and catalog freshness windows and the existing in-memory limits.
-- Verified `95/95` gateway tests, typecheck, lint, build and Cloudflare packaging dry run. The connected Android phone used cellular NR SA with Wi-Fi disabled. Native Nuvio rendered Home, movie details, Tomodachi Game and One Piece. Native Tomodachi Game displayed two filename-shaped labels, while UnifiedMeta returned 12 unique IDs and clean labels on the phone's web trace. The native source still needs per-addon attribution. See the [compatibility report](COMPATIBILITY-REPORT.md#antigravity-handoff--14-december-2026).
-- The candidate has no public test endpoint and production has not been updated for this audit. A phone-to-edge A/B, isolated addon attribution in native Nuvio, controlled weak-network samples and production CPU measurements remain release gates.
+Updated 13 December 2026.
 
 ## `v0.6.0` — Pre-formatted `[𝗧𝗶𝘁𝗹𝗲: ...]` cache publication & zero-parse warm hits
 

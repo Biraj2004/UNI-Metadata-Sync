@@ -67,18 +67,15 @@ export function text(value: unknown, safe: Safe): value is string {
   return typeof value === "string" && value.length <= 16_384 && safe(value);
 }
 
-function parseSafeHttpsUrl(value: string, safe: Safe): URL | undefined {
-  if (value.length > 4096 || !safe(value)) return undefined;
+function isSafeHttpsUrl(value: string, safe: Safe): boolean {
+  if (value.length > 4096 || !safe(value)) return false;
   const url = URL.parse(value);
-  if (
-    url?.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    credentialQuery.test(decode(url.search) ?? url.search)
-  ) {
-    return undefined;
-  }
-  return url;
+  return Boolean(
+    url?.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    !credentialQuery.test(decode(url.search) ?? url.search),
+  );
 }
 
 const tmdbOriginalRasterPattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
@@ -89,8 +86,9 @@ function tmdbTargetSize(field?: string): "w500" | "w1280" {
   return "w500";
 }
 
-function optimizeParsedArtworkUrl(value: string, parsed: URL, field?: string): string {
-  if (parsed.hostname !== "image.tmdb.org" || parsed.search) return value;
+function optimizeArtworkUrl(value: string, field?: string): string {
+  const parsed = URL.parse(value);
+  if (!parsed || parsed.hostname !== "image.tmdb.org" || parsed.search) return value;
   const target = tmdbTargetSize(field);
   const match = target === "w500"
     ? tmdbOversizePosterPattern.exec(parsed.pathname)
@@ -98,21 +96,14 @@ function optimizeParsedArtworkUrl(value: string, parsed: URL, field?: string): s
   return match ? `https://image.tmdb.org/t/p/${target}/${match[1]}` : value;
 }
 
-function isSafeHttpsUrl(value: string, safe: Safe): boolean {
-  return Boolean(parseSafeHttpsUrl(value, safe));
-}
-
-export function safeArtworkUrl(value: unknown, safe: Safe, field?: string): string | undefined {
+function safeArtworkUrl(value: unknown, safe: Safe, field?: string): string | undefined {
   if (typeof value !== "string" || value.length > 4096) return undefined;
-  const direct = parseSafeHttpsUrl(value, safe);
-  if (direct) return optimizeParsedArtworkUrl(value, direct, field);
+  if (isSafeHttpsUrl(value, safe)) return optimizeArtworkUrl(value, field);
   const parsed = URL.parse(value);
   if (parsed?.protocol !== "https:") return undefined;
   for (const param of ["url", "fallback"]) {
     const candidate = parsed.searchParams.get(param);
-    if (!candidate) continue;
-    const safeCandidate = parseSafeHttpsUrl(candidate, safe);
-    if (safeCandidate) return optimizeParsedArtworkUrl(candidate, safeCandidate, field);
+    if (candidate && isSafeHttpsUrl(candidate, safe)) return optimizeArtworkUrl(candidate, field);
   }
   return undefined;
 }
@@ -267,24 +258,14 @@ function displayFields(input: ObjectValue, safe: Safe): ObjectValue {
   return output;
 }
 
-const videoFileExtension = /\.(?:mkv|mp4|avi|m4v|webm|ts|mov|m2ts|flv|wmv|iso)(?=$|[\s[\](){},;])/i;
-const releaseLabel = /\b(?:s\d{1,3}e\d{1,4}|ep?\.?\s*\d{1,4})\b/i;
-const encodeLabel = /\b(?:\d{3,4}p|blu[ .-]?ray|web[ .-]?(?:dl|rip)|x26[45]|h\.?26[45]|hevc|av1|aac|ddp|flac|remux)\b/i;
-const leadingReleaseGroupPattern = /^\s*\[[^\]]{2,40}[[\]]\s*.+?(?:\b(?:\d{3,4}p|hevc|x26[45]|h\.?26[45]|web[ .-]?(?:dl|rip)|blu[ .-]?ray)\b|\s-\s*\d{1,4}(?:v\d)?$)/i;
-const dotDelimitedReleasePattern = /^[^\s]+\.[^\s]+\..*\b(?:\d{3,4}p|hevc|x26[45]|h\.?26[45]|web[ .-]?(?:dl|rip)|blu[ .-]?ray|remux)\b/i;
-
-function isFilenameOrReleaseTitle(value: string): boolean {
-  const trimmed = value.trim();
-  const normalized = trimmed.replaceAll("_", " ");
-  return videoFileExtension.test(trimmed) ||
-    leadingReleaseGroupPattern.test(normalized) ||
-    dotDelimitedReleasePattern.test(trimmed) ||
-    (releaseLabel.test(normalized) && encodeLabel.test(normalized));
-}
+const videoFileExtension = /\.(?:mkv|mp4|avi|m4v|webm|ts)$/i;
+const releaseLabel = /\bs\d{1,3}e\d{1,4}\b/i;
+const encodeLabel = /\b(?:\d{3,4}p|blu[ .-]?ray|web[ .-]?(?:dl|rip)|x26[45]|hevc)\b/i;
 
 function episodeLabel(value: unknown, safe: Safe): string | undefined {
   if (!text(value, safe) || !value.trim()) return undefined;
-  if (isFilenameOrReleaseTitle(value)) return undefined;
+  const label = value.replaceAll("_", " ");
+  if (videoFileExtension.test(value.trim()) || (releaseLabel.test(label) && encodeLabel.test(label))) return undefined;
   return value;
 }
 
@@ -292,11 +273,6 @@ function videoEntry(value: unknown, safe: Safe) {
   const entry = object(value);
   if (!entry || typeof entry.id !== "string" || !videoPattern.test(entry.id) || !safe(entry.id)) return;
   const video: ObjectValue = { id: entry.id, ...displayFields(entry, safe) };
-  for (const field of ["overview", "description"] as const) {
-    if (typeof video[field] === "string" && isFilenameOrReleaseTitle(video[field])) {
-      delete video[field];
-    }
-  }
   const title = episodeLabel(entry.title, safe);
   const name = episodeLabel(entry.name, safe);
   if (title) video.title = title;
@@ -307,13 +283,9 @@ function videoEntry(value: unknown, safe: Safe) {
   for (const field of ["season", "episode", "number"]) {
     const position = entry[field];
     if (position === undefined || position === null) continue;
-    if (number(position) && Number.isInteger(position) && position >= 0) {
-      video[field] = position;
-    } else if (typeof position === "string" && /^[0-9]{1,8}$/.test(position)) {
-      video[field] = Number.parseInt(position, 10);
-    } else {
-      return;
-    }
+    if (!(number(position) && Number.isInteger(position) && position >= 0) &&
+        !(typeof position === "string" && /^[0-9]{1,8}$/.test(position))) return;
+    video[field] = position;
   }
   return video;
 }
@@ -662,19 +634,7 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
   if (entry.videos !== undefined && entry.videos !== null) {
     if (!Array.isArray(entry.videos)) return;
     const videos = new Map<unknown, ObjectValue>();
-    const positionToId = new Map<string, string>();
     const flags = new Map<unknown, EpisodeAnnotation | null>();
-    const normalizeLabelForPosition = (item: ObjectValue) => {
-      const rawLabel = typeof item.title === "string" ? item.title : typeof item.name === "string" ? item.name : "";
-      return rawLabel.replace(annotationPrefixPattern, "").replace(/[`’']/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
-    };
-    const isRichLabel = (label: string) => Boolean(label && !placeholderTitlePattern.test(label));
-    const parentId = String(entry.id);
-    const nativeVideoId = (item: ObjectValue) => {
-      const id = String(item.id);
-      return id === `${parentId}:${item.season}:${item.episode}` ||
-        (parentId.startsWith("kitsu:") && id === `${parentId}:${item.episode}`);
-    };
     for (const value of entry.videos) {
       const video = videoEntry(value, safe);
       if (!video) {
@@ -692,37 +652,12 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
         if (JSON.stringify(previous) !== JSON.stringify(video)) return;
         continue;
       }
-      if (typeof video.season === "number" && typeof video.episode === "number" && video.episode > 0) {
-        const posKey = `${video.season}:${video.episode}`;
-        const existingId = positionToId.get(posKey);
-        if (existingId && existingId !== String(video.id)) {
-          const existing = videos.get(existingId)!;
-          const prevLabel = normalizeLabelForPosition(existing);
-          const nextLabel = normalizeLabelForPosition(video);
-          if (isRichLabel(prevLabel) && isRichLabel(nextLabel) && prevLabel !== nextLabel) {
-            // Incompatible episode identities claiming the exact same (season, episode) coordinate.
-            return;
-          }
-          const previousNative = nativeVideoId(existing);
-          const nextNative = nativeVideoId(video);
-          if (previousNative === nextNative) return;
-          onMalformedVideo?.();
-          if (nextNative) {
-            videos.delete(existingId);
-            positionToId.set(posKey, String(video.id));
-            videos.set(video.id, video);
-          }
-          continue;
-        }
-        positionToId.set(posKey, String(video.id));
-      }
       videos.set(video.id, video);
     }
     if (entry.videos.length && !videos.size) return;
     const roster = [...videos.values()];
     const genres = Array.isArray(result.genres) ? result.genres : [result.genres];
     const anime = entry.type === "anime" || entry.id.startsWith("kitsu:") || genres.some((genre) => genre === "Anime") ||
-      knownIds.kitsu !== undefined || knownIds.mal !== undefined || knownIds.anilist !== undefined ||
       roster.some((video) => String(video.id).startsWith("kitsu:"));
     const kept = anime ? pruneUnreleasedPlaceholders(roster, nowMs) : roster;
     if (flags.size) for (const video of kept) {
