@@ -533,12 +533,24 @@ export function formatMetaDescription(name: unknown, description: unknown): stri
     return typeof description === "string" ? description : undefined;
   }
   const cleanName = name.trim().replace(/\s+/g, " ");
-  const headerLine = toBoldSans(`Title: ${cleanName}`);
+  const bareHeader = toBoldSans(`Title: ${cleanName}`);
+  const headerLine = `[${bareHeader}]`;
 
   let raw = typeof description === "string" ? description : "";
-  if (raw === headerLine) return headerLine;
-  if (raw.startsWith(`${headerLine}\r\n`)) raw = raw.slice(headerLine.length + 2);
-  else if (raw.startsWith(`${headerLine}\n`)) raw = raw.slice(headerLine.length + 1);
+  for (const prefix of [headerLine, bareHeader]) {
+    if (raw === prefix) {
+      raw = "";
+      break;
+    }
+    if (raw.startsWith(`${prefix}\r\n`)) {
+      raw = raw.slice(prefix.length + 2);
+      break;
+    }
+    if (raw.startsWith(`${prefix}\n`)) {
+      raw = raw.slice(prefix.length + 1);
+      break;
+    }
+  }
 
   const { airing, synopsis } = stripAiringAndPreserveSynopsis(raw);
   const head = airing ? `${headerLine}\n${airing}` : headerLine;

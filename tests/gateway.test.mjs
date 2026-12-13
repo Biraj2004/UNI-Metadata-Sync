@@ -726,7 +726,7 @@ test("sanitizes private artwork, extracts safe decorator fallback, and strips em
   const payload = await result.json();
   assert.equal(payload.meta.poster, "https://cdn.example/safe-original.jpg");
   assert.equal(payload.meta.logo, undefined);
-  assert.equal(payload.meta.description, "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗲𝗮𝗰𝗵");
+  assert.equal(payload.meta.description, "[𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗲𝗮𝗰𝗵]");
   assert.equal(payload.meta.videos[0].streams, undefined);
   assert.equal(payload.meta.background, "https://cdn.example/back.jpg");
   assert.equal(payload.meta.behaviorHints.defaultVideoId, native.videos[0].id);
@@ -993,7 +993,7 @@ test("recovers an exact IMDb movie and movie catalog from backup when primary fa
   const { manifestPath } = await (await setup(h)).json();
   const response = await h.request(manifestPath.replace("manifest.json", "meta/movie/tt1375666.json"));
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { meta: { ...movie, description: "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻" } });
+  assert.deepEqual(await response.json(), { meta: { ...movie, description: "[𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻]" } });
   assert.deepEqual(h.calls.slice(3).map(({ url }) => url.pathname), [
     "/stremio/primary-profile/meta/movie/tt1375666.json",
     "/stremio/backup-profile/meta/movie/tt1375666.json",
@@ -1359,7 +1359,7 @@ test("uses AIOMETADATA_BACKUP_ORIGIN for cross-host single-tenant movie failover
   // Movie meta & movie catalog recover from backup-aio.example; series meta refuses backup mixing
   const movieMetaRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/tt1375666.json`), singleTenantEnv);
   assert.equal(movieMetaRes.status, 200);
-  assert.deepEqual(await movieMetaRes.json(), { meta: { ...movie, description: "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻" } });
+  assert.deepEqual(await movieMetaRes.json(), { meta: { ...movie, description: "[𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻]" } });
 
   const seriesMetaRes = await h.fetch(new Request(`http://localhost:8787/${key}/meta/series/tt0434665.json`), singleTenantEnv);
   assert.equal(seriesMetaRes.status, 503);
@@ -2114,7 +2114,7 @@ test("serves expired last-known-good response instead of 503 when upstream subse
   const fallback = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env);
   assert.equal(fallback.status, 200);
   assert.equal(fallback.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual((await fallback.json()).meta, { ...film, description: "𝗧𝗶𝘁𝗹𝗲: 𝗧𝗵𝗲 𝗣𝗿𝗲𝘀𝘁𝗶𝗴𝗲\n\nCached overview" });
+  assert.deepEqual((await fallback.json()).meta, { ...film, description: "[𝗧𝗶𝘁𝗹𝗲: 𝗧𝗵𝗲 𝗣𝗿𝗲𝘀𝘁𝗶𝗴𝗲]\n\nCached overview" });
 
   clock += 24 * 3600_000;
   const expired = await h.fetch(new Request(`http://localhost:8787/${key}/meta/movie/${film.id}.json`), env);
@@ -2167,7 +2167,7 @@ test("recovers missing core movie fields from verified Backup when Primary retur
   });
   assert.equal(res.status, 200);
   const { meta } = await res.json();
-  assert.equal(meta.description, "𝗧𝗶𝘁𝗹𝗲: 𝗧𝗵𝗲 𝗣𝗿𝗲𝘀𝘁𝗶𝗴𝗲\n\nRecovered overview");
+  assert.equal(meta.description, "[𝗧𝗶𝘁𝗹𝗲: 𝗧𝗵𝗲 𝗣𝗿𝗲𝘀𝘁𝗶𝗴𝗲]\n\nRecovered overview");
   assert.equal(meta.poster, richBackup.poster);
   assert.equal(meta.background, richBackup.background);
   assert.equal(meta.runtime, richBackup.runtime);
@@ -3168,13 +3168,13 @@ test("formats meta.description with Unicode sans-serif bold Title and normalized
   assert.equal(formatMetaDescription("", undefined), undefined);
 
   // Missing or empty description -> title only, no trailing blank lines.
-  assert.equal(formatMetaDescription("Inception", undefined), "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻");
-  assert.equal(formatMetaDescription("Inception", "  \r\n\r\n "), "𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻");
+  assert.equal(formatMetaDescription("Inception", undefined), "[𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻]");
+  assert.equal(formatMetaDescription("Inception", "  \r\n\r\n "), "[𝗧𝗶𝘁𝗹𝗲: 𝗜𝗻𝗰𝗲𝗽𝘁𝗶𝗼𝗻]");
 
   // Only airing line -> title + airing line, no trailing blank lines.
   assert.equal(
     formatMetaDescription("Black Clover Season 2", "  \r\n[Next Airing: Episode 12 releases in 6d]\r\n\r\n  "),
-    "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮\n[Next Airing: Episode 12 releases in 6d]",
+    "[𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮]\n[Next Airing: Episode 12 releases in 6d]",
   );
 
   // Airing line in middle and duplicated -> moved to line 2 once, synopsis paragraph break preserved.
@@ -3183,16 +3183,16 @@ test("formats meta.description with Unicode sans-serif bold Title and normalized
       "Black Clover Season 2",
       "First paragraph.\r\n\r\n[Next Airing: Episode 12 releases in 6d]\r\n\r\nSecond [Next Airing: Episode 12 releases in 6d] paragraph.",
     ),
-    "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮\n[Next Airing: Episode 12 releases in 6d]\n\nFirst paragraph.\r\n\r\nSecond paragraph.",
+    "[𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮]\n[Next Airing: Episode 12 releases in 6d]\n\nFirst paragraph.\r\n\r\nSecond paragraph.",
   );
 
   // Airing line at end with CRLF and leading spaces around header -> moved to line 2, no trailing blank line.
   assert.equal(
     formatMetaDescription("One Piece", "  \r\n\r\n  Luffy sets sail.\r\nTwo lines.\r\n[Next Airing: Ep 1182 in 3d]\r\n\r\n"),
-    "𝗧𝗶𝘁𝗹𝗲: 𝗢𝗻𝗲 𝗣𝗶𝗲𝗰𝗲\n[Next Airing: Ep 1182 in 3d]\n\nLuffy sets sail.\r\nTwo lines.",
+    "[𝗧𝗶𝘁𝗹𝗲: 𝗢𝗻𝗲 𝗣𝗶𝗲𝗰𝗲]\n[Next Airing: Ep 1182 in 3d]\n\nLuffy sets sail.\r\nTwo lines.",
   );
 
-  // Running twice produces identical output across all variants.
+  // Running twice produces identical output across all variants (and upgrades unbracketed header cleanly).
   const samples = [
     ["Cruella", undefined],
     ["Black Clover Season 2", "[Next Airing: Ep 12 in 6d]"],
@@ -3204,31 +3204,35 @@ test("formats meta.description with Unicode sans-serif bold Title and normalized
     const twice = formatMetaDescription(n, once);
     assert.equal(twice, once);
   }
+  assert.equal(
+    formatMetaDescription("One Piece", "𝗧𝗶𝘁𝗹𝗲: 𝗢𝗻𝗲 𝗣𝗶𝗲𝗰𝗲\n\nLuffy sets sail."),
+    "[𝗧𝗶𝘁𝗹𝗲: 𝗢𝗻𝗲 𝗣𝗶𝗲𝗰𝗲]\n\nLuffy sets sail.",
+  );
 
   // Newlines / double spaces in meta.name collapse to one space.
   assert.equal(
     formatMetaDescription("Re:ZERO  \n  Starting\t\tLife   09", "Subaru wakes up."),
-    "𝗧𝗶𝘁𝗹𝗲: 𝗥𝗲:𝗭𝗘𝗥𝗢 𝗦𝘁𝗮𝗿𝘁𝗶𝗻𝗴 𝗟𝗶𝗳𝗲 𝟬𝟵\n\nSubaru wakes up.",
+    "[𝗧𝗶𝘁𝗹𝗲: 𝗥𝗲:𝗭𝗘𝗥𝗢 𝗦𝘁𝗮𝗿𝘁𝗶𝗻𝗴 𝗟𝗶𝗳𝗲 𝟬𝟵]\n\nSubaru wakes up.",
   );
 
   // Accented letters: normalize only title to NFD before bolding, keep synopsis accents untouched (NFC).
   assert.equal(
     formatMetaDescription("Pokémon Amélie", "Pokémon Amélie résumé"),
-    "𝗧𝗶𝘁𝗹𝗲: 𝗣𝗼𝗸𝗲́𝗺𝗼𝗻 𝗔𝗺𝗲́𝗹𝗶𝗲\n\nPokémon Amélie résumé",
+    "[𝗧𝗶𝘁𝗹𝗲: 𝗣𝗼𝗸𝗲́𝗺𝗼𝗻 𝗔𝗺𝗲́𝗹𝗶𝗲]\n\nPokémon Amélie résumé",
   );
 
-  // Japanese, non-Latin, punctuation, and symbols kept intact; Latin/digits bolded.
+  // Japanese, non-Latin, punctuation, inner brackets, and symbols kept intact; Latin/digits bolded.
   assert.equal(
     formatMetaDescription("進撃の巨人: The Final Season! ★ [2024]", "Final arc."),
-    "𝗧𝗶𝘁𝗹𝗲: 進撃の巨人: 𝗧𝗵𝗲 𝗙𝗶𝗻𝗮𝗹 𝗦𝗲𝗮𝘀𝗼𝗻! ★ [𝟮𝟬𝟮𝟰]\n\nFinal arc.",
+    "[𝗧𝗶𝘁𝗹𝗲: 進撃の巨人: 𝗧𝗵𝗲 𝗙𝗶𝗻𝗮𝗹 𝗦𝗲𝗮𝘀𝗼𝗻! ★ [𝟮𝟬𝟮𝟰]]\n\nFinal arc.",
   );
 
   // Very long title not truncated; no season number guessed when missing.
   const longName = "WorldEnd: What Do You Do at the End of the World? Are You Busy? Will You Save Us? Extended Title Edition 2026";
   const expectedLongBold =
-    "𝗧𝗶𝘁𝗹𝗲: 𝗪𝗼𝗿𝗹𝗱𝗘𝗻𝗱: 𝗪𝗵𝗮𝘁 𝗗𝗼 𝗬𝗼𝘂 𝗗𝗼 𝗮𝘁 𝘁𝗵𝗲 𝗘𝗻𝗱 𝗼𝗳 𝘁𝗵𝗲 𝗪𝗼𝗿𝗹𝗱? 𝗔𝗿𝗲 𝗬𝗼𝘂 𝗕𝘂𝘀𝘆? 𝗪𝗶𝗹𝗹 𝗬𝗼𝘂 𝗦𝗮𝘃𝗲 𝗨𝘀? 𝗘𝘅𝘁𝗲𝗻𝗱𝗲𝗱 𝗧𝗶𝘁𝗹𝗲 𝗘𝗱𝗶𝘁𝗶𝗼𝗻 𝟮𝟬𝟮𝟲";
+    "[𝗧𝗶𝘁𝗹𝗲: 𝗪𝗼𝗿𝗹𝗱𝗘𝗻𝗱: 𝗪𝗵𝗮𝘁 𝗗𝗼 𝗬𝗼𝘂 𝗗𝗼 𝗮𝘁 𝘁𝗵𝗲 𝗘𝗻𝗱 𝗼𝗳 𝘁𝗵𝗲 𝗪𝗼𝗿𝗹𝗱? 𝗔𝗿𝗲 𝗬𝗼𝘂 𝗕𝘂𝘀𝘆? 𝗪𝗶𝗹𝗹 𝗬𝗼𝘂 𝗦𝗮𝘃𝗲 𝗨𝘀? 𝗘𝘅𝘁𝗲𝗻𝗱𝗲𝗱 𝗧𝗶𝘁𝗹𝗲 𝗘𝗱𝗶𝘁𝗶𝗼𝗻 𝟮𝟬𝟮𝟲]";
   assert.equal(formatMetaDescription(longName, "Overview."), `${expectedLongBold}\n\nOverview.`);
-  assert.equal(formatMetaDescription("Frieren", "An elf mage travels."), "𝗧𝗶𝘁𝗹𝗲: 𝗙𝗿𝗶𝗲𝗿𝗲𝗻\n\nAn elf mage travels.");
+  assert.equal(formatMetaDescription("Frieren", "An elf mage travels."), "[𝗧𝗶𝘁𝗹𝗲: 𝗙𝗿𝗶𝗲𝗿𝗲𝗻]\n\nAn elf mage travels.");
 });
 
 test("caches raw meta description in L1/L2, formats only on response across old u2 tokens, and leaves episodes and catalogs untouched", async () => {
@@ -3314,7 +3318,7 @@ test("caches raw meta description in L1/L2, formats only on response across old 
     assert.equal(meta1.videos[0].overview, "Original episode overview.");
     assert.equal(
       meta1.description,
-      "𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮\n[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
+      "[𝗧𝗶𝘁𝗹𝗲: 𝗕𝗹𝗮𝗰𝗸 𝗖𝗹𝗼𝘃𝗲𝗿 𝗦𝗲𝗮𝘀𝗼𝗻 𝟮]\n[Next Airing: Episode 12 releases in 6d]\n\nAs tyranny engulfs the Clover Kingdom...",
     );
 
     // 2. Verify L2 cached payload stored raw upstream description (no bold Title baked into cache).
