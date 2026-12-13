@@ -124,7 +124,8 @@ const animeUpstreamRefreshMs = 18_000;
 const animeCapabilityGraceMs = 15 * 60_000;
 const annotationTTL = 6 * 3_600_000;
 const maxDataCacheEntries = 96;
-const maxDataCacheBytes = 8 * 1024 * 1024;
+const maxDataCacheBytes = 12 * 1024 * 1024;
+const maxL1EntryBytes = 3_200_000;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
 const gatewayVersion = "0.6.0";
 const emptyMeta = { meta: {} };
@@ -931,7 +932,7 @@ export function createGateway(
       ctx.waitUntil((async () => {
         const req = await edgeCacheRequest(`cap:v2:${key}`);
         await edge.put(req, new Response(JSON.stringify(record), {
-          headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
+          headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" },
         }));
       })().catch(() => undefined));
     }
@@ -963,7 +964,7 @@ export function createGateway(
   function storeData(key: string, entry: Omit<DataCacheEntry, "bytes" | "bodyJson"> & { bodyJson?: string }, ctx?: ExecutionContext): string {
     const bodyJson = entry.bodyJson ?? JSON.stringify(entry.body);
     const approxBytes = bodyJson.length * 2;
-    if (approxBytes <= 2_200_000) {
+    if (approxBytes <= maxL1EntryBytes) {
       const existing = dataCache.get(key);
       if (existing) {
         cachedBytes = Math.max(0, cachedBytes - existing.bytes);
@@ -1065,7 +1066,7 @@ export function createGateway(
       };
       const expired = isEntryExpired(entry, ts);
       const l1Current = dataCache.get(key);
-      if (!expired && entry.bytes <= 2_200_000 && (!l1Current || isEntryExpired(l1Current, ts))) {
+      if (!expired && entry.bytes <= maxL1EntryBytes && (!l1Current || isEntryExpired(l1Current, ts))) {
         storeData(key, entry);
       }
       return { hit: entry, stale: ts > entry.freshUntil, expired };
@@ -1595,13 +1596,13 @@ export function createGateway(
       return { header: "private, no-store" };
     }
     const { dynamic, nextReleaseMs } = isDynamicMeta(next, ts);
-    const freshMs = failover ? 30_000 : dynamic ? 120_000 : 900_000;
-    const staleMs = failover ? 90_000 : dynamic ? 600_000 : 3_600_000;
+    const freshMs = failover ? 30_000 : dynamic ? 180_000 : 900_000;
+    const staleMs = failover ? 90_000 : dynamic ? 1_200_000 : 3_600_000;
     const header = failover
       ? "private, max-age=30, stale-while-revalidate=90"
       : dynamic
-        ? "private, max-age=90, stale-while-revalidate=300"
-        : "private, max-age=600, stale-while-revalidate=1800";
+        ? "private, max-age=120, stale-while-revalidate=600"
+        : "private, max-age=600, stale-while-revalidate=3600";
     const bodyJson = storeData(cacheKey, {
       body: formattedMetaPayload(next),
       header,
@@ -1629,11 +1630,11 @@ export function createGateway(
     if (!metas.length || isWatchlist) return { header: "private, no-store" };
     const ts = now();
     const volatile = failover || parsedExtras.has("search") || liveCatalogPattern.test(upstreamId);
-    const freshMs = failover ? 30_000 : volatile ? 45_000 : 180_000;
-    const staleMs = failover ? 90_000 : volatile ? 180_000 : 900_000;
+    const freshMs = failover ? 30_000 : volatile ? 45_000 : 300_000;
+    const staleMs = failover ? 90_000 : volatile ? 180_000 : 1_800_000;
     const header = volatile
       ? "private, max-age=30, stale-while-revalidate=90"
-      : "private, max-age=120, stale-while-revalidate=600";
+      : "private, max-age=180, stale-while-revalidate=900";
     const bodyJson = storeData(cacheKey, {
       body: { metas },
       header,
@@ -1706,9 +1707,10 @@ export function createGateway(
       if (segments.length === 1 && segments[0] === "manifest.json") {
         const deadline = AbortSignal.timeout(foregroundTimeoutMs);
         const primaryDeadline = backup ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
+        const manifestGrace = isPrimaryCoolingDown(scope) ? 0 : animeCapabilityGraceMs;
         const models = await Promise.all([
-          primary && getCapabilities(primary, safe, scope, primaryDeadline, ctx, 0, deadline),
-          anime && getCapabilities(anime, safe, scope, deadline, ctx),
+          primary && getCapabilities(primary, safe, scope, primaryDeadline, ctx, manifestGrace, deadline),
+          anime && getCapabilities(anime, safe, scope, deadline, ctx, animeCapabilityGraceMs, deadline),
         ]);
         let catalogs = models.flatMap((model) => model?.catalogs ?? []);
         const meta = models.flatMap((model) => model?.meta ?? []);

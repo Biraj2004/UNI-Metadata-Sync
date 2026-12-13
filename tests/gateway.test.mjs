@@ -4004,3 +4004,101 @@ test("property invariant: randomized release filenames, string episode coordinat
   }, safe, true);
   assert.equal(conflicted, undefined);
 });
+
+test("memoizes setupKey per secret, caches cap:v2 for 3600s with SWR manifest delivery, and admits >2.2 MB payloads to L1", async () => {
+  const s1 = "12".repeat(32);
+  const s2 = "34".repeat(32);
+  const p1a = setupKey(s1);
+  const p1b = setupKey(s1);
+  const p2 = setupKey(s2);
+  assert.equal(p1a, p1b);
+  assert.notEqual(p1a, p2);
+  assert.equal(await p1a, await p1b);
+
+  const prevCaches = globalThis.caches;
+  const edgeStore = new Map();
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const hit = edgeStore.get(typeof req === "string" ? req : req.url);
+        return hit ? hit.clone() : undefined;
+      },
+      async put(req, res) {
+        edgeStore.set(typeof req === "string" ? req : req.url, res.clone());
+      },
+    },
+  };
+  let clock = Date.parse("2026-12-13T10:00:00Z");
+  let manifestHits = 0;
+  let metaHits = 0;
+  const bigOverview = "A".repeat(1_200);
+  const bigSeries = {
+    id: "tt0388629",
+    type: "series",
+    name: "Large Series",
+    description: "Long series overview.",
+    releaseInfo: "1999-2020",
+    videos: Array.from({ length: 1_050 }, (_, idx) => ({
+      id: `tt0388629:1:${idx + 1}`,
+      season: 1,
+      episode: idx + 1,
+      title: `Episode ${idx + 1}`,
+      overview: bigOverview,
+    })),
+  };
+  try {
+    const gw1 = createGateway(async (url) => {
+      const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+      if (u.hostname === "aio.example" && u.pathname.endsWith("/manifest.json")) {
+        manifestHits += 1;
+        return Response.json(aio);
+      }
+      if (u.hostname === "ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (u.hostname === "aio.example" && u.pathname.endsWith("/meta/series/tt0388629.json")) {
+        metaHits += 1;
+        return Response.json({ meta: bigSeries });
+      }
+      return Response.json({}, { status: 404 });
+    }, () => undefined, () => clock);
+
+    const waited = [];
+    const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
+    const m1 = await gw1.fetch(new Request(`https://gw.test/${key}/manifest.json`), env, ctx);
+    assert.equal(m1.status, 200);
+    await Promise.all(waited.splice(0));
+    const capRes = [...edgeStore.values()].find((r) => r.headers.get("cache-control") === "public, max-age=3600");
+    assert.ok(capRes, "cap:v2 should use max-age=3600 in L2 edge cache");
+
+    // Large >2.2 MB UTF-16 payload (1,050 * ~1.3 KB * 2 > 2.2 MB, < 3.2 MB) stays hot in L1 across repeat read.
+    const meta1 = await gw1.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    assert.equal(meta1.status, 200);
+    await Promise.all(waited.splice(0));
+    assert.equal(metaHits, 1);
+    const meta2 = await gw1.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    assert.equal(meta2.status, 200);
+    assert.equal(metaHits, 1);
+
+    // Cold isolate >5m and <15m still serves /manifest.json via L2 cap:v2 grace without blocking on slow upstream.
+    clock += 400_000;
+    let slowResolved = false;
+    const gw2 = createGateway(async (url) => {
+      const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+      if (u.hostname === "aio.example" && u.pathname.endsWith("/manifest.json")) {
+        await new Promise((r) => setTimeout(r, 80));
+        slowResolved = true;
+        manifestHits += 1;
+        return Response.json(aio);
+      }
+      if (u.hostname === "ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      return Response.json({}, { status: 404 });
+    }, () => undefined, () => clock);
+    const m2 = await gw2.fetch(new Request(`https://gw.test/${key}/manifest.json`), env, ctx);
+    assert.equal(m2.status, 200);
+    assert.equal(slowResolved, false);
+    await Promise.all(waited.splice(0));
+    assert.equal(slowResolved, true);
+    assert.ok(manifestHits >= 2);
+  } finally {
+    globalThis.caches = prevCaches;
+  }
+});
