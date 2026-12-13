@@ -635,6 +635,8 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
     if (!Array.isArray(entry.videos)) return;
     const videos = new Map<unknown, ObjectValue>();
     const flags = new Map<unknown, EpisodeAnnotation | null>();
+    const episodic = entry.type === "series" || entry.type === "anime";
+    let needsEpisodeLabel = false;
     for (const value of entry.videos) {
       const video = videoEntry(value, safe);
       if (!video) {
@@ -653,6 +655,7 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
         continue;
       }
       videos.set(video.id, video);
+      if (episodic && video.title === undefined && video.episode !== undefined) needsEpisodeLabel = true;
     }
     if (entry.videos.length && !videos.size) return;
     const roster = [...videos.values()];
@@ -660,7 +663,12 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
     const anime = entry.type === "anime" || entry.id.startsWith("kitsu:") || genres.some((genre) => genre === "Anime") ||
       roster.some((video) => String(video.id).startsWith("kitsu:"));
     const kept = anime ? pruneUnreleasedPlaceholders(roster, nowMs) : roster;
-    if (flags.size) for (const video of kept) {
+    if (flags.size || needsEpisodeLabel) for (const video of kept) {
+      // An explicit episode number gives clients a display label after unsafe titles are discarded.
+      // Label only retained videos so this cannot influence placeholder pruning.
+      if (needsEpisodeLabel && video.title === undefined && video.episode !== undefined) {
+        video.title = `Episode ${Number(video.episode)}`;
+      }
       const flag = flags.get(video.id);
       if (!flag || detectEpisodeAnnotation(video)) continue;
       if (typeof video.title === "string") video.title = `[${flag}] ${video.title}`;

@@ -127,7 +127,7 @@ test("gives a cold series capability lookup and metadata fetch the same deadline
 
 test("removes release filenames from episode labels and salvages unambiguous rows", async () => {
   const clean = { ...imdb.videos[0], title: "Series.S00E01.1080p.BluRay.mkv", name: "Special" };
-  const unknown = { ...imdb.videos[1], title: "Series (2023) - S04E01 - 2160p NF WEB-DL" };
+  const unknown = { ...imdb.videos[1], episode: "01", title: "Series (2023) - S04E01 - 2160p NF WEB-DL", isFiller: true };
   const h = harness((url) => url.pathname.includes("/meta/") ? {
     meta: { ...imdb, videos: [clean, { id: "bad/row" }, { ...clean }, unknown] },
   } : undefined);
@@ -139,7 +139,8 @@ test("removes release filenames from episode labels and salvages unambiguous row
   assert.deepEqual(meta.videos.map((v) => v.id), imdb.videos.map((v) => v.id));
   assert.equal(special.title, "Special");
   assert.equal(special.name, "Special");
-  assert.equal(unnamed.title, undefined);
+  assert.equal(unnamed.title, "[Filler] Episode 1");
+  assert.equal(unnamed.episode, "01");
 });
 
 test("does not silently choose between conflicting rows with the same video ID", async () => {

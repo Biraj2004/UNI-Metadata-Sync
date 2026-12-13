@@ -1,5 +1,23 @@
 # Compatibility report
 
+## Tomodachi Game Android provider selection — 14 December 2026
+
+Physical Android 1.0.1 and Brave Nuvio Web used cellular NR SA with Wi-Fi disabled. Existing installations and provider ordering were preserved.
+
+| Check | Observed result |
+| --- | --- |
+| UnifiedMeta TVDB and Anime Series search | The 2022 anime appears as `tt15830678` and `kitsu:45401` respectively. Both details responses return the exact same 12 ordered Kitsu video IDs and no filenames. The separate R4 drama `tvdb:422967` returns eight episodes |
+| Nuvio Android TVDB search result | Reproduced release filenames for episodes 11 and 12. After restarting the app without clearing any data, the same card also rendered cleanly in a separate run |
+| Conflicting enabled add-on | Replayed the exact IMDb endpoint observed in the Android log. HTTP 200 returned 378 filename labels across 12 distinct video IDs and episode positions, including the two labels on the phone. Its manifest also advertises streams |
+| Nuvio Android Anime Series search result | Routed `kitsu:45401` to UnifiedMeta. Android logged 12 parsed episodes and displayed the actual episode titles |
+| Nuvio Web TVDB and Anime Series search results | Both detail modals displayed 12 episodes with clean labels |
+
+Nuvio Mobile 1.0.1 resolves detail requests by type and ID. Its cache uses the same pair. The repository tries enabled metadata providers in their supplied order and accepts the first successfully parsed response. Catalog origin does not participate in that choice. This explains how correct catalog cards can lead to inconsistent detail metadata when providers overlap. [Pinned native metadata repository](https://github.com/NuvioMedia/NuvioMobile/blob/3cfc311b494f25213f5b95a3afdfa619b83ceb50/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsRepository.kt#L53)
+
+The native parser also discards videos with neither a title nor a name. The local compatibility fixture previously returned a valid numbered video with no label after filtering a release filename. It now supplies a label from the existing number, preserves the exact ID and flags, and leaves the release pruning decision intact. [Pinned native video parser](https://github.com/NuvioMedia/NuvioMobile/blob/3cfc311b494f25213f5b95a3afdfa619b83ceb50/composeApp/src/commonMain/kotlin/com/nuvio/app/features/details/MetaDetailsParser.kt#L235) · [Stremio video contract](https://stremio.github.io/stremio-addon-sdk/api/responses/meta.html)
+
+In a separate same-device cellular check, four alternating One Piece requests per hostname used the same deployed Worker version and returned the same 597,695-byte JSON and 1,181 episodes. Median full response was 0.68 s on the production hostname and 1.98 s on its version URL, with eight successful requests. Hostname and connection differences can influence comparisons. This is a production transport observation and does not measure the local label change.
+
 Checked locally on 7 December 2026. UnifiedMeta ran with `cf` 1.0.0-rc.7 (`workerd`), Vite+ 1.4.0, `@tailwindcss/vite` 4.3.5, and Node.js 24.22.1. Reference checkouts (`NuvioWebEnhanced` and `nuvio-google-search`) were not modified.
 
 ## Gateway and configured upstreams

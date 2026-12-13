@@ -1,6 +1,12 @@
 # UnifiedMeta handoff
 
-Updated 13 December 2026.
+Updated 14 December 2026.
+
+## Android catalog attribution and episode labels
+
+- Production `756dbbf` restores the exact `975d03e` runtime. The `ed528ec` bundle remains in Git history after the mobile release gate reproduced large-body timeouts. Direct A/B tests did not isolate the bundle as the cause. In a newer physical 5G comparison, the same production build returned the same One Piece payload through both hostnames with median full-response times of 0.68 s on production and 1.98 s on its version URL, four completions per host.
+- Tomodachi Game on Android 1.0.1 can display release filenames when another enabled add-on supplies details for the IMDb search result. The conflicting response repeated 12 distinct video IDs across 378 rows and contained the observed filenames. UnifiedMeta returned 12 unique video IDs and clean labels through both IMDb and Kitsu. Nuvio Web opened both search cards cleanly, and Android opened the Kitsu search card with clean labels. See the [compatibility report](COMPATIBILITY-REPORT.md#tomodachi-game-android-provider-selection--14-december-2026).
+- The local gateway candidate gives a retained, otherwise unlabeled video a neutral label when its episode number is already present. The mobile parser requires a title or name to show the row. The fallback preserves existing titles, IDs, coordinates, artwork, annotation flags, and release pruning. All 86 tests, typecheck, lint, build, and packaging dry run passed. Candidate client and cellular validation remains a release gate.
 
 ## `v0.6.0` — Pre-formatted `[𝗧𝗶𝘁𝗹𝗲: ...]` cache publication & zero-parse warm hits
 
