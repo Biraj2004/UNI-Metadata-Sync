@@ -49,6 +49,7 @@ const kitsuApiBase = "https://kitsu.app/api/edge";
 const kitsuIdPrefixPattern = /^(kitsu:([1-9]\d{0,11})):/;
 const datePrefixPattern = /^(\d{4}-\d{2}-\d{2})/;
 const jsonContentTypePattern = /^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i;
+const catalogSpecialHijackPattern = /\b(?:jump\s*festa|ova|ona|oav|oad|prologue|recap|special)\b/i;
 const stopTokens = new Set(["the", "a", "an", "and", "of", "in", "to", "for", "season", "part", "arc"]);
 
 function stringValue(value: unknown): string | undefined {
@@ -603,4 +604,122 @@ export async function recoverHijackedAnimeSeriesMeta<TProvider>(
   };
   recovered.videos = mergedVideos;
   return recovered;
+}
+
+export interface HealedSeriesCard {
+  name: string;
+  poster?: string;
+  releaseInfo?: string;
+  year?: string;
+  aliases: string[];
+}
+
+export function isCatalogSpecialHijackCandidate(card: ObjectValue): boolean {
+  if (card.type !== "series" || typeof card.id !== "string" || typeof card.name !== "string") return false;
+  if (!(card.id.startsWith("tt") || card.id.startsWith("tvdb:") || card.id.startsWith("tmdb:"))) return false;
+  return catalogSpecialHijackPattern.test(card.name);
+}
+
+/**
+ * Verifies and heals an OVA/Special-hijacked series catalog card (e.g. Black Clover: Jump Festa
+ * on tt7441658 / tmdb:73223) without fetching episode rosters or delaying healthy catalogs.
+ */
+export async function recoverHijackedAnimeSeriesCatalogCard<TProvider>(
+  card: ObjectValue,
+  deps: AnimeRecoveryDeps<TProvider>,
+): Promise<HealedSeriesCard | undefined> {
+  if (!isCatalogSpecialHijackCandidate(card) || deps.signal.aborted) return undefined;
+  const cardId = stringValue(card.id);
+  const cardName = stringValue(card.name);
+  if (!cardId || !cardName) return undefined;
+
+  const cardIds = object(card.ids);
+  const imdbId = stringValue(card.imdb_id) ?? stringValue(card._imdbId) ??
+    (cardId.startsWith("tt") ? cardId : undefined);
+  let tmdbId = numericIdString(card.tmdbId) ?? numericIdString(card._tmdbId) ??
+    numericIdString(cardIds?.tmdb) ?? (cardId.startsWith("tmdb:") ? cardId.slice(5) : undefined);
+  let tvdbId = numericIdString(card.tvdbId) ?? numericIdString(card._tvdbId) ??
+    numericIdString(cardIds?.tvdb) ?? (cardId.startsWith("tvdb:") ? cardId.slice(5) : undefined);
+
+  if (!deps.tmdbApiKey && !tvdbId) return undefined;
+  const signal = AbortSignal.any([deps.signal, AbortSignal.timeout(1_100)]);
+
+  const tmdbPromise = deps.tmdbApiKey
+    ? fetchTmdbTvSummary(deps.fetchUpstream, deps.tmdbApiKey, tmdbId, imdbId, signal).catch(() => undefined)
+    : Promise.resolve(undefined);
+  const tvdbPromise = tvdbId
+    ? lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined)
+    : Promise.resolve(undefined);
+
+  const [tmdbTv, prePrimaryKitsu] = await Promise.all([tmdbPromise, tvdbPromise]);
+  if (tmdbTv) {
+    tmdbId ??= String(tmdbTv.id);
+    tvdbId ??= tmdbTv.tvdbId;
+  }
+  const effectiveImdbId = imdbId ?? tmdbTv?.imdbId;
+  if (!tvdbId || signal.aborted) return undefined;
+
+  if (tmdbTv) {
+    const tmdbName = stringValue(tmdbTv.name);
+    if (!tmdbName || normalizeTitleText(tmdbName) === normalizeTitleText(cardName) ||
+        cardName.length <= tmdbName.length || !hasBaseTitleOverlap(cardName, tmdbName)) {
+      return undefined;
+    }
+  }
+
+  const primaryKitsu = prePrimaryKitsu ?? await lookupKitsuByTvdb(deps.fetchUpstream, tvdbId, 1, signal).catch(() => undefined);
+  if (!primaryKitsu || (primaryKitsu.subtype !== "tv" && primaryKitsu.subtype !== "ona") ||
+      (primaryKitsu.episodeCount !== undefined && primaryKitsu.episodeCount < 6)) {
+    return undefined;
+  }
+
+  const tmdbStartYear = yearPrefix(tmdbTv?.firstAirDate);
+  const primaryStartYear = yearPrefix(primaryKitsu.startDate);
+  if (tmdbStartYear && primaryStartYear && tmdbStartYear !== primaryStartYear) return undefined;
+
+  let s1Meta: ObjectValue | undefined;
+  if (!tmdbTv || primaryKitsu.episodeCount === undefined) {
+    const s1Id = `kitsu:${primaryKitsu.id}`;
+    const s1Payload = await deps.readUpstream(
+      deps.fetchUpstream,
+      deps.resourceUrl(deps.animeProvider, "meta", "series", s1Id),
+      "meta",
+      false,
+      signal,
+    ).catch(() => undefined);
+    const candidateS1 = object(s1Payload?.meta);
+    if (!candidateS1 || !matchesRequestedId(candidateS1, s1Id) ||
+        !Array.isArray(candidateS1.videos) || candidateS1.videos.length < 6) {
+      return undefined;
+    }
+    s1Meta = candidateS1;
+  }
+
+  const name = tmdbTv?.name ?? stringValue(s1Meta?.name);
+  if (!name || normalizeTitleText(name) === normalizeTitleText(cardName) ||
+      cardName.length <= name.length || !hasBaseTitleOverlap(cardName, name)) {
+    return undefined;
+  }
+
+  const startYear = primaryStartYear ?? tmdbStartYear ?? yearPrefix(s1Meta?.releaseInfo);
+  const cardYear = yearPrefix(card.releaseInfo ?? card.year);
+  if (cardYear && startYear && cardYear === startYear) return undefined;
+
+  const ongoing = Boolean(tmdbTv && (tmdbTv.status === "Returning Series" || tmdbTv.inProduction || tmdbTv.seasons.length > 0));
+  const releaseInfo = ongoing && startYear ? `${startYear}-` : startYear ?? stringValue(s1Meta?.releaseInfo);
+  const poster = tmdbTv?.posterPath ? `https://image.tmdb.org/t/p/w500${tmdbTv.posterPath}` : stringValue(s1Meta?.poster);
+
+  const aliases = [...new Set([
+    cardId,
+    effectiveImdbId,
+    tmdbId ? `tmdb:${tmdbId}` : undefined,
+    tvdbId ? `tvdb:${tvdbId}` : undefined,
+  ].filter((x): x is string => Boolean(x)))];
+
+  return {
+    name,
+    ...(poster ? { poster } : {}),
+    ...(releaseInfo ? { releaseInfo, year: releaseInfo } : {}),
+    aliases,
+  };
 }

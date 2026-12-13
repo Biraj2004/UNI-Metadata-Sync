@@ -15,7 +15,12 @@ import type { EpisodeAnnotation, ObjectValue, Safe } from "./protocol.ts";
 import { maxInstallTokenLength, newInstall, normalizePrefs, openInstall, setupBodyLimit, setupKey } from "./install.ts";
 import type { InstallLinks, InstallPrefs } from "./install.ts";
 import { createMetaEnricher } from "./enrichment.ts";
-import { recoverHijackedAnimeSeriesMeta } from "./anime-recovery.ts";
+import {
+  isCatalogSpecialHijackCandidate,
+  recoverHijackedAnimeSeriesCatalogCard,
+  recoverHijackedAnimeSeriesMeta,
+} from "./anime-recovery.ts";
+import type { HealedSeriesCard } from "./anime-recovery.ts";
 
 export interface GatewayEnv {
   INSTALL_TOKEN?: string;
@@ -760,6 +765,7 @@ export function createGateway(
   const cache = new Map<string, CapabilityCache>();
   const dataCache = new Map<string, DataCacheEntry>();
   const annotationCache = new Map<string, { tags: Record<string, EpisodeAnnotation>; expires: number }>();
+  const healedSeriesCards = new Map<string, { card: HealedSeriesCard; expires: number }>();
   const inflight = new Map<string, Promise<unknown>>();
   const primaryCooldown = new Map<string, number>();
   const enrichMeta = createMetaEnricher(fetchUpstream, now);
@@ -790,6 +796,73 @@ export function createGateway(
     } catch {
       return undefined;
     }
+  }
+
+  async function readHealedSeriesCard(id: string, ts: number): Promise<HealedSeriesCard | undefined> {
+    const entry = healedSeriesCards.get(id);
+    if (entry && entry.expires > ts) {
+      healedSeriesCards.delete(id);
+      healedSeriesCards.set(id, entry);
+      return entry.card;
+    }
+    const edge = edgeCache();
+    if (!edge) return undefined;
+    try {
+      const match = await edge.match(await edgeCacheRequest(`heal:v1:${id}`));
+      if (!match) return undefined;
+      const parsed = object(await match.json());
+      const name = typeof parsed?.name === "string" ? parsed.name : undefined;
+      const expires = typeof parsed?.expires === "number" ? parsed.expires : 0;
+      const aliases = Array.isArray(parsed?.aliases)
+        ? parsed.aliases.filter((x): x is string => typeof x === "string" && x.length > 0)
+        : [id];
+      if (!name || expires <= ts) return undefined;
+      const card: HealedSeriesCard = {
+        name,
+        ...(typeof parsed?.poster === "string" ? { poster: parsed.poster } : {}),
+        ...(typeof parsed?.releaseInfo === "string" ? { releaseInfo: parsed.releaseInfo } : {}),
+        ...(typeof parsed?.year === "string" ? { year: parsed.year } : {}),
+        aliases,
+      };
+      if (healedSeriesCards.size >= 64 && !healedSeriesCards.has(id)) {
+        const oldest = healedSeriesCards.keys().next().value;
+        if (oldest !== undefined) healedSeriesCards.delete(oldest);
+      }
+      healedSeriesCards.set(id, { card, expires });
+      return card;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function writeHealedSeriesCard(card: HealedSeriesCard, ctx?: ExecutionContext) {
+    const expires = now() + 24 * 3_600_000;
+    for (const alias of card.aliases) {
+      if (healedSeriesCards.size >= 64 && !healedSeriesCards.has(alias)) {
+        const oldest = healedSeriesCards.keys().next().value;
+        if (oldest !== undefined) healedSeriesCards.delete(oldest);
+      }
+      healedSeriesCards.set(alias, { card, expires });
+    }
+    const edge = edgeCache();
+    if (edge && ctx) {
+      const payload = JSON.stringify({ ...card, expires });
+      ctx.waitUntil(Promise.all(card.aliases.map(async (alias) => {
+        const req = await edgeCacheRequest(`heal:v1:${alias}`);
+        await edge.put(req, new Response(payload, {
+          headers: { "content-type": "application/json", "cache-control": "public, max-age=86400" },
+        }));
+      })).catch(() => undefined));
+    }
+  }
+
+  function applyHealedSeriesCard(meta: ObjectValue, card: HealedSeriesCard, safe: Safe) {
+    if (text(card.name, safe)) meta.name = card.name;
+    if (card.poster && card.poster.startsWith("https://") && safe(card.poster)) {
+      meta.poster = card.poster;
+    }
+    if (card.releaseInfo && text(card.releaseInfo, safe)) meta.releaseInfo = card.releaseInfo;
+    if (card.year && text(card.year, safe)) meta.year = card.year;
   }
 
   function writeAnnotationCache(key: string, tags: Record<string, EpisodeAnnotation>, ctx?: ExecutionContext) {
@@ -1306,7 +1379,25 @@ export function createGateway(
           resourceUrl,
           signal,
         });
-        if (healed) prepared = healed;
+        if (healed) {
+          prepared = healed;
+          const healedName = typeof healed.name === "string" ? healed.name : undefined;
+          if (healedName) {
+            const aliases = [...new Set([
+              id,
+              typeof healed.imdb_id === "string" ? healed.imdb_id : undefined,
+              healed.tmdbId !== undefined ? `tmdb:${healed.tmdbId}` : undefined,
+              healed.tvdbId !== undefined ? `tvdb:${healed.tvdbId}` : undefined,
+            ].filter((x): x is string => Boolean(x)))];
+            writeHealedSeriesCard({
+              name: healedName,
+              ...(typeof healed.poster === "string" ? { poster: healed.poster } : {}),
+              ...(typeof healed.releaseInfo === "string" ? { releaseInfo: healed.releaseInfo } : {}),
+              ...(typeof healed.year === "string" ? { year: healed.year } : {}),
+              aliases,
+            }, options.ctx);
+          }
+        }
       } catch {
         // Fail closed: preserve Primary response if anime series recovery fails.
       }
@@ -1337,6 +1428,52 @@ export function createGateway(
     return { meta, cacheable: !malformedVideo && !signal.aborted };
   }
 
+  async function healCatalogSpecialCards(
+    metas: ObjectValue[],
+    safe: Safe,
+    env: GatewayEnv,
+    animeProvider: Provider | undefined,
+    signal: AbortSignal,
+    ctx?: ExecutionContext,
+    onHealPending?: () => void,
+  ): Promise<void> {
+    if (signal.aborted) return;
+    const candidates = metas.filter(isCatalogSpecialHijackCandidate).slice(0, 2);
+    if (!candidates.length) return;
+    const tmdbApiKey = env.TMDB_API_KEY?.trim() || undefined;
+    const ts = now();
+    const healBudget = AbortSignal.any([signal, AbortSignal.timeout(950)]);
+    await Promise.all(candidates.map(async (item) => {
+      const itemId = typeof item.id === "string" ? item.id : undefined;
+      if (!itemId) return;
+      const cachedCard = await readHealedSeriesCard(itemId, ts);
+      if (cachedCard) {
+        applyHealedSeriesCard(item, cachedCard, safe);
+        return;
+      }
+      if (!animeProvider || (!tmdbApiKey && !itemId.startsWith("tvdb:"))) return;
+      const work = coalesce(`healcard:${itemId}`, async () => {
+        const resolved = await recoverHijackedAnimeSeriesCatalogCard(item, {
+          fetchUpstream,
+          animeProvider,
+          tmdbApiKey,
+          readUpstream,
+          resourceUrl,
+          signal: AbortSignal.timeout(2_500),
+        });
+        if (resolved) writeHealedSeriesCard(resolved, ctx);
+        return resolved;
+      });
+      ctx?.waitUntil(work.catch(() => undefined));
+      try {
+        const resolved = await awaitWithin(work, healBudget);
+        if (resolved) applyHealedSeriesCard(item, resolved, safe);
+      } catch {
+        onHealPending?.();
+      }
+    }));
+  }
+
   async function fetchRawCatalogPage(
     provider: Provider,
     type: string,
@@ -1345,6 +1482,11 @@ export function createGateway(
     parsedExtras: Map<string, string>,
     safe: Safe,
     signal: AbortSignal,
+    env?: GatewayEnv,
+    animeProvider?: Provider,
+    ctx?: ExecutionContext,
+    onUpstreamData?: () => void,
+    onHealPending?: () => void,
   ): Promise<ObjectValue[]> {
     const bypass = parsedExtras.has("search");
     const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
@@ -1363,6 +1505,10 @@ export function createGateway(
       metas.push(meta);
     }
     if (rawList.length > 0 && !metas.length) throw new UpstreamError("invalid_payload");
+    onUpstreamData?.();
+    if (env && metas.some(isCatalogSpecialHijackCandidate)) {
+      await healCatalogSpecialCards(metas, safe, env, animeProvider, signal, ctx, onHealPending);
+    }
     return metas;
   }
 
@@ -1778,17 +1924,19 @@ export function createGateway(
         if (!parsedExtras) return { ...unavailable, status: 400 };
         const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
         const isWatchlist = Boolean(row.watchlist);
-        const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string, upstreamSignal: AbortSignal) => {
+        const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string, upstreamSignal: AbortSignal, onUpstreamData?: () => void, onHealPending?: () => void) => {
           if (!isWatchlist && (row.mediaTypeFilter || (providerName === "ani" && row.upstreamId === "anisync_search"))) {
             const cachedRaw = await readAnyDataCache(rawCacheKey, now(), true);
             if (cachedRaw.hit && !cachedRaw.expired) {
               try {
                 const rawBody = object(cachedRaw.hit.body ?? JSON.parse(cachedRaw.hit.bodyJson));
                 if (Array.isArray(rawBody?.metas)) {
+                  onUpstreamData?.();
                   if (cachedRaw.stale && ctx) {
                     ctx.waitUntil(coalesce(rawCacheKey, async () => {
-                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000));
-                      cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false, false, ctx);
+                      let freshPending = false;
+                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000), env, anime, ctx, undefined, () => { freshPending = true; });
+                      if (!freshPending) cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false, false, ctx);
                       return fresh;
                     }).catch(() => undefined));
                   }
@@ -1799,24 +1947,34 @@ export function createGateway(
               }
             }
             return coalesce(rawCacheKey, async () => {
-              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal);
-              cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false, false, ctx);
+              let rawHealPending = false;
+              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, env, anime, ctx, onUpstreamData, () => { rawHealPending = true; });
+              if (rawHealPending) onHealPending?.();
+              else cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false, false, ctx);
               return rawMetas;
             });
           }
-          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal);
+          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, env, anime, ctx, onUpstreamData, onHealPending);
         };
         let failure = new UpstreamError("unavailable", 503);
         const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
         const primaryRow = !skipPrimaryForCooldown && model ? findCatalog(model) : undefined;
         let primaryFailed = false;
+        let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+        const stopHedgeTimer = () => {
+          if (hedgeTimer !== undefined) {
+            clearTimeout(hedgeTimer);
+            hedgeTimer = undefined;
+          }
+        };
         const tryPrimary = async () => {
           if (!primaryRow) throw failure;
           try {
-            const rawMetas = await loadRawPrimary(provider, primaryRow.upstreamId, deadline);
+            let healPending = false;
+            const rawMetas = await loadRawPrimary(provider, primaryRow.upstreamId, deadline, stopHedgeTimer, () => { healPending = true; });
             if (providerName === "aio") clearPrimaryCooldown(scope);
             const metas = filterAndRankCatalog(rawMetas, parsedExtras, primaryRow.mediaTypeFilter);
-            const saved = cacheCatalogResult(catalogCacheKey, metas, primaryRow.upstreamId, parsedExtras, isWatchlist, false, ctx);
+            const saved = cacheCatalogResult(catalogCacheKey, metas, primaryRow.upstreamId, parsedExtras, isWatchlist || healPending, false, ctx);
             return { body: { metas }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
           } catch (error) {
             primaryFailed = true;
@@ -1832,15 +1990,16 @@ export function createGateway(
           const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === type);
           if (!backupRow || !parseExtras(extra, backupRow.extra)) throw failure;
           try {
-            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline);
+            let healPending = false;
+            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline, env, anime, ctx, undefined, () => { healPending = true; });
             const metas = filterAndRankCatalog(rawMetas, parsedExtras);
             if (!metas.length) throw failure;
             if ((!primaryWork || primaryFailed) && !(cached.hit && !cached.expired)) {
-              const saved = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false, true, ctx);
+              const saved = cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, healPending, true, ctx);
               return { body: { metas }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
             }
             // A speculative backup can respond immediately, but only an actual Primary failure may publish it.
-            if (primaryWork && metas.length && !(cached.hit && !cached.expired)) {
+            if (primaryWork && metas.length && !(cached.hit && !cached.expired) && !healPending) {
               const onPrimaryFailure = primaryWork.then(() => undefined, () => {
                 cacheCatalogResult(catalogCacheKey, metas, backupRow.upstreamId, parsedExtras, false, true, ctx);
               });
@@ -1859,12 +2018,12 @@ export function createGateway(
           const primaryWork = tryPrimary();
           retain(primaryWork);
           ctx?.waitUntil(primaryWork.catch(() => undefined));
-          let hedgeTimer: ReturnType<typeof setTimeout> | undefined;
+          let backupStarted = false;
           const backupTrigger = new Promise<CatalogResult>((resolve, reject) => {
             const launchBackup = () => {
-              if (hedgeTimer === undefined) return;
-              clearTimeout(hedgeTimer);
-              hedgeTimer = undefined;
+              if (backupStarted) return;
+              backupStarted = true;
+              stopHedgeTimer();
               tryBackup(primaryWork).then(resolve, reject);
             };
             hedgeTimer = setTimeout(launchBackup, hedgeMs);
@@ -1875,7 +2034,7 @@ export function createGateway(
           } catch {
             // Both failed; return captured failure below.
           } finally {
-            if (hedgeTimer !== undefined) clearTimeout(hedgeTimer);
+            stopHedgeTimer();
           }
         } else {
           if (primaryRow) {

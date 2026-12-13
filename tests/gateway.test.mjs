@@ -3381,3 +3381,228 @@ test("serves metadata formatted once at publication across old u2 tokens, withou
     globalThis.caches = prevCaches;
   }
 });
+
+test("heals hijacked anime OVA catalog cards (Black Clover Jump Festa) with zero impact on healthy cards, genuine specials, or Backup hedge", async () => {
+  const prevCaches = globalThis.caches;
+  const edgeStore = new Map();
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const stored = edgeStore.get(typeof req === "string" ? req : req.url);
+        return stored ? stored.clone() : undefined;
+      },
+      async put(req, res) {
+        edgeStore.set(typeof req === "string" ? req : req.url, res.clone());
+      },
+    },
+  };
+
+  let tmdbCalls = 0;
+  let kitsuCalls = 0;
+  let backupCalls = 0;
+
+  try {
+    const trendingManifest = {
+      ...aio,
+      catalogs: [
+        { type: "series", id: "trakt_trending", name: "Trending Global" },
+        { type: "series", id: "tmdb.trending", name: "TMDB Trending" },
+        { type: "movie", id: "tmdb.trending", name: "TMDB Trending Movies" },
+      ],
+    };
+
+    const makeGw = () => createGateway(async (url) => {
+      const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+      if (u.origin === "https://backup.example") {
+        backupCalls++;
+        if (u.pathname.endsWith("/manifest.json")) return Response.json(trendingManifest);
+        return Response.json({ metas: [] });
+      }
+      if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(trendingManifest);
+      if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+
+      if (u.origin === "https://aio.example" && u.pathname.endsWith("/catalog/series/trakt_trending.json")) {
+        return Response.json({
+          metas: [
+            {
+              id: "tt7441658",
+              type: "series",
+              name: "Black Clover: Jump Festa 2016 Special",
+              releaseInfo: "2016",
+              poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx87528.png",
+            },
+            {
+              id: "tt11000001",
+              type: "series",
+              name: "Special Ops: Lioness",
+              releaseInfo: "2023",
+              poster: "https://image.tmdb.org/t/p/w500/lioness.jpg",
+            },
+            {
+              id: "tt0455275",
+              type: "series",
+              name: "Prison Break",
+              releaseInfo: "2005",
+              poster: "https://image.tmdb.org/t/p/w500/pb.jpg",
+            },
+          ],
+        });
+      }
+      if (u.origin === "https://aio.example" && u.pathname.endsWith("/catalog/series/tmdb.trending.json")) {
+        return Response.json({
+          metas: [
+            {
+              id: "tmdb:73223",
+              type: "series",
+              name: "Black Clover: Jump Festa 2016 Special",
+              releaseInfo: "2016",
+              poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx87528.png",
+            },
+          ],
+        });
+      }
+      if (u.origin === "https://aio.example" && u.pathname.endsWith("/catalog/movie/tmdb.trending.json")) {
+        return Response.json({
+          metas: [{ id: "tt1375666", type: "movie", name: "Inception", releaseInfo: "2010", poster: "https://image.tmdb.org/t/p/w500/inc.jpg" }],
+        });
+      }
+
+      if (u.origin === "https://api.themoviedb.org") {
+        tmdbCalls++;
+        if (u.pathname === "/3/find/tt7441658") {
+          return Response.json({ tv_results: [{ id: 73223 }] });
+        }
+        if (u.pathname === "/3/tv/73223") {
+          return Response.json({
+            id: 73223,
+            name: "Black Clover",
+            poster_path: "/black-clover-tv.jpg",
+            first_air_date: "2017-10-03",
+            status: "Returning Series",
+            in_production: true,
+            external_ids: { imdb_id: "tt7441658", tvdb_id: 331753 },
+            seasons: [{ season_number: 1, air_date: "2017-10-03", episode_count: 170 }],
+          });
+        }
+        if (u.pathname === "/3/find/tt11000001") {
+          return Response.json({ tv_results: [{ id: 110001 }] });
+        }
+        if (u.pathname === "/3/tv/110001") {
+          return Response.json({
+            id: 110001,
+            name: "Special Ops: Lioness",
+            poster_path: "/lioness.jpg",
+            first_air_date: "2023-07-23",
+            external_ids: { imdb_id: "tt11000001", tvdb_id: 420001 },
+            seasons: [],
+          });
+        }
+      }
+
+      if (u.origin === "https://kitsu.app") {
+        kitsuCalls++;
+        if (u.searchParams.get("filter[externalId]") === "331753/1") {
+          return Response.json({
+            included: [{ id: "13209", type: "anime", attributes: { subtype: "tv", episodeCount: 170, startDate: "2017-10-03" } }],
+          });
+        }
+        return Response.json({ included: [] });
+      }
+      return Response.json({}, { status: 404 });
+    });
+
+    const catEnv = {
+      ...env,
+      AIOMETADATA_BACKUP_MANIFEST_URL: `https://backup.example/stremio/${profile}/manifest.json`,
+      AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+      TMDB_API_KEY: "test-tmdb-key",
+    };
+    const waited = [];
+    const ctx = { waitUntil(p) { waited.push(p); }, passThroughOnException() {} };
+
+    // 1. Healthy movie catalog triggers 0 TMDB/Kitsu lookups.
+    const gw1 = makeGw();
+    const movieCat = await gw1.fetch(new Request(`https://gw.test/${key}/catalog/movie/aio.movie.tmdb.trending.json`), catEnv, ctx);
+    assert.equal(movieCat.status, 200);
+    assert.equal(tmdbCalls, 0);
+    assert.equal(kitsuCalls, 0);
+
+    // 2. Trending Global heals Black Clover card (tt7441658) while preserving Special Ops: Lioness & Prison Break and not triggering Backup.
+    const seriesCat = await gw1.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.trakt_trending.json`), catEnv, ctx);
+    await Promise.all(waited.splice(0));
+    assert.equal(seriesCat.status, 200);
+    const body = await seriesCat.json();
+    assert.equal(body.metas[0].id, "tt7441658");
+    assert.equal(body.metas[0].name, "Black Clover");
+    assert.equal(body.metas[0].releaseInfo, "2017-");
+    assert.equal(body.metas[0].poster, "https://image.tmdb.org/t/p/w500/black-clover-tv.jpg");
+    assert.equal(body.metas[1].name, "Special Ops: Lioness");
+    assert.equal(body.metas[1].poster, "https://image.tmdb.org/t/p/w500/lioness.jpg");
+    assert.equal(body.metas[2].name, "Prison Break");
+    assert.equal(backupCalls, 0);
+
+    // 3. Cold isolate reading TMDB Trending (tmdb:73223) uses L2 alias heal:v1:tmdb:73223 with 0 extra TMDB/Kitsu calls.
+    const callsBefore = tmdbCalls + kitsuCalls;
+    const gw2 = makeGw();
+    const tmdbSeriesCat = await gw2.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.tmdb.trending.json`), catEnv, ctx);
+    await Promise.all(waited.splice(0));
+    assert.equal(tmdbSeriesCat.status, 200);
+    const tmdbBody = await tmdbSeriesCat.json();
+    assert.equal(tmdbBody.metas[0].id, "tmdb:73223");
+    assert.equal(tmdbBody.metas[0].name, "Black Clover");
+    assert.equal(tmdbBody.metas[0].releaseInfo, "2017-");
+    assert.equal(tmdbBody.metas[0].poster, "https://image.tmdb.org/t/p/w500/black-clover-tv.jpg");
+    assert.equal(tmdbCalls + kitsuCalls, callsBefore);
+
+    // 4. If cold catalog card healing exceeds the 950ms foreground budget, return HTTP 200 immediately without caching
+    //    the unhealed snapshot, finish in background, and serve healed Black Clover on the next request.
+    let slowRelease;
+    const slowGate = new Promise((r) => { slowRelease = r; });
+    const slowGw = createGateway(async (url) => {
+      const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+      if (u.origin === "https://aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(trendingManifest);
+      if (u.origin === "https://ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+      if (u.origin === "https://aio.example" && u.pathname.endsWith("/catalog/series/trakt_trending.json")) {
+        return Response.json({
+          metas: [{ id: "tt7441658", type: "series", name: "Black Clover: Jump Festa 2016 Special", releaseInfo: "2016", poster: "https://s4.anilist.co/file/anilistcdn/media/anime/cover/medium/bx87528.png" }],
+        });
+      }
+      if (u.origin === "https://api.themoviedb.org") {
+        await slowGate;
+        if (u.pathname === "/3/find/tt7441658") return Response.json({ tv_results: [{ id: 73223 }] });
+        if (u.pathname === "/3/tv/73223") {
+          return Response.json({
+            id: 73223, name: "Black Clover", poster_path: "/black-clover-tv.jpg", first_air_date: "2017-10-03",
+            status: "Returning Series", in_production: true, external_ids: { imdb_id: "tt7441658", tvdb_id: 331753 },
+            seasons: [{ season_number: 1, air_date: "2017-10-03", episode_count: 170 }],
+          });
+        }
+      }
+      if (u.origin === "https://kitsu.app" && u.searchParams.get("filter[externalId]") === "331753/1") {
+        return Response.json({
+          included: [{ id: "13209", type: "anime", attributes: { subtype: "tv", episodeCount: 170, startDate: "2017-10-03" } }],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    });
+    const prevEdge = globalThis.caches;
+    globalThis.caches = undefined;
+    try {
+      const slowCtxWaits = [];
+      const slowCtx = { waitUntil(p) { slowCtxWaits.push(p); }, passThroughOnException() {} };
+      const fastFallback = await slowGw.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.trakt_trending.json`), catEnv, slowCtx);
+      assert.equal(fastFallback.status, 200);
+      assert.equal(fastFallback.headers.get("cache-control"), "private, no-store");
+      slowRelease();
+      await Promise.all(slowCtxWaits);
+      const nextRead = await slowGw.fetch(new Request(`https://gw.test/${key}/catalog/series/aio.series.trakt_trending.json`), catEnv, slowCtx);
+      assert.equal(nextRead.status, 200);
+      assert.notEqual(nextRead.headers.get("cache-control"), "private, no-store");
+      assert.equal((await nextRead.json()).metas[0].name, "Black Clover");
+    } finally {
+      globalThis.caches = prevEdge;
+    }
+  } finally {
+    globalThis.caches = prevCaches;
+  }
+});

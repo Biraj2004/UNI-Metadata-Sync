@@ -371,6 +371,30 @@ for (const [provider, type, catalogId, extras] of [
   }));
 }
 
+for (const [cid, expectedId] of [
+  ["aio.series.custom.community_betterposters.series.trakt_trending", "tt7441658"],
+  ["aio.series.tmdb.trending", "tmdb:73223"],
+]) {
+  const catalogRes = await read(gateway + `catalog/series/${encodeURIComponent(cid)}.json`);
+  const warmRes = await read(gateway + `catalog/series/${encodeURIComponent(cid)}.json`);
+  const item = (catalogRes.payload?.metas ?? []).find((entry) => entry.id === expectedId);
+  const healedOk = catalogRes.status === 200 && warmRes.status === 200 && Boolean(item) &&
+    item.name === "Black Clover" &&
+    String(item.releaseInfo ?? "").startsWith("2017") &&
+    typeof item.poster === "string" && item.poster.startsWith("https://image.tmdb.org/t/p/w500/");
+  if (!healedOk) failures++;
+  console.log(JSON.stringify({
+    catalogCardHeal: cid,
+    id: expectedId,
+    status: catalogRes.status,
+    name: item?.name ?? null,
+    releaseInfo: item?.releaseInfo ?? null,
+    healedOk,
+    msCold: catalogRes.ms,
+    msWarm: warmRes.ms,
+  }));
+}
+
 if (AIOMETADATA_BACKUP_MANIFEST_URL && AIOMETADATA_BACKUP_MANIFEST_URL !== AIOMETADATA_MANIFEST_URL) {
   const backupMeta = await read(new URL("meta/movie/tt1375666.json", AIOMETADATA_BACKUP_MANIFEST_URL));
   const setupRes = await fetch(`${local}/api/setup`, {
