@@ -1028,7 +1028,7 @@ export function createGateway(
   ) {
     const key = scope + ":" + provider.slot;
     const ts = now();
-    const current = cache.get(key) ?? await readEdgeCapabilities(key, ts, staleGraceMs, ctx);
+    const current = cache.get(key) ?? await coalesce(`edgecap:${key}`, () => readEdgeCapabilities(key, ts, staleGraceMs, ctx));
     if (provider.slot === "aio" && (!current || current.expires <= ts) && isPrimaryCoolingDown(scope)) {
       return undefined;
     }
@@ -1186,33 +1186,30 @@ export function createGateway(
     }, 201, {}, true);
   }
 
-  async function syncAnimeAnnotations(
+  async function fetchAnimeAnnotationTags(
     meta: ObjectValue,
     id: string,
-    safe: Safe,
     scope: string,
     primaryProvider: Provider | undefined,
     animeProvider: Provider | undefined,
     signal: AbortSignal,
     ctx?: ExecutionContext,
-  ) {
-    if (meta.type === "movie" || !Array.isArray(meta.videos) || !meta.videos.length) return;
+  ): Promise<{ kitsuPrefix: string; authoritative: boolean; tags: Record<string, EpisodeAnnotation> } | undefined> {
+    if (meta.type === "movie" || !Array.isArray(meta.videos) || !meta.videos.length) return undefined;
     const isKitsu = id.startsWith("kitsu:");
     if (isKitsu) {
       const kitsuNum = id.slice(6);
       const kitsuPrefix = `kitsu:${kitsuNum}:`;
-      const resolvedImdb = typeof meta.imdb_id === "string" && /^tt\d{1,12}$/.test(meta.imdb_id) ? meta.imdb_id
-        : typeof object(meta.ids)?.imdb === "string" && /^tt\d{1,12}$/.test(String(object(meta.ids)?.imdb))
-          ? String(object(meta.ids)?.imdb)
-          : undefined;
-      if (!resolvedImdb || !primaryProvider || isPrimaryCoolingDown(scope)) return;
-      if (!meta.videos.some((v) => typeof object(v)?.id === "string" && String(object(v)?.id).startsWith(kitsuPrefix))) return;
+      const imdbClaims = new Set(
+        [meta.imdb_id, meta.imdbId, meta._imdbId, object(meta.ids)?.imdb]
+          .filter((value): value is string => typeof value === "string" && /^tt\d{1,12}$/.test(value)),
+      );
+      const resolvedImdb = imdbClaims.size === 1 ? imdbClaims.values().next().value : undefined;
+      if (!resolvedImdb || !primaryProvider || isPrimaryCoolingDown(scope)) return undefined;
+      if (!meta.videos.some((v) => typeof object(v)?.id === "string" && String(object(v)?.id).startsWith(kitsuPrefix))) return undefined;
       const annKey = `${scope}:${resolvedImdb}:${kitsuPrefix}`;
       const cachedTags = await readAnnotationCache(annKey, now());
-      if (cachedTags) {
-        applyKitsuAnnotations(meta.videos, kitsuPrefix, cachedTags, true);
-        return;
-      }
+      if (cachedTags) return { kitsuPrefix, authoritative: true, tags: cachedTags };
       const fetchTags = async (fetchSignal: AbortSignal) => {
         const payload = await readUpstream(fetchUpstream, resourceUrl(primaryProvider, "meta", "series", resolvedImdb), "meta", false, fetchSignal);
         const remote = object(payload.meta);
@@ -1226,36 +1223,54 @@ export function createGateway(
       try {
         const waitBudget = AbortSignal.any([signal, AbortSignal.timeout(meta.videos.length > 600 ? 2_500 : 2_400)]);
         const tags = await awaitWithin(work, waitBudget);
-        if (tags) applyKitsuAnnotations(meta.videos, kitsuPrefix, tags, true);
+        if (tags) return { kitsuPrefix, authoritative: true, tags };
       } catch {
         // Optional annotation sync never degrades the native response or Primary health.
       }
-      return;
+      return undefined;
     }
 
-    if (!animeProvider) return;
+    if (!animeProvider) return undefined;
     const firstKitsu = meta.videos.find((v) => typeof object(v)?.id === "string" && /^kitsu:[1-9]\d*:/.test(String(object(v)?.id)));
     const kitsuMatch = typeof object(firstKitsu)?.id === "string" ? /^(kitsu:[1-9]\d*):/.exec(String(object(firstKitsu)?.id)) : null;
-    if (!kitsuMatch) return;
+    if (!kitsuMatch) return undefined;
     const kitsuId = kitsuMatch[1];
     const kitsuPrefix = `${kitsuId}:`;
     const annKey = `${scope}:ani:${kitsuPrefix}`;
     const cachedTags = await readAnnotationCache(annKey, now());
-    if (cachedTags) {
-      applyKitsuAnnotations(meta.videos, kitsuPrefix, cachedTags, false);
-      return;
-    }
+    if (cachedTags) return { kitsuPrefix, authoritative: false, tags: cachedTags };
     try {
       const fetchSignal = AbortSignal.any([signal, AbortSignal.timeout(2_500)]);
       const payload = await readUpstream(fetchUpstream, resourceUrl(animeProvider, "meta", "series", kitsuId), "meta", false, fetchSignal);
       const remote = object(payload.meta);
-      if (!remote || !matchesRequestedId(remote, kitsuId)) return;
+      if (!remote || !matchesRequestedId(remote, kitsuId)) return undefined;
       const tags = extractKitsuAnnotations(remote.videos, kitsuPrefix);
       writeAnnotationCache(annKey, tags, ctx);
-      applyKitsuAnnotations(meta.videos, kitsuPrefix, tags, false);
-      void safe;
+      return { kitsuPrefix, authoritative: false, tags };
     } catch {
       // Optional annotation sync never degrades the base response.
+      return undefined;
+    }
+  }
+
+  async function syncAnimeAnnotations(
+    meta: ObjectValue,
+    id: string,
+    safe: Safe,
+    scope: string,
+    primaryProvider: Provider | undefined,
+    animeProvider: Provider | undefined,
+    signal: AbortSignal,
+    ctx?: ExecutionContext,
+    prefetched?: Promise<{ kitsuPrefix: string; authoritative: boolean; tags: Record<string, EpisodeAnnotation> } | undefined>,
+  ) {
+    void safe;
+    const resolved = prefetched
+      ? (await prefetched.catch(() => undefined)) ??
+        await fetchAnimeAnnotationTags(meta, id, scope, primaryProvider, animeProvider, signal, ctx)
+      : await fetchAnimeAnnotationTags(meta, id, scope, primaryProvider, animeProvider, signal, ctx);
+    if (resolved && Array.isArray(meta.videos)) {
+      applyKitsuAnnotations(meta.videos, resolved.kitsuPrefix, resolved.tags, resolved.authoritative);
     }
   }
 
@@ -1296,6 +1311,12 @@ export function createGateway(
         // Fail closed: preserve Primary response if anime series recovery fails.
       }
     }
+    const annotationPrefetch = options.scope && !signal.aborted && prepared.type !== "movie" &&
+      Array.isArray(prepared.videos) && prepared.videos.length > 0
+      ? fetchAnimeAnnotationTags(
+          prepared, id, options.scope, options.primaryProvider, options.animeProvider, signal, options.ctx,
+        ).catch(() => undefined)
+      : undefined;
     let enriched = prepared;
     try {
       if (prewarm) await awaitWithin(prewarm, signal);
@@ -1309,7 +1330,9 @@ export function createGateway(
     if (!meta || !compatible || !matchesRequestedId(meta, id)) throw new UpstreamError("invalid_payload");
     if (malformedVideo) diagnostic({ provider: provider.name, resource: "meta", reason: "invalid_payload" });
     if (options.scope && !signal.aborted) {
-      await syncAnimeAnnotations(meta, id, safe, options.scope, options.primaryProvider, options.animeProvider, signal, options.ctx);
+      await syncAnimeAnnotations(
+        meta, id, safe, options.scope, options.primaryProvider, options.animeProvider, signal, options.ctx, annotationPrefetch,
+      );
     }
     return { meta, cacheable: !malformedVideo && !signal.aborted };
   }
