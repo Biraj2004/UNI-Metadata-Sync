@@ -2518,6 +2518,13 @@ test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780
     assert.equal(firstPayload.meta.videos[0].thumbnail, "https://image.tmdb.org/t/p/w500/ep-thumb.jpg");
     await Promise.all(waited);
     assert.equal(metaCalls, 1);
+    // These keys were published under v0.6.0 and must remain reachable after release bumps.
+    const largeSnapshot = [...edgeStore.entries()].find(([, response]) => {
+      const entry = JSON.parse(response.headers.get("x-um-meta") ?? "null");
+      return entry?.metaDescriptionFormatted === true;
+    });
+    assert.ok(largeSnapshot);
+    assert.match(largeSnapshot[0], /^https:\/\/cache\.unifiedmeta\.internal\/v4\/0\.6\.0\/[0-9a-f]{64}$/);
 
     const g2 = makeGateway();
     const parse = JSON.parse;
@@ -2544,6 +2551,19 @@ test("caches large >1.2 MB anime series meta in L2 Edge Cache and downsizes w780
     assert.equal(rosterSerializations, 0);
     assert.deepEqual(await secondMeta.json(), firstPayload);
     assert.equal(metaCalls, 1);
+
+    // Legacy L2 metadata above the L1 admission limit can still be served without a provider call.
+    const legacyHeaders = new Headers(largeSnapshot[1].headers);
+    const legacyMetadata = JSON.parse(legacyHeaders.get("x-um-meta"));
+    delete legacyMetadata.metaDescriptionFormatted;
+    legacyHeaders.set("x-um-meta", JSON.stringify(legacyMetadata));
+    const { description, ...legacyMeta } = firstPayload.meta;
+    assert.ok(description.startsWith("["));
+    edgeStore.set(largeSnapshot[0], Response.json({ meta: legacyMeta }, { headers: legacyHeaders }));
+    const legacy = await makeGateway().fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
+    assert.deepEqual(await legacy.json(), firstPayload);
+    assert.equal(metaCalls, 1);
+    edgeStore.set(largeSnapshot[0], largeSnapshot[1]);
 
     clock += 16 * 60_000;
     const stale = await g2.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);

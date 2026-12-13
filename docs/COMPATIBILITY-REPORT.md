@@ -1,5 +1,13 @@
 # Compatibility report
 
+## Cloudflare Free and cache continuity — 14 December 2026
+
+Account usage for December 7–13 UTC averaged 2,282 requests/day and peaked at 4,495, or 2.28% and 4.50% of the published Free daily request allowance. The deployed Worker recorded 321 successful invocations with a 5.70 ms median and 24.85 ms p95 CPU in the sampled post-rollback window, with no reported CPU-limit failures. Request allowance and per-invocation CPU are separate. [Cloudflare Worker limits](https://developers.cloudflare.com/workers/platform/limits/)
+
+The local change preserves the production cache keys across compatible addon version bumps. A cold gateway instance reuses the existing 1,200-episode test snapshot with zero provider metadata requests and without parsing or reserializing its formatted roster. A legacy snapshot beyond the in-memory admission limit still produces the same public JSON without a provider request. Existing expiration, refresh, and last-known-good behavior passed the regression suite. The configured-provider live checks passed catalog ordering and pagination, regular movie and TV metadata, both Bleach routes, split cours and specials, Black Clover OVA recovery, and exact One Piece and Detective Conan episode parity.
+
+The production phone retest used NR SA cellular with Wi-Fi disabled. Three samples each across seven gateway routes all returned HTTP 200. Median completion was 1.81 s for the sampled Home catalog and 2.54 s for One Piece. Both Tomodachi routes supplied the same 12 ordered IDs. Nuvio Web opened the TVDB and Anime Series results with 12 clean episode labels. Nuvio Android's Anime Series result rendered clean labels. These production observations measure the existing deployment. The cache patch was verified locally and was not deployed.
+
 ## Tomodachi Game Android provider selection — 14 December 2026
 
 Physical Android 1.0.1 and Brave Nuvio Web used cellular NR SA with Wi-Fi disabled. Existing installations and provider ordering were preserved.

@@ -2,6 +2,12 @@
 
 Updated 14 December 2026.
 
+## Cloudflare edge-cache continuity
+
+- The local candidate keeps the deployed `v4/0.6.0` Cloudflare cache namespace independent of the public addon version. A compatible version bump can reuse existing snapshots until their original freshness deadlines. Bump the affected cache key format when a schema or validation change makes older entries incompatible.
+- Existing large snapshots stayed readable across cold gateway instances in tests. The formatted 1,200-episode snapshot needed zero roster parses, serializations, or upstream metadata calls. A legacy unformatted snapshot above the L1 size limit also returned the same public payload without an upstream call. Existing cache lifetimes, isolation, and release-aware invalidation are intact.
+- Typecheck, lint, all 86 tests, build, Cloudflare packaging dry run, and the local configured-provider live suite passed. Production `756dbbf` stayed in place. On the phone over 5G, all 21 production catalog/search/detail requests returned HTTP 200, both Tomodachi routes had the same 12 IDs, and One Piece returned 1,181 episodes. Nuvio Web and the Android Anime Series result showed clean Tomodachi episode labels. The local candidate still needs carrier verification after an approved release.
+
 ## Android catalog attribution and episode labels
 
 - Production `756dbbf` restores the exact `975d03e` runtime. The `ed528ec` bundle remains in Git history after the mobile release gate reproduced large-body timeouts. Direct A/B tests did not isolate the bundle as the cause. In a newer physical 5G comparison, the same production build returned the same One Piece payload through both hostnames with median full-response times of 0.68 s on production and 1.98 s on its version URL, four completions per host.

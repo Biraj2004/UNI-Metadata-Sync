@@ -126,6 +126,9 @@ const maxDataCacheEntries = 96;
 const maxDataCacheBytes = 8 * 1024 * 1024;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
 const gatewayVersion = "0.6.0";
+// Keep existing edge snapshots across compatible addon releases. Change the affected cache key
+// format when its payload or validation changes incompatibly.
+const edgeCacheNamespace = "v4/0.6.0";
 const emptyMeta = { meta: {} };
 const emptyCatalog = { metas: [] };
 const textEncoder = new TextEncoder();
@@ -656,7 +659,7 @@ function edgeCache(): Cache | undefined {
 async function edgeCacheRequest(key: string): Promise<Request> {
   const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(key));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  return new Request(`https://cache.unifiedmeta.internal/v4/${gatewayVersion}/${hex}`);
+  return new Request(`https://cache.unifiedmeta.internal/${edgeCacheNamespace}/${hex}`);
 }
 
 function isEntryExpired(entry: { dayBucket: string; dayBound?: boolean; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
