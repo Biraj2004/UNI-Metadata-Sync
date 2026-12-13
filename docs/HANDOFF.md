@@ -2,6 +2,11 @@
 
 Updated 13 December 2026.
 
+## `v0.6.0` — Pre-formatted `[𝗧𝗶𝘁𝗹𝗲: ...]` cache publication & zero-parse warm hits
+
+- **Restored warm-hit performance on `main` (`0.6.0`):** Moved `formatMetaDescription` (`[𝗧𝗶𝘁𝗹𝗲: ...]` header + `[Next Airing: ...]` line ordering) from per-response `JSON.parse`/`JSON.stringify` (`d5b679a`) back to one-time cache publication in `cacheMetaResult` (`metaDescriptionFormatted: true`, `sourceDescriptionMissing` field-preservation guard) while keeping legacy unformatted `/v4/0.6.0/` L2 snapshots readable and transparently upgraded in `readEdgeData`.
+- **Verified checks:** `npm run typecheck` (`0` errors), `npm run lint` (`0` warnings/errors), **`85/85`** unit tests (`tests/gateway.test.mjs`, including zero `JSON.parse`/`JSON.stringify` on a `1,200`-episode L2 cache hit and legacy snapshot upgrade), `npm run build` (`161.74 kB` / `39.81 kB` gzip Worker), and `npx cf deploy --dry-run` (`157.95 KiB` / `38.69 KiB` gzip upload). Local `workerd` `npm run test:live` returned HTTP `200` on `32/32` meta routes, `12/12` catalogs (`13–32 ms` warm), `Black Clover` `182` eps + `S2` `12/12`, and `/api/setup` `201`, with `One Piece` `kitsu:12` cold `tt0388629` annotation sync hitting the `2.5s` upstream wait budget (`97` vs `103` tags) during the live run.
+
 ## `v0.6.0` — Black Clover TVDB/TMDB/IMDb OVA-hijack & Season 2 parity fix
 
 - **Version bump:** Promoted gateway & manifest version from `0.5.5` to `0.6.0` across `package.json`, `src/index.ts`, `src/setup-page.ts`, `index.html`, tests, diagrams, and documentation.
