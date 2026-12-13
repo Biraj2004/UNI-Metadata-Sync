@@ -651,7 +651,8 @@ function edgeCache(): Cache | undefined {
 async function edgeCacheRequest(key: string): Promise<Request> {
   const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(key));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  return new Request(`https://cache.unifiedmeta.internal/v4/${gatewayVersion}/${hex}`);
+  // Retain the current cache cohort across app releases. Change this only for a storage incompatibility.
+  return new Request(`https://cache.unifiedmeta.internal/v4/0.6.6/${hex}`);
 }
 
 function isEntryExpired(entry: { dayBucket: string; dayBound?: boolean; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
