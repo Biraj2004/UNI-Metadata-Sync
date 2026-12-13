@@ -955,9 +955,12 @@ export function createMetaEnricher(
     let tmdbId = tmdbIdentity(meta);
     let transientError = false;
     if (!tmdbId) {
-      const imdbId = imdbString(meta.id) ?? imdbString(meta.imdb_id) ?? imdbString(meta.imdbId) ??
-        imdbString(meta._imdbId) ?? imdbString(object(meta.ids)?.imdb);
-      const tvdbId = !imdbId ? tvdbIdentity(meta) : undefined;
+      const nativeTvdb = typeof meta.id === "string" && meta.id.startsWith("tvdb:") ? positiveInt(meta.id.slice(5)) : undefined;
+      const imdbId = !nativeTvdb
+        ? (imdbString(meta.id) ?? imdbString(meta.imdb_id) ?? imdbString(meta.imdbId) ??
+           imdbString(meta._imdbId) ?? imdbString(object(meta.ids)?.imdb))
+        : undefined;
+      const tvdbId = nativeTvdb ?? (!imdbId ? tvdbIdentity(meta) : undefined);
       if (!imdbId && !tvdbId) return undefined;
       const found = await lookupTmdbFromMappings(tvdbId ? { tvdbId } : {}, mediaType, keys, signal, undefined, imdbId);
       tmdbId = found.tmdbId;
@@ -1027,11 +1030,12 @@ export function createMetaEnricher(
     if (!isKitsu && !keys.tmdbApiKey) return meta;
 
     const existingTmdbId = tmdbIdentity(meta);
-    const existingImdbId = !isKitsu && !existingTmdbId
+    const nativeTvdbId = !isKitsu && typeof id === "string" && id.startsWith("tvdb:") ? positiveInt(id.slice(5)) : undefined;
+    const existingImdbId = !isKitsu && !existingTmdbId && !nativeTvdbId
       ? (imdbString(meta.id) ?? imdbString(meta.imdb_id) ?? imdbString(meta.imdbId) ??
          imdbString(meta._imdbId) ?? imdbString(object(meta.ids)?.imdb))
       : undefined;
-    const existingTvdbId = !isKitsu && !existingTmdbId && !existingImdbId ? tvdbIdentity(meta) : undefined;
+    const existingTvdbId = nativeTvdbId ?? (!isKitsu && !existingTmdbId && !existingImdbId ? tvdbIdentity(meta) : undefined);
     if (!isKitsu && !existingTmdbId && !existingImdbId && !existingTvdbId) return meta;
 
     const mediaType = meta.type === "movie" ? "movie" : "tv";

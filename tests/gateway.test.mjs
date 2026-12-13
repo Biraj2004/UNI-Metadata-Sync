@@ -3609,9 +3609,10 @@ test("heals hijacked anime OVA catalog cards (Black Clover Jump Festa) with zero
 });
 
 test("enforces unique (season, episode) coordinates, strips raw .mkv titles/overviews, and normalizes numeric string positions", async () => {
+  const tomodachi = { id: "tt15830678", type: "series", name: "Tomodachi Game" };
   // 1. Filename-shaped episode titles/overviews (with trailing tags or malformed brackets) never leak into episode metadata.
   const polluted = {
-    ...imdb,
+    ...tomodachi,
     videos: [
       { id: "tt15830678:1:1", season: "1", episode: "1", title: "Huh? Yuichi-kun Suspects His Friends?" },
       { id: "tt15830678:1:11", season: 1, episode: 11, title: "[Anime Time[ Tomodachi Game - 11.mkv", overview: "[Anime Time[ Tomodachi Game - 11.mkv" },
@@ -3619,7 +3620,7 @@ test("enforces unique (season, episode) coordinates, strips raw .mkv titles/over
     ],
   };
   const h1 = harness((url) => url.pathname.includes("/meta/") ? { meta: polluted } : undefined);
-  const res1 = await h1.request(`/${key}/meta/series/${imdb.id}.json`);
+  const res1 = await h1.request(`/${key}/meta/series/${tomodachi.id}.json`);
   assert.equal(res1.status, 200);
   const { meta: cleanMeta } = await res1.json();
   assert.equal(cleanMeta.videos[0].season, 1);
@@ -3630,31 +3631,31 @@ test("enforces unique (season, episode) coordinates, strips raw .mkv titles/over
 
   // 2. Conflicting distinct titles claiming the same (season, episode) with different video IDs fail closed (502).
   const conflictingPos = {
-    ...imdb,
+    ...tomodachi,
     videos: [
       { id: "tt15830678:1:12", season: 1, episode: 12, title: "What's Most Important to Me Is..." },
       { id: "tvdb:412031:1:12", season: 1, episode: 12, title: "Completely Unrelated Episode" },
     ],
   };
   const h2 = harness((url) => url.pathname.includes("/meta/") ? { meta: conflictingPos } : undefined);
-  assert.equal((await h2.request(`/${key}/meta/series/${imdb.id}.json`)).status, 502);
+  assert.equal((await h2.request(`/${key}/meta/series/${tomodachi.id}.json`)).status, 502);
 
-  // 3. Equivalent/alias duplicates on the exact same (season, episode) collapse cleanly to one canonical non-cacheable entry.
+  // 3. A richer label at the same position cannot replace the route's native video ID.
   const aliasDup = {
-    ...imdb,
+    ...tomodachi,
     videos: [
       { id: "tt15830678:1:12", season: 1, episode: 12, title: "[Anime Time[ Tomodachi Game - 12.mkv" },
       { id: "kitsu:45401:12", season: 1, episode: 12, title: "What's Most Important to Me Is..." },
     ],
   };
   const h3 = harness((url) => url.pathname.includes("/meta/") ? { meta: aliasDup } : undefined);
-  const res3 = await h3.request(`/${key}/meta/series/${imdb.id}.json`);
+  const res3 = await h3.request(`/${key}/meta/series/${tomodachi.id}.json`);
   assert.equal(res3.status, 200);
   assert.equal(res3.headers.get("cache-control"), "private, no-store");
   const { meta: collapsed } = await res3.json();
   assert.equal(collapsed.videos.length, 1);
-  assert.equal(collapsed.videos[0].id, "kitsu:45401:12");
-  assert.equal(collapsed.videos[0].title, "What's Most Important to Me Is...");
+  assert.equal(collapsed.videos[0].id, "tt15830678:1:12");
+  assert.equal(collapsed.videos[0].title, undefined);
 });
 
 test("isolates healed catalog cards by tenant scope, normalizes fallback posters to w500, and heals OVA aliases cleanly", async () => {
@@ -3948,6 +3949,37 @@ test("isolates edgecap L2 entries by staleGraceMs and caps subrequests below Clo
   }
 });
 
+test("a slow Primary manifest can still serve a catalog absent from Backup", async () => {
+  const manifest = {
+    ...aio,
+    catalogs: [{ type: "movie", id: "primary_only", name: "Primary only" }],
+  };
+  let catalogHits = 0;
+  const gw = createGateway(async (input) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) {
+      await new Promise((resolve) => setTimeout(resolve, 3_300));
+      return Response.json(manifest);
+    }
+    if (url.hostname === "backup.example" && url.pathname.endsWith("/manifest.json")) {
+      return Response.json({ ...aio, catalogs: [] });
+    }
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/catalog/movie/primary_only.json")) {
+      catalogHits += 1;
+      return Response.json({ metas: [{ id: "tt0482571", type: "movie", name: "The Prestige" }] });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  const response = await gw.fetch(new Request(`https://gw.test/${key}/catalog/movie/aio.movie.primary_only.json`), {
+    ...env,
+    AIOMETADATA_BACKUP_MANIFEST_URL: "https://backup.example/private/manifest.json",
+    AIOMETADATA_BACKUP_ORIGIN: "https://backup.example",
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).metas.map((meta) => meta.id), ["tt0482571"]);
+  assert.equal(catalogHits, 1);
+});
+
 test("property invariant: randomized release filenames, string episode coordinates, and conflicts never leak raw filenames or duplicate episodes", async () => {
   let seed = 1337;
   const rand = () => {
@@ -4005,7 +4037,7 @@ test("property invariant: randomized release filenames, string episode coordinat
   assert.equal(conflicted, undefined);
 });
 
-test("memoizes setupKey per secret, caches cap:v2 for 3600s with SWR manifest delivery, and admits >2.2 MB payloads to L1", async () => {
+test("memoizes setupKey per secret while keeping existing manifest freshness and serving large metadata through L2", async () => {
   const s1 = "12".repeat(32);
   const s2 = "34".repeat(32);
   const p1a = setupKey(s1);
@@ -4017,9 +4049,11 @@ test("memoizes setupKey per secret, caches cap:v2 for 3600s with SWR manifest de
 
   const prevCaches = globalThis.caches;
   const edgeStore = new Map();
+  let edgeReads = 0;
   globalThis.caches = {
     default: {
       async match(req) {
+        edgeReads += 1;
         const hit = edgeStore.get(typeof req === "string" ? req : req.url);
         return hit ? hit.clone() : undefined;
       },
@@ -4066,19 +4100,21 @@ test("memoizes setupKey per secret, caches cap:v2 for 3600s with SWR manifest de
     const m1 = await gw1.fetch(new Request(`https://gw.test/${key}/manifest.json`), env, ctx);
     assert.equal(m1.status, 200);
     await Promise.all(waited.splice(0));
-    const capRes = [...edgeStore.values()].find((r) => r.headers.get("cache-control") === "public, max-age=3600");
-    assert.ok(capRes, "cap:v2 should use max-age=3600 in L2 edge cache");
+    const capRes = [...edgeStore.values()].find((r) => r.headers.get("cache-control") === "public, max-age=300");
+    assert.ok(capRes, "cap:v2 keeps its existing L2 lifetime");
 
-    // Large >2.2 MB UTF-16 payload (1,050 * ~1.3 KB * 2 > 2.2 MB, < 3.2 MB) stays hot in L1 across repeat read.
+    // The >2.2 MB UTF-16 payload can be reused without retaining it in L1.
     const meta1 = await gw1.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
     assert.equal(meta1.status, 200);
     await Promise.all(waited.splice(0));
     assert.equal(metaHits, 1);
+    const readsBeforeRepeat = edgeReads;
     const meta2 = await gw1.fetch(new Request(`https://gw.test/${key}/meta/series/tt0388629.json`), env, ctx);
     assert.equal(meta2.status, 200);
     assert.equal(metaHits, 1);
+    assert.equal(edgeReads, readsBeforeRepeat + 1);
 
-    // Cold isolate >5m and <15m still serves /manifest.json via L2 cap:v2 grace without blocking on slow upstream.
+    // An expired installation manifest waits for a fresh capabilities read.
     clock += 400_000;
     let slowResolved = false;
     const gw2 = createGateway(async (url) => {
@@ -4094,11 +4130,116 @@ test("memoizes setupKey per secret, caches cap:v2 for 3600s with SWR manifest de
     }, () => undefined, () => clock);
     const m2 = await gw2.fetch(new Request(`https://gw.test/${key}/manifest.json`), env, ctx);
     assert.equal(m2.status, 200);
-    assert.equal(slowResolved, false);
     await Promise.all(waited.splice(0));
     assert.equal(slowResolved, true);
     assert.ok(manifestHits >= 2);
   } finally {
     globalThis.caches = prevCaches;
   }
+});
+
+test("never poisons Kitsu recovery cache on 429, coalesces sequel search across seasons, rejects polluted tmdbId, and strips extensionless release names", async () => {
+  const { titleEntry } = await import("../src/protocol.ts");
+  const stripped = titleEntry({
+    id: "tt15830678",
+    type: "series",
+    name: "Tomodachi Game",
+    videos: [
+      { id: "tt15830678:1:11", season: 1, episode: 11, title: "[Anime Time[ Tomodachi Game - 11" },
+      { id: "tt15830678:1:12", season: 1, episode: 12, title: "Tomodachi.Game.1080p.WEB-DL.x264-GRP" },
+    ],
+  }, () => true, true);
+  assert.ok(stripped);
+  assert.equal(stripped.videos[0].title, undefined);
+  assert.equal(stripped.videos[1].title, undefined);
+
+  let kitsuMap429 = true;
+  let searchCalls = 0;
+  const gw = createGateway(async (url) => {
+    const u = typeof url === "string" ? new URL(url) : url instanceof Request ? new URL(url.url) : url;
+    if (u.hostname === "aio.example" && u.pathname.endsWith("/manifest.json")) return Response.json(aio);
+    if (u.hostname === "ani.example" && u.pathname.endsWith("/manifest.json")) return Response.json(ani);
+    if (u.hostname === "aio.example" && u.pathname.endsWith("/meta/series/tvdb%3A331753.json")) {
+      return Response.json({
+        meta: {
+          id: "tvdb:331753",
+          type: "series",
+          name: "Black Clover: Jump Festa 2016 Special",
+          releaseInfo: "2016",
+          tmdbId: 888888,
+          videos: [{ id: "kitsu:11583:1", season: 1, episode: 1, title: "Jump Festa" }],
+        },
+      });
+    }
+    if (u.hostname === "api.themoviedb.org" && u.pathname === "/3/tv/888888") {
+      // Polluted tmdbId pointing to a completely different show
+      return Response.json({
+        id: 888888,
+        name: "Wrong Polluted Show",
+        first_air_date: "2017-10-03",
+        external_ids: { tvdb_id: 999111, imdb_id: "tt9991111" },
+      });
+    }
+    if (u.hostname === "api.themoviedb.org" && u.pathname === "/3/find/331753") {
+      return Response.json({ tv_results: [{ id: 73223 }] });
+    }
+    if (u.hostname === "api.themoviedb.org" && u.pathname === "/3/tv/73223") {
+      return Response.json({
+        id: 73223,
+        name: "Black Clover",
+        first_air_date: "2017-10-03",
+        status: "Returning Series",
+        in_production: true,
+        external_ids: { tvdb_id: 331753, imdb_id: "tt7441658" },
+        seasons: [
+          { season_number: 1, air_date: "2017-10-03", episode_count: 170 },
+          { season_number: 2, air_date: "2026-10-03", episode_count: 12 },
+          { season_number: 3, air_date: "2027-10-03", episode_count: 12 },
+        ],
+      });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/11583") {
+      return Response.json({ data: { id: "11583", type: "anime", attributes: { subtype: "OVA", episodeCount: 1, startDate: "2016-11-27" } }, included: [] });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/mappings") {
+      if (kitsuMap429) return Response.json({}, { status: 429 });
+      if (u.searchParams.get("filter[externalId]") === "331753/1") {
+        return Response.json({ data: [{ id: "m1", type: "mappings" }], included: [{ id: "13209", type: "anime", attributes: { subtype: "TV", episodeCount: 170, startDate: "2017-10-03" } }] });
+      }
+      return Response.json({ data: [], included: [] });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname === "/api/edge/anime/13209") {
+      return Response.json({ data: { id: "13209", type: "anime", attributes: { subtype: "TV", episodeCount: 170, startDate: "2017-10-03" } }, included: [] });
+    }
+    if (u.hostname === "kitsu.app" && u.pathname.endsWith("/media-relationships")) return Response.json({ data: [], included: [] });
+    if (u.hostname === "ani.example" && u.pathname.endsWith("/meta/series/kitsu%3A13209.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:13209",
+          type: "series",
+          name: "Black Clover",
+          videos: Array.from({ length: 8 }, (_, idx) => ({ id: `kitsu:13209:${idx + 1}`, season: 1, episode: idx + 1, title: `Episode ${idx + 1}` })),
+        },
+      });
+    }
+    if (u.hostname === "ani.example" && u.pathname.includes("/catalog/anime/anisync_search/")) {
+      searchCalls += 1;
+      return Response.json({ metas: [] });
+    }
+    return Response.json({}, { status: 404 });
+  });
+
+  const tvdbEnv = { ...env, TMDB_API_KEY: "fixture-tmdb-key" };
+  const r1 = await gw.fetch(new Request(`https://gw.test/${key}/meta/series/tvdb%3A331753.json`), tvdbEnv);
+  assert.equal(r1.status, 200);
+  assert.equal((await r1.json()).meta.name, "Black Clover: Jump Festa 2016 Special");
+
+  // 429 must NOT poison recoveryCaches -> second attempt after Kitsu recovers must succeed cleanly & coalesce sequel search to 1 call!
+  kitsuMap429 = false;
+  const r2 = await gw.fetch(new Request(`https://gw.test/${key}/meta/series/tvdb%3A331753.json`), tvdbEnv);
+  assert.equal(r2.status, 200);
+  const b2 = await r2.json();
+  assert.equal(b2.meta.name, "Black Clover");
+  assert.equal(b2.meta.tmdbId, 73223);
+  assert.equal(searchCalls, 1);
 });

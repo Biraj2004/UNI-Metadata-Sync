@@ -270,13 +270,15 @@ function displayFields(input: ObjectValue, safe: Safe): ObjectValue {
 const videoFileExtension = /\.(?:mkv|mp4|avi|m4v|webm|ts|mov|m2ts|flv|wmv|iso)(?=$|[\s[\](){},;])/i;
 const releaseLabel = /\b(?:s\d{1,3}e\d{1,4}|ep?\.?\s*\d{1,4})\b/i;
 const encodeLabel = /\b(?:\d{3,4}p|blu[ .-]?ray|web[ .-]?(?:dl|rip)|x26[45]|h\.?26[45]|hevc|av1|aac|ddp|flac|remux)\b/i;
-const leadingReleaseGroupPattern = /^\s*\[[^\]]{2,40}[[\]]\s*.+\b(?:\d{3,4}p|hevc|x26[45]|h\.?26[45]|web[ .-]?(?:dl|rip)|blu[ .-]?ray)\b/i;
+const leadingReleaseGroupPattern = /^\s*\[[^\]]{2,40}[[\]]\s*.+?(?:\b(?:\d{3,4}p|hevc|x26[45]|h\.?26[45]|web[ .-]?(?:dl|rip)|blu[ .-]?ray)\b|\s-\s*\d{1,4}(?:v\d)?$)/i;
+const dotDelimitedReleasePattern = /^[^\s]+\.[^\s]+\..*\b(?:\d{3,4}p|hevc|x26[45]|h\.?26[45]|web[ .-]?(?:dl|rip)|blu[ .-]?ray|remux)\b/i;
 
 function isFilenameOrReleaseTitle(value: string): boolean {
   const trimmed = value.trim();
   const normalized = trimmed.replaceAll("_", " ");
   return videoFileExtension.test(trimmed) ||
     leadingReleaseGroupPattern.test(normalized) ||
+    dotDelimitedReleasePattern.test(trimmed) ||
     (releaseLabel.test(normalized) && encodeLabel.test(normalized));
 }
 
@@ -667,6 +669,12 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
       return rawLabel.replace(annotationPrefixPattern, "").replace(/[`’']/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
     };
     const isRichLabel = (label: string) => Boolean(label && !placeholderTitlePattern.test(label));
+    const parentId = String(entry.id);
+    const nativeVideoId = (item: ObjectValue) => {
+      const id = String(item.id);
+      return id === `${parentId}:${item.season}:${item.episode}` ||
+        (parentId.startsWith("kitsu:") && id === `${parentId}:${item.episode}`);
+    };
     for (const value of entry.videos) {
       const video = videoEntry(value, safe);
       if (!video) {
@@ -695,11 +703,11 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
             // Incompatible episode identities claiming the exact same (season, episode) coordinate.
             return;
           }
+          const previousNative = nativeVideoId(existing);
+          const nextNative = nativeVideoId(video);
+          if (previousNative === nextNative) return;
           onMalformedVideo?.();
-          const nextPreferable = (!prevLabel && Boolean(nextLabel)) ||
-            (!isRichLabel(prevLabel) && isRichLabel(nextLabel)) ||
-            (prevLabel === nextLabel && String(video.id).startsWith("kitsu:") && !existingId.startsWith("kitsu:"));
-          if (nextPreferable) {
+          if (nextNative) {
             videos.delete(existingId);
             positionToId.set(posKey, String(video.id));
             videos.set(video.id, video);

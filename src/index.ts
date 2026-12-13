@@ -124,10 +124,12 @@ const animeUpstreamRefreshMs = 18_000;
 const animeCapabilityGraceMs = 15 * 60_000;
 const annotationTTL = 6 * 3_600_000;
 const maxDataCacheEntries = 96;
-const maxDataCacheBytes = 12 * 1024 * 1024;
-const maxL1EntryBytes = 3_200_000;
+const maxDataCacheBytes = 8 * 1024 * 1024;
+const maxL1EntryBytes = 2_200_000;
 const liveCatalogPattern = /\b(?:latest|trending|airing|schedule|today|new|calendar)\b|_(?:latest|trending|airing|schedule|today|calendar)\b/i;
 const gatewayVersion = "0.6.0";
+// Preserve the existing edge keys across release bumps. Change this only for incompatible snapshots.
+const edgeCacheNamespace = "v4/0.6.0";
 const emptyMeta = { meta: {} };
 const emptyCatalog = { metas: [] };
 const textEncoder = new TextEncoder();
@@ -658,7 +660,7 @@ function edgeCache(): Cache | undefined {
 async function edgeCacheRequest(key: string): Promise<Request> {
   const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(key));
   const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-  return new Request(`https://cache.unifiedmeta.internal/v4/${gatewayVersion}/${hex}`);
+  return new Request(`https://cache.unifiedmeta.internal/${edgeCacheNamespace}/${hex}`);
 }
 
 function isEntryExpired(entry: { dayBucket: string; dayBound?: boolean; staleUntil: number; nextReleaseMs?: number }, ts: number): boolean {
@@ -932,7 +934,7 @@ export function createGateway(
       ctx.waitUntil((async () => {
         const req = await edgeCacheRequest(`cap:v2:${key}`);
         await edge.put(req, new Response(JSON.stringify(record), {
-          headers: { "content-type": "application/json", "cache-control": "public, max-age=3600" },
+          headers: { "content-type": "application/json", "cache-control": "public, max-age=300" },
         }));
       })().catch(() => undefined));
     }
@@ -964,12 +966,12 @@ export function createGateway(
   function storeData(key: string, entry: Omit<DataCacheEntry, "bytes" | "bodyJson"> & { bodyJson?: string }, ctx?: ExecutionContext): string {
     const bodyJson = entry.bodyJson ?? JSON.stringify(entry.body);
     const approxBytes = bodyJson.length * 2;
+    const existing = dataCache.get(key);
+    if (existing) {
+      cachedBytes = Math.max(0, cachedBytes - existing.bytes);
+      dataCache.delete(key);
+    }
     if (approxBytes <= maxL1EntryBytes) {
-      const existing = dataCache.get(key);
-      if (existing) {
-        cachedBytes = Math.max(0, cachedBytes - existing.bytes);
-        dataCache.delete(key);
-      }
       while ((dataCache.size >= maxDataCacheEntries || cachedBytes + approxBytes > maxDataCacheBytes) && dataCache.size > 0) {
         const oldestKey = dataCache.keys().next().value;
         if (oldestKey === undefined) break;
@@ -1285,7 +1287,7 @@ export function createGateway(
           .filter((value): value is string => typeof value === "string" && /^tt\d{1,12}$/.test(value)),
       );
       let resolvedImdb = imdbClaims.size === 1 ? imdbClaims.values().next().value : undefined;
-      if (!resolvedImdb && prefetchedImdbPromise) {
+      if (!imdbClaims.size && prefetchedImdbPromise) {
         const inferredImdb = await prefetchedImdbPromise.catch(() => undefined);
         if (inferredImdb && /^tt\d{1,12}$/.test(inferredImdb)) resolvedImdb = inferredImdb;
       }
@@ -1360,8 +1362,7 @@ export function createGateway(
   ) {
     void safe;
     const resolved = prefetched
-      ? (await prefetched.catch(() => undefined)) ??
-        await fetchAnimeAnnotationTags(meta, id, scope, primaryProvider, animeProvider, signal, ctx)
+      ? await prefetched.catch(() => undefined)
       : await fetchAnimeAnnotationTags(meta, id, scope, primaryProvider, animeProvider, signal, ctx);
     if (resolved && Array.isArray(meta.videos)) {
       for (const entry of resolved) {
@@ -1392,6 +1393,7 @@ export function createGateway(
       (candidate.type === type || (type === "anime" && (candidate.type === "series" || candidate.type === "movie")));
     if (!candidate || !rawCompatible || !matchesRequestedId(candidate, id)) throw new UpstreamError("invalid_payload");
     let prepared = candidate;
+    let recoveryDegraded = false;
     if (type === "series" && !id.startsWith("kitsu:") && options.animeProvider && !signal.aborted) {
       try {
         const healed = await recoverHijackedAnimeSeriesMeta(prepared, id, {
@@ -1401,6 +1403,7 @@ export function createGateway(
           readUpstream,
           resourceUrl,
           signal,
+          onTransientError: () => { recoveryDegraded = true; },
         });
         if (healed) {
           prepared = healed;
@@ -1450,7 +1453,7 @@ export function createGateway(
         meta, id, safe, options.scope, options.primaryProvider, options.animeProvider, signal, options.ctx, annotationPrefetch,
       );
     }
-    return { meta, cacheable: !malformedVideo && !enrichmentDegraded && !signal.aborted };
+    return { meta, cacheable: !malformedVideo && !enrichmentDegraded && !recoveryDegraded && !signal.aborted };
   }
 
   async function healCatalogSpecialCards(
@@ -1464,7 +1467,7 @@ export function createGateway(
     onHealPending?: () => void,
   ): Promise<void> {
     if (signal.aborted) return;
-    const candidates = metas.filter(isCatalogSpecialHijackCandidate).slice(0, 4);
+    const candidates = metas.filter(isCatalogSpecialHijackCandidate).slice(0, 2);
     if (!candidates.length) return;
     const tmdbApiKey = env.TMDB_API_KEY?.trim() || undefined;
     const ts = now();
@@ -1596,13 +1599,13 @@ export function createGateway(
       return { header: "private, no-store" };
     }
     const { dynamic, nextReleaseMs } = isDynamicMeta(next, ts);
-    const freshMs = failover ? 30_000 : dynamic ? 180_000 : 900_000;
-    const staleMs = failover ? 90_000 : dynamic ? 1_200_000 : 3_600_000;
+    const freshMs = failover ? 30_000 : dynamic ? 120_000 : 900_000;
+    const staleMs = failover ? 90_000 : dynamic ? 600_000 : 3_600_000;
     const header = failover
       ? "private, max-age=30, stale-while-revalidate=90"
       : dynamic
-        ? "private, max-age=120, stale-while-revalidate=600"
-        : "private, max-age=600, stale-while-revalidate=3600";
+        ? "private, max-age=90, stale-while-revalidate=300"
+        : "private, max-age=600, stale-while-revalidate=1800";
     const bodyJson = storeData(cacheKey, {
       body: formattedMetaPayload(next),
       header,
@@ -1630,11 +1633,11 @@ export function createGateway(
     if (!metas.length || isWatchlist) return { header: "private, no-store" };
     const ts = now();
     const volatile = failover || parsedExtras.has("search") || liveCatalogPattern.test(upstreamId);
-    const freshMs = failover ? 30_000 : volatile ? 45_000 : 300_000;
-    const staleMs = failover ? 90_000 : volatile ? 180_000 : 1_800_000;
+    const freshMs = failover ? 30_000 : volatile ? 45_000 : 180_000;
+    const staleMs = failover ? 90_000 : volatile ? 180_000 : 900_000;
     const header = volatile
       ? "private, max-age=30, stale-while-revalidate=90"
-      : "private, max-age=180, stale-while-revalidate=900";
+      : "private, max-age=120, stale-while-revalidate=600";
     const bodyJson = storeData(cacheKey, {
       body: { metas },
       header,
@@ -1707,10 +1710,9 @@ export function createGateway(
       if (segments.length === 1 && segments[0] === "manifest.json") {
         const deadline = AbortSignal.timeout(foregroundTimeoutMs);
         const primaryDeadline = backup ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
-        const manifestGrace = isPrimaryCoolingDown(scope) ? 0 : animeCapabilityGraceMs;
         const models = await Promise.all([
-          primary && getCapabilities(primary, safe, scope, primaryDeadline, ctx, manifestGrace, deadline),
-          anime && getCapabilities(anime, safe, scope, deadline, ctx, animeCapabilityGraceMs, deadline),
+          primary && getCapabilities(primary, safe, scope, primaryDeadline, ctx, 0, deadline),
+          anime && getCapabilities(anime, safe, scope, deadline, ctx),
         ]);
         let catalogs = models.flatMap((model) => model?.catalogs ?? []);
         const meta = models.flatMap((model) => model?.meta ?? []);
@@ -1937,18 +1939,24 @@ export function createGateway(
         const deadline = AbortSignal.timeout(upstreamMs);
         const capSignal = canCatalogFailover ? AbortSignal.any([deadline, AbortSignal.timeout(hedgeMs)]) : deadline;
         const modelPromise = getCapabilities(provider, safe, scope, deadline, recoveryContext, animeCapabilityGraceMs, deadline);
-        const model = canCatalogFailover
+        let model = canCatalogFailover
           ? await awaitWithin(modelPromise, capSignal).catch(() => undefined)
           : await modelPromise;
-        const activeModel = model ?? (canCatalogFailover && backup ? await getCapabilities(backup, safe, scope, deadline) : undefined);
+        const standbyModel = !model && canCatalogFailover && backup
+          ? await getCapabilities(backup, safe, scope, deadline)
+          : undefined;
         const unavailable = { body: empty, header: "private, no-store" };
-        if (!activeModel) return { ...unavailable, status: 503 };
         function findCatalog(capabilities: Capabilities) {
           const direct = capabilities.catalogs.find((entry) => entry.id === id && entry.type === type);
           if (direct || providerName !== "ani" || id !== "ani.anime.anisync_search") return direct;
           const base = capabilities.catalogs.find((entry) => entry.upstreamId === "anisync_search" && entry.type === type);
           return base && { ...base, id, mediaTypeFilter: undefined };
         }
+        const standbyRow = standbyModel && findCatalog(standbyModel);
+        // An incomplete Backup manifest cannot rule out a Primary-only catalog or its extras.
+        if (!model && (!standbyRow || !parseExtras(extra, standbyRow.extra))) model = await modelPromise;
+        const activeModel = model ?? standbyModel;
+        if (!activeModel) return { ...unavailable, status: 503 };
         const row = findCatalog(activeModel);
         if (!row) return { ...unavailable, status: 404 };
         const parsedExtras = parseExtras(extra, row.extra);
@@ -2001,7 +2009,7 @@ export function createGateway(
         const tryPrimary = async () => {
           const resolvedPrimary = model ?? (!skipPrimaryForCooldown ? await modelPromise : undefined);
           const resolvedRow = resolvedPrimary ? findCatalog(resolvedPrimary) : undefined;
-          if (skipPrimaryForCooldown || !resolvedRow) throw failure;
+          if (skipPrimaryForCooldown || !resolvedRow || !parseExtras(extra, resolvedRow.extra)) throw failure;
           try {
             let healPending = false;
             const rawMetas = await loadRawPrimary(provider, resolvedRow.upstreamId, deadline, stopHedgeTimer, () => { healPending = true; });
@@ -2019,7 +2027,7 @@ export function createGateway(
         };
         const tryBackup = async (primaryWork?: Promise<CatalogResult>) => {
           if (!canCatalogFailover || !backup) throw failure;
-          const standby = model ? await getCapabilities(backup, safe, scope, deadline) : activeModel;
+          const standby = standbyModel ?? await getCapabilities(backup, safe, scope, deadline);
           const backupRow = standby?.catalogs.find((entry) => entry.upstreamId === row.upstreamId && entry.type === type);
           if (!backupRow || !parseExtras(extra, backupRow.extra)) throw failure;
           try {
@@ -2047,7 +2055,7 @@ export function createGateway(
           }
         };
 
-        if (!skipPrimaryForCooldown && (primaryRow || canCatalogFailover) && canCatalogFailover && backup) {
+        if (!skipPrimaryForCooldown && (!model || primaryRow) && canCatalogFailover && backup) {
           const primaryWork = tryPrimary();
           retain(primaryWork);
           ctx?.waitUntil(primaryWork.catch(() => undefined));
