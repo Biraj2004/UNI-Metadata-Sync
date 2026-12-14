@@ -11,7 +11,7 @@ UnifiedMeta is free software released under the **GNU Affero General Public Lice
 To stay small, predictable, and deployable on **Cloudflare Workers Free**, changes must preserve these boundaries:
 
 - **Stateless gateway only:** Keep runtime state sealed inside encrypted `u2.` tokens or Worker secrets. Do not introduce paid Workers plans, Containers, VPS dependencies, Redis, external databases, or background scrapers.
-- **Identity fidelity over convenience:** Keep title IDs, display numbers, episode IDs, and video IDs distinct. Backup failover applies to verified exact IMDb/TMDB `movie` scopes and matching `movie` catalogs; never silently merge differing `series` episode rosters.
+- **Identity fidelity:** Keep title IDs, display numbers, episode IDs, and video IDs distinct. Check current Backup eligibility and the verified series exception before changing fallback behavior. [Provider ownership and identity](docs/ARCHITECTURE.md#provider-ownership-and-identity)
 - **Outside scope:** Watch history/progress tracking, tracker OAuth or write-back, playback/stream aggregation, custom poster compositing, or hosting bulk metadata databases.
 - **No unverified upstream copying:** Inspect upstream interfaces rather than blindly copying proprietary or incompatible files. Honor all upstream licenses listed in [CREDITS.md](CREDITS.md).
 
@@ -23,7 +23,7 @@ To stay small, predictable, and deployable on **Cloudflare Workers Free**, chang
 
 ## Development Workflow
 
-Prerequisites: Node.js `22.23+` or `24.22+`.
+Use Node.js 24.22 or later in the Node 24 line to match CI. [Supported versions](package.json)
 
 1. Fork or branch from `main`:
    ```powershell
@@ -43,7 +43,7 @@ Prerequisites: Node.js `22.23+` or `24.22+`.
    npm run build
    npx cf deploy --dry-run
    ```
-5. If you run `npm run dev` alongside `npm run test:live` or test with Nuvio/Stremio, use isolated browser/client profiles and verify there are zero console or CSP violations.
+5. Follow the [local testing guide](docs/LOCAL-TESTING.md) for private configuration, isolated client profiles, and configured-provider checks. Record what passed and what remains unverified in the [compatibility report](docs/COMPATIBILITY-REPORT.md).
 
 ## Commit & Pull Request Guidelines
 

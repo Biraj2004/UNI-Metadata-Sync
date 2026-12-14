@@ -24,6 +24,7 @@ When using any public or hosted UnifiedMeta instance, you agree not to:
 
 ## 4. Upstream Availability & Attribution
 
+- See the [privacy policy](PRIVACY.md) for sent data and retention, and the [security policy](SECURITY.md) for credential exposure or abuse reports.
 - Metadata accuracy, artwork availability, uptime, and rate limits depend on your chosen upstream **AIOMetadata** and **AniSync** deployments as well as underlying community catalogs ([CREDITS.md](CREDITS.md)).
 - Operators of hosted UnifiedMeta instances may enforce allowed upstream origins (`PUBLIC_AIO_ORIGINS`, `PUBLIC_ANI_ORIGINS`), rotate encryption keys, enforce fair-use quotas, or suspend public access at any time without prior notice.
 

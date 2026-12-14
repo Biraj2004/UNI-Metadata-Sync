@@ -39,3 +39,5 @@ UnifiedMeta forwards catalog and metadata queries to the **upstream AIOMetadata 
 ## 6. Contact
 
 For privacy or data-handling questions regarding this project repository, contact the maintainer **Biraj Sarkar** (`birajsarkar67@gmail.com` or via [github.com/Biraj2004/UNI-Metadata-Sync](https://github.com/Biraj2004/UNI-Metadata-Sync)).
+
+See the [security policy](SECURITY.md) for reporting and key rotation, and the [architecture](docs/ARCHITECTURE.md#caching-and-freshness) for cache eligibility and retention.

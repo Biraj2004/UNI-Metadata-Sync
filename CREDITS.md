@@ -6,6 +6,8 @@ UnifiedMeta does not host media files, store user configurations, or claim autho
 
 ## Upstream Addons & Docs
 
+For the pinned revisions and license evidence behind these acknowledgments, see the [Phase 0 source inventory](docs/RESEARCH.md#source-revisions-and-licenses).
+
 - **AIOMetadata**
   - Release upstream inspected (`v4.2.3`): [cedya77/aiometadata](https://github.com/cedya77/aiometadata) — AGPL-3.0-or-later with FSL-1.1-ALv2 modules.
   - Earlier upstream snapshot referenced in Phase 0: [FromDerik/AIOMetadata](https://github.com/FromDerik/AIOMetadata) — MIT.

@@ -30,13 +30,15 @@ Please report security issues responsibly—**do not open a public GitHub issue 
 
 Please include affected files/routes, reproduction steps using synthetic `.example` URLs only, and potential impact. Maintainer target acknowledgement is within 72 hours.
 
-## Rotating Keys After Exposure
+## Rotating keys after exposure
 
-If a `PUBLIC_SETUP_KEY` or `INSTALL_TOKEN` secret is ever exposed:
+If `PUBLIC_SETUP_KEY` is exposed:
 
-1. Generate a new 64-character hex secret:
+1. Generate a new 64-character hexadecimal secret.
    ```bash
    node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    ```
-2. Update the Worker secret immediately (`npx cf workers secrets update PUBLIC_SETUP_KEY --worker unifiedmeta`), which revokes every previously minted `u1.` and `u2.` install URL.
-3. Have users re-generate fresh install URLs from the setup page.
+2. Update `PUBLIC_SETUP_KEY` in Cloudflare **Settings → Variables and Secrets**. Existing `u1.` and `u2.` install URLs become invalid.
+3. Have users generate fresh install URLs from the setup page.
+
+If the private development `INSTALL_TOKEN` is exposed, replace that token in the affected environment and restart the local Worker. This revokes the old development route. Rotate affected provider links in their original dashboards when those credentials were exposed. [Privacy and revocation](PRIVACY.md#5-revocation--key-control) · [Cloudflare secrets](https://developers.cloudflare.com/workers/configuration/secrets/)

@@ -20,6 +20,6 @@
 
 ## Engineering and delivery
 
-1. Implement only the requested milestone. Keep code small, readable and tested. Use sanitized fixtures, run typecheck, lint, tests and build, and run applicable live upstream and client checks using [LOCAL-TESTING.md](docs/LOCAL-TESTING.md). Use isolated profiles and preserve the working installed setup. Record raw provider, gateway and client observations separately, with unavailable stock clients marked pending.
+1. Implement only the requested milestone. Keep code small, readable and tested. Use sanitized fixtures, run typecheck, lint, tests and build, and run applicable live upstream and client checks using [LOCAL-TESTING.md](docs/LOCAL-TESTING.md). Use isolated profiles and preserve the working installed setup. For mobile performance, record the network profile, request completion, artwork loading and client rendering separately using the [phone benchmark](docs/COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026) as the comparison reference.
 2. Update [HANDOFF.md](docs/HANDOFF.md) after each meaningful milestone. Keep progress, limitations and the next task there, with detailed findings in the existing topical documents. Use `docs/ACCEPTANCE-TESTS.md` and `docs/MAPPING-RULES.md` when available locally.
 3. Inspect staged files for secrets and artifacts. Commit tested milestones separately with Conventional Commits and push only the requested primary branch to its configured remote. Verify the remote tip. Avoid force-pushes, automatic merges and automatic deployments.
