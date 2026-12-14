@@ -2,6 +2,11 @@
 
 Updated 14 December 2026.
 
+## Production phone benchmark
+
+- Production `9300eff` returned HTTP 200 for all 120 sampled requests across physical Airtel 5G, physical Wi-Fi, and a simulated 256/96 kbit/s slow connection on the same phone. Ordered episode data matched and all 27 sampled posters loaded.
+- Slow mobile search took around 0.8 s at the median. The One Piece response took 6.3–6.6 s, mostly to receive the body. Posters took 7.6 s at the median. See the [phone network benchmark](COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026) for the route-by-route comparison and test limits.
+
 ## Mobile first-response investigation
 
 - Production `b66afea` completed 20 of 20 gateway checks on the connected Airtel 5G phone. First Black Clover and One Piece Kitsu responses took 1.95 s and 2.65 s. Almost all of that time passed before the response body arrived.

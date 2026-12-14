@@ -1,5 +1,37 @@
 # Compatibility report
 
+## Phone network benchmark — 14 December 2026
+
+Measured production revision `9300eff` (UnifiedMeta 0.6.0) on one physical Android phone in Brave, with the same configured AIOMetadata and AniSync links throughout. The unthrottled mobile run used Airtel 5G standalone with Wi-Fi disabled. The Wi-Fi run used the phone's validated Wi-Fi connection. For the slow run, Brave stayed on Airtel and imposed 700 ms of configured latency, 256 kbit/s download, and 96 kbit/s upload. This reproduces high latency and limited bandwidth in the browser. Signal loss, packet loss, physical 4G, and native Android app behavior under throttle are outside this measurement. [Chromium DevTools Network protocol](https://chromedevtools.github.io/devtools-protocol/tot/Network/#method-emulateNetworkConditions)
+
+Four requests per route ran serially in each condition with the browser HTTP cache disabled and no automatic retries. Cloudflare and provider caches operated normally. Each median covers request start through receipt of the complete JSON body. The first request in a browser session can still use an existing edge snapshot. The JSON deadline was 35 seconds. The poster check loaded the first three available poster URLs from each catalog together, with a 25-second deadline per image. Poster times cover image availability in the browser and exclude the preceding catalog request.
+
+| Route | Airtel 5G median | Wi-Fi median | Simulated slow mobile median |
+| --- | ---: | ---: | ---: |
+| Latest Global movies catalog | 343 ms | 90 ms | 1,125 ms |
+| TV search — Prison Break | 317 ms | 219 ms | 798 ms |
+| Anime search — Tomodachi Game | 327 ms | 85 ms | 796 ms |
+| The Prestige — movie | 340 ms | 81 ms | 811 ms |
+| Bloodhounds — series | 337 ms | 81 ms | 841 ms |
+| Tomodachi Game — IMDb | 332 ms | 77 ms | 891 ms |
+| Tomodachi Game — Kitsu | 329 ms | 83 ms | 890 ms |
+| Black Clover — Kitsu | 320 ms | 88 ms | 1,314 ms |
+| One Piece — IMDb | 477 ms | 120 ms | 6,300 ms |
+| One Piece — Kitsu | 490 ms | 126 ms | 6,597 ms |
+| Catalog posters | 752 ms | 575 ms | 7,598 ms |
+
+The median across all 40 JSON requests in each condition was **337 ms on Airtel 5G, 88 ms on Wi-Fi, and 891 ms on simulated slow mobile**. This overall median reflects the route mix in the table and excludes posters.
+
+All **40 JSON requests per condition** returned HTTP 200, and all **nine posters per condition** loaded. Every sampled episode list kept the same ordered IDs, titles, and numbering across conditions. IMDb and Kitsu matched on the 12 Tomodachi Game and 1,181 One Piece video IDs. Bloodhounds returned 15 episodes and Black Clover returned 170. Sampled cast counts and thumbnail availability also matched across runs.
+
+A separate Nuvio Web check on the same slow profile displayed the Prison Break and Tomodachi Game search cards. Each search recorded four successful UnifiedMeta catalog responses. Headers arrived in 734–920 ms for Prison Break and 1,934–2,308 ms for Tomodachi Game. The client did not show a decoded poster for either matched title within the 33-second observation per search. The direct poster checks above used only three simultaneous images per catalog. The full client screen has its own image loading and concurrent requests, so the direct checks do not predict when a poster will appear in the app.
+
+**What users should expect**
+
+- On unthrottled Airtel 5G, eight of ten JSON-route medians were below 350 ms. The earlier post-deploy sample for five anime routes ranged from 325 to 395 ms. In this run, both One Piece medians exceeded 400 ms, and its slowest first mobile response took 4.08 seconds. Treat sub-400 ms as typical for smaller responses in this sample.
+- On the slow profile, search still returned in about 0.8 seconds and the sampled Home catalog in about 1.1 seconds. Posters took longer. The median was 7.6 seconds and the slowest sampled poster took 23.5 seconds. A catalog can contain correct results while artwork is still downloading.
+- One Piece spent about 5.55–5.83 seconds receiving the body after headers arrived in about 0.75–0.76 seconds on the slow profile. The larger episode list made transfer time the main delay in this test. The results support keeping the existing episode data and treating long-response transfer and separate image requests as the weak-network performance limits. These measurements do not establish behavior during a disconnection or a carrier outage.
+
 ## Mobile first-response investigation — 14 December 2026
 
 The connected Android phone used Airtel 5G with Wi-Fi disabled. Brave issued four requests each for Tomodachi Game IMDb and Kitsu, Black Clover Kitsu, and One Piece IMDb and Kitsu against production `b66afea`. All 20 returned HTTP 200, with 12, 170, and 1,181 episodes for the respective titles.
