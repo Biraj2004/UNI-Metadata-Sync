@@ -1,16 +1,30 @@
-<p align="center">
+<div align="center">
   <img src="assets/brand/unifiedmeta-symbol.svg" alt="UnifiedMeta logo" width="88" height="88">
-</p>
 
-# UnifiedMeta
+  <h1>UnifiedMeta</h1>
 
-UnifiedMeta combines your configured AIOMetadata and AniSync catalogs and metadata into one installable Stremio-compatible addon. It runs on Cloudflare Workers Free and works with Nuvio's addon integration.
+  <p>UnifiedMeta combines your configured AIOMetadata and AniSync catalogs and metadata into one installable Stremio-compatible addon. It runs on Cloudflare Workers Free and works with Nuvio's addon integration.</p>
 
-[Open hosted setup](https://uni-metadata-sync.newkid.workers.dev/) · [Architecture](docs/ARCHITECTURE.md) · [Phone benchmarks](docs/COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026) · [Deploy your own instance](#deploying-to-cloudflare-workers-free)
+  <p>
+    <a href="https://uni-metadata-sync.newkid.workers.dev/">Open hosted setup</a> ·
+    <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+    <a href="docs/COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026">Phone benchmarks</a> ·
+    <a href="#deploying-to-cloudflare-workers-free">Deploy your own instance</a>
+  </p>
 
-![Version 0.6.0](https://img.shields.io/badge/version-0.6.0-176357?style=flat-square)
-[![CI](https://img.shields.io/github/actions/workflow/status/Biraj2004/UNI-Metadata-Sync/ci.yml?branch=main&style=flat-square&label=CI)](.github/workflows/ci.yml)
-[![AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-176357?style=flat-square)](LICENSE)
+  <p>
+    <a href="docs/HANDOFF.md"><img src="https://img.shields.io/badge/version-0.6.0-176357?style=flat-square" alt="Version 0.6.0"></a>
+    <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Biraj2004/UNI-Metadata-Sync/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status"></a>
+    <a href="tests/gateway.test.mjs"><img src="https://img.shields.io/badge/tests-92%20passing-176357?style=flat-square" alt="92 passing tests"></a>
+    <a href="https://uni-metadata-sync.newkid.workers.dev/"><img src="https://img.shields.io/badge/Cloudflare-Workers%20Free-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers Free"></a>
+    <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Strict TypeScript"></a>
+    <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22%20%7C%2024%20%7C%2026-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22, 24, or 26"></a>
+    <a href="docs/COMPATIBILITY-REPORT.md"><img src="https://img.shields.io/badge/clients-Stremio%20%26%20Nuvio-17373a?style=flat-square" alt="Stremio and Nuvio clients"></a>
+    <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-AES--256--GCM-17373a?style=flat-square" alt="Security policy"></a>
+    <a href="PRIVACY.md"><img src="https://img.shields.io/badge/privacy-zero--DB-17373a?style=flat-square" alt="Zero-database privacy"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-176357?style=flat-square" alt="AGPL-3.0-or-later license"></a>
+  </p>
+</div>
 
 ## Install the addon
 
