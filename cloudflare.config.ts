@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => ({
     entrypoint,
     // Keep telemetry disabled so bearer tokens in install paths are never logged.
     observability: { enabled: false },
-    assets: { runWorkerFirst: ["/api/*"] },
+    assets: { runWorkerFirst: ["/api/*", "/poster"] },
     env: {
       // Optional comma-separated origin allowlists; leave empty or "*" for open public BYO setup.
       PUBLIC_AIO_ORIGINS: bindings.text(""),
@@ -31,6 +31,7 @@ export default defineConfig(({ mode }) => ({
         ANISYNC_WATCHLIST_CATALOGS: bindings.text(""),
         TMDB_API_KEY: bindings.secret(),
         MDBLIST_API_KEY: bindings.secret(),
+        POSTER_URL_TEMPLATE: bindings.secret(),
       }),
     },
   },

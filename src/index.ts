@@ -21,6 +21,14 @@ import {
   recoverHijackedAnimeSeriesMeta,
 } from "./anime-recovery.ts";
 import type { HealedSeriesCard } from "./anime-recovery.ts";
+import {
+  derivePosterSigningKey,
+  handlePosterRequest,
+  parsePosterTemplate,
+  projectCatalogPosters,
+  projectMetaPoster,
+} from "./poster.ts";
+import type { PosterTemplateConfig } from "./poster.ts";
 
 export interface GatewayEnv {
   INSTALL_TOKEN?: string;
@@ -37,6 +45,7 @@ export interface GatewayEnv {
   PUBLIC_ANI_ORIGINS?: string;
   TMDB_API_KEY?: string;
   MDBLIST_API_KEY?: string;
+  POSTER_URL_TEMPLATE?: string;
   PUBLIC_SETUP_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   PUBLIC_INSTALL_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
 }
@@ -283,11 +292,26 @@ function publicProviders(links: InstallLinks, env: GatewayEnv, prefs?: InstallPr
   };
 }
 
-function protectedValues(token: string, sources: (Provider | undefined)[], env?: GatewayEnv) {
+function protectedValues(token: string, sources: (Provider | undefined)[], env?: GatewayEnv, posterTemplate?: string) {
+  const posterSecrets: string[] = [];
+  if (posterTemplate) {
+    const parsed = URL.parse(posterTemplate);
+    if (parsed) {
+      for (const seg of parsed.pathname.split("/").filter(Boolean)) {
+        if (seg.length >= 6 && !seg.includes("{") && !["poster", "default", "poster-default"].includes(seg)) {
+          posterSecrets.push(seg);
+        }
+      }
+      for (const [, val] of parsed.searchParams) {
+        if (val.length >= 6 && !val.includes("{")) posterSecrets.push(val);
+      }
+    }
+  }
   return [
     token,
     env?.TMDB_API_KEY?.trim() ?? "",
     env?.MDBLIST_API_KEY?.trim() ?? "",
+    ...posterSecrets,
     ...sources.flatMap((source) => {
       const parts = source?.manifest.pathname.split("/").filter(Boolean) ?? [];
       if (parts.length < 2) return [];
@@ -1155,10 +1179,18 @@ export function createGateway(
     } catch {
       return { ok: false as const, error: json({ error: "invalid_setup" }, 400, {}, true) };
     }
+    const rawPoster = typeof payload.poster === "string" ? payload.poster.trim() : "";
+    const parsedPoster = rawPoster
+      ? parsePosterTemplate(rawPoster, url.origin, (candidate) => isAllowedOrigin(candidate, undefined, false, url.origin), { preserveCredentials: true })
+      : undefined;
+    if (rawPoster && !parsedPoster) {
+      return { ok: false as const, error: json({ error: "invalid_poster_template", field: "poster" }, 400, {}, true) };
+    }
     const links: InstallLinks = {
       primary: typeof payload.primary === "string" ? payload.primary : "",
       backup: typeof payload.backup === "string" ? payload.backup : "",
       anime: typeof payload.anime === "string" ? payload.anime : "",
+      ...(parsedPoster ? { poster: parsedPoster.rawTemplate } : {}),
     };
     const prefs = parsePrefs ? normalizePrefs(payload.prefs) : undefined;
     const effectivePrefs = parsePrefs ? prefs : { watchlists: true };
@@ -1171,7 +1203,7 @@ export function createGateway(
     if (primary.manifest.href === backup.manifest.href) {
       return { ok: false as const, error: json({ error: "duplicate_backup", field: "backup" }, 400, {}, true) };
     }
-    const safe = privacyFilter(protectedValues("", [primary, backup, anime], env));
+    const safe = privacyFilter(protectedValues("", [primary, backup, anime], env, parsedPoster?.rawTemplate));
     const checked = await Promise.all(([
       ["primary", primary], ["backup", backup], ["anime", anime],
     ] as const).map(async ([field, provider]) => {
@@ -1204,7 +1236,7 @@ export function createGateway(
       }
       valid.push({ field: result.field, slot: result.slot, model: result.model });
     }
-    return { ok: true as const, keys, primary, backup, anime, prefs, checked: valid };
+    return { ok: true as const, keys, primary, backup, anime, poster: links.poster, prefs, checked: valid };
   }
 
   async function inspect(request: Request, url: URL, env: GatewayEnv): Promise<Response> {
@@ -1234,9 +1266,9 @@ export function createGateway(
   async function setup(request: Request, url: URL, env: GatewayEnv): Promise<Response> {
     const verified = await verifyThreeLinks(request, url, env, true);
     if (!verified.ok) return verified.error;
-    const { keys, primary, backup, anime, prefs, checked } = verified;
+    const { keys, primary, backup, anime, poster, prefs, checked } = verified;
     const { install, token } = await newInstall({
-      primary: primary.manifest.href, backup: backup.manifest.href, anime: anime.manifest.href,
+      primary: primary.manifest.href, backup: backup.manifest.href, anime: anime.manifest.href, ...(poster ? { poster } : {}),
     }, keys, prefs);
     if (token.length > maxInstallTokenLength) {
       return json({ error: "token_too_large" }, 400, {}, true);
@@ -1257,6 +1289,7 @@ export function createGateway(
         primaryVersion: checked[0].model.version ?? null,
         backupVersion: checked[1].model.version ?? null,
         animeVersion: checked[2].model.version ?? null,
+        posterService: Boolean(poster),
         aioParity: compareAioCapabilities(checked[0].model, checked[1].model),
       },
     }, 201, {}, true);
@@ -1494,6 +1527,12 @@ export function createGateway(
     ctx?: ExecutionContext,
     onUpstreamData?: () => void,
     onHealPending?: () => void,
+    posterOptions?: {
+      config: PosterTemplateConfig;
+      signingKey: CryptoKey;
+      selfOrigin: string;
+      catalogPosterShape?: string;
+    },
   ): Promise<ObjectValue[]> {
     const bypass = parsedExtras.has("search");
     const upstream = resourceUrl(provider, "catalog", type, upstreamId, extra);
@@ -1515,6 +1554,9 @@ export function createGateway(
     onUpstreamData?.();
     if (env && metas.some(isCatalogSpecialHijackCandidate)) {
       await healCatalogSpecialCards(metas, safe, env, animeProvider, signal, ctx, onHealPending);
+    }
+    if (posterOptions) {
+      await projectCatalogPosters(metas, { ...posterOptions, safe });
     }
     return metas;
   }
@@ -1640,12 +1682,53 @@ export function createGateway(
       }
       if (url.pathname === "/api/inspect") return inspect(request, url, env);
       if (url.pathname === "/api/setup") return setup(request, url, env);
+      const isAllowedPosterHost = (candidate: URL) => isAllowedOrigin(candidate, undefined, false, url.origin);
+      const posterConfig = parsePosterTemplate(env.POSTER_URL_TEMPLATE, url.origin, isAllowedPosterHost);
+      const posterSigningSecret = env.PUBLIC_SETUP_KEY?.trim() || env.INSTALL_TOKEN?.trim();
+      if (url.pathname === "/poster") {
+        const posterSigningKey = await derivePosterSigningKey(posterSigningSecret);
+        return handlePosterRequest(request, url, {
+          config: posterConfig,
+          signingKey: posterSigningKey,
+          keys: {
+            tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
+            mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
+          },
+          fetchUpstream,
+          isAllowedHost: isAllowedPosterHost,
+          selfOrigin: url.origin,
+          ctx,
+        });
+      }
 
       if (url.pathname.length > 8192) return json({}, 400);
       const [key, ...segments] = url.pathname.slice(1).split("/");
       const keys = (key.startsWith("u1.") || key.startsWith("u2.")) ? await setupKey(env.PUBLIC_SETUP_KEY) : undefined;
       const install = keys ? await openInstall(key, keys) : undefined;
       if (!install && !(await authenticated(key, env.INSTALL_TOKEN))) return json({}, 404);
+
+      if (segments.length === 1 && segments[0] === "poster") {
+        const tenantPosterConfig = install
+          ? (install.poster
+              ? parsePosterTemplate(install.poster, url.origin, isAllowedPosterHost, { preserveCredentials: true })
+              : undefined)
+          : posterConfig;
+        const posterSigningKey = await derivePosterSigningKey(posterSigningSecret);
+        return handlePosterRequest(request, url, {
+          config: tenantPosterConfig,
+          signingKey: posterSigningKey,
+          keys: install
+            ? {}
+            : {
+                tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
+                mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
+              },
+          fetchUpstream,
+          isAllowedHost: isAllowedPosterHost,
+          selfOrigin: url.origin,
+          ctx,
+        });
+      }
 
       if (request.method === "OPTIONS") {
         return new Response(null, {
@@ -1679,10 +1762,27 @@ export function createGateway(
             backup: configuredBackupProvider(env),
             anime: configuredProvider("ani", env),
           };
-      const scope = install
+      const activePosterConfig = install
+        ? (install.poster
+            ? parsePosterTemplate(install.poster, url.origin, isAllowedPosterHost, { preserveCredentials: true })
+            : undefined)
+        : posterConfig;
+      const baseScope = install
         ? installScope(install.tenant, install.prefs)
         : JSON.stringify([key, primary?.manifest.href, backup?.manifest.href, anime?.manifest.href, anime?.watchlists]);
-      const safe = privacyFilter(protectedValues(key, [primary, backup, anime], env));
+      const posterSigningKey = activePosterConfig ? await derivePosterSigningKey(posterSigningSecret) : undefined;
+      const posterOptions = activePosterConfig && posterSigningKey
+        ? {
+            config: activePosterConfig,
+            signingKey: posterSigningKey,
+            selfOrigin: url.origin,
+            posterPath: install ? `/${key}/poster` : "/poster",
+          }
+        : undefined;
+      const scope = posterOptions
+        ? `${baseScope}:p=${url.origin}:${posterOptions.config.digest}`
+        : baseScope;
+      const safe = privacyFilter(protectedValues(key, [primary, backup, anime], env, install?.poster));
 
       if (segments.length === 1 && segments[0] === "manifest.json") {
         const deadline = AbortSignal.timeout(foregroundTimeoutMs);
@@ -1829,6 +1929,9 @@ export function createGateway(
                     // Keep valid Primary movie response if Backup recovery fails.
                   }
                 }
+                if (posterOptions) {
+                  await projectMetaPoster(finalMeta, { ...posterOptions, safe });
+                }
                 const saved = cacheMetaResult(metaCacheKey, { meta: finalMeta, cacheable: isCacheable }, false, ctx, cached.hit);
                 return { body: { meta: saved.meta ?? finalMeta }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
               }
@@ -1845,6 +1948,9 @@ export function createGateway(
             try {
               const recovered = await fetchBackupMeta(deadline);
               if (recovered) {
+                if (posterOptions && "meta" in recovered && recovered.meta) {
+                  await projectMetaPoster(recovered.meta, { ...posterOptions, safe });
+                }
                 const saved = cacheMetaResult(metaCacheKey, recovered, true, ctx, cached.hit);
                 return { body: { meta: saved.meta ?? recovered.meta }, bodyJson: saved.bodyJson, status: 200, header: saved.header };
               }
@@ -1931,6 +2037,7 @@ export function createGateway(
         if (!parsedExtras) return { ...unavailable, status: 400 };
         const rawCacheKey = `rawcat:${scope}:${providerName}:${type}:${row.upstreamId}:${extra}`;
         const isWatchlist = Boolean(row.watchlist);
+        const rowPosterOptions = posterOptions ? { ...posterOptions, catalogPosterShape: row.posterShape } : undefined;
         const loadRawPrimary = async (upstreamProvider: Provider, upstreamId: string, upstreamSignal: AbortSignal, onUpstreamData?: () => void, onHealPending?: () => void) => {
           if (!isWatchlist && (row.mediaTypeFilter || (providerName === "ani" && row.upstreamId === "anisync_search"))) {
             const cachedRaw = await readAnyDataCache(rawCacheKey, now(), true);
@@ -1942,7 +2049,7 @@ export function createGateway(
                   if (cachedRaw.stale && ctx) {
                     ctx.waitUntil(coalesce(rawCacheKey, async () => {
                       let freshPending = false;
-                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000), env, anime, ctx, undefined, () => { freshPending = true; });
+                      const fresh = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, AbortSignal.timeout(12_000), env, anime, ctx, undefined, () => { freshPending = true; }, rowPosterOptions);
                       if (!freshPending) cacheCatalogResult(rawCacheKey, fresh, upstreamId, parsedExtras, false, false, ctx);
                       return fresh;
                     }).catch(() => undefined));
@@ -1955,13 +2062,13 @@ export function createGateway(
             }
             return coalesce(rawCacheKey, async () => {
               let rawHealPending = false;
-              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, env, anime, ctx, onUpstreamData, () => { rawHealPending = true; });
+              const rawMetas = await fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, env, anime, ctx, onUpstreamData, () => { rawHealPending = true; }, rowPosterOptions);
               if (rawHealPending) onHealPending?.();
               else cacheCatalogResult(rawCacheKey, rawMetas, upstreamId, parsedExtras, false, false, ctx);
               return rawMetas;
             });
           }
-          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, env, anime, ctx, onUpstreamData, onHealPending);
+          return fetchRawCatalogPage(upstreamProvider, type, upstreamId, extra, parsedExtras, safe, upstreamSignal, env, anime, ctx, onUpstreamData, onHealPending, rowPosterOptions);
         };
         let failure = new UpstreamError("unavailable", 503);
         const skipPrimaryForCooldown = Boolean(canCatalogFailover && isPrimaryCoolingDown(scope));
@@ -1998,7 +2105,8 @@ export function createGateway(
           if (!backupRow || !parseExtras(extra, backupRow.extra)) throw failure;
           try {
             let healPending = false;
-            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline, env, anime, ctx, undefined, () => { healPending = true; });
+            const backupRowPosterOptions = posterOptions ? { ...posterOptions, catalogPosterShape: backupRow.posterShape } : undefined;
+            const rawMetas = await fetchRawCatalogPage(backup, type, backupRow.upstreamId, extra, parsedExtras, safe, deadline, env, anime, ctx, undefined, () => { healPending = true; }, backupRowPosterOptions);
             const metas = filterAndRankCatalog(rawMetas, parsedExtras);
             if (!metas.length) throw failure;
             if ((!primaryWork || primaryFailed) && !(cached.hit && !cached.expired)) {

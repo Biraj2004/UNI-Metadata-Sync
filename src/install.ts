@@ -4,6 +4,7 @@ export interface InstallLinks {
   primary: string;
   backup: string;
   anime: string;
+  poster?: string;
 }
 
 export interface InstallPrefs {
@@ -30,7 +31,7 @@ const hkdfInfo = encoder.encode("unifiedmeta:install:aes-gcm:v2");
 const configLifetime = 365 * 24 * 60 * 60;
 const maxDecompressedBytes = 16 * 1024;
 
-export const setupBodyLimit = 12_288;
+export const setupBodyLimit = 16_384;
 export const maxInstallTokenLength = 7600;
 
 function base64url(bytes: Uint8Array) {
@@ -119,6 +120,9 @@ export async function newInstall(links: InstallLinks, keys: SetupKeys, prefs?: I
     t: tenant,
     e: expires,
   };
+  if (links.poster) {
+    payload.u = links.poster;
+  }
   if (cleanPrefs?.watchlists !== undefined) {
     payload.c = { w: cleanPrefs.watchlists };
   }
@@ -178,10 +182,12 @@ export async function openInstall(token: string, keys: SetupKeys): Promise<Insta
         typeof data.t !== "string" || typeof data.e !== "number" || data.e <= Date.now() / 1000) return undefined;
     const rawC = object(data.c);
     const prefs = rawC ? normalizePrefs({ watchlists: rawC.w }) : undefined;
+    const poster = typeof data.u === "string" && data.u ? data.u : undefined;
     return {
       primary: data.p,
       backup: data.b,
       anime: data.a,
+      ...(poster ? { poster } : {}),
       tenant: data.t,
       expires: data.e,
       ...(prefs ? { prefs } : {}),

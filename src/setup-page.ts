@@ -2,6 +2,8 @@ import "./setup-page.css";
 
 const fields = ["primary", "backup", "anime"] as const;
 type Field = typeof fields[number];
+type FormField = Field | "poster";
+const allFields: readonly FormField[] = [...fields, "poster"];
 
 interface SetupResponse {
   manifestPath: string;
@@ -11,6 +13,7 @@ interface SetupResponse {
     primaryVersion: string | null;
     backupVersion: string | null;
     animeVersion: string | null;
+    posterService?: boolean;
     aioParity?: {
       exactMatch: boolean;
       primaryCatalogs: number;
@@ -32,6 +35,9 @@ const copyBtn = document.querySelector<HTMLButtonElement>("#copy-link")!;
 const copyBtnIcon = document.querySelector<SVGSVGElement>("#copy-link-icon")!;
 const optWatchlists = document.querySelector<HTMLInputElement>("#opt-watchlists")!;
 const inputs = fields.map((field) => document.querySelector<HTMLInputElement>(`#${field}`)!);
+const posterInput = document.querySelector<HTMLInputElement>("#poster")!;
+const posterBadge = document.querySelector<HTMLElement>("#poster-badge")!;
+const allInputs = [...inputs, posterInput];
 const statusEl = document.querySelector<HTMLElement>("#setup-status")!;
 const resultEl = document.querySelector<HTMLElement>("#install-result")!;
 const resultSummaryEl = document.querySelector<HTMLElement>("#result-summary")!;
@@ -50,29 +56,48 @@ const defaultBadgeLabels: Record<Field, string> = {
 
 const messages: Record<string, string> = {
   invalid_manifest_link: "Use a valid HTTPS (or stremio://) configured installation link ending in /manifest.json.",
+  invalid_poster_template: "Use a valid HTTPS poster URL template containing {id}, {imdb_id?}, or {tmdb_id?} (or leave blank for defaults).",
   duplicate_backup: "Backup AIOMetadata must be a different installation link from your Primary.",
   manifest_needs_configuration: "Finish configuring this addon on its own site first, then copy its new installation link.",
   manifest_unreachable: "The provider could not deliver a configured manifest. Check the link and try again.",
   setup_unavailable: "Public setup is unavailable on this deployment right now.",
   setup_rate_limited: "Too many setup attempts. Wait a minute, then try again.",
   invalid_origin: "Requests must come from the setup page directly.",
-  token_too_large: "Your three manifest URLs exceeded the encrypted URL length limit.",
+  token_too_large: "Your manifest and poster URLs exceeded the encrypted URL length limit.",
 };
 
 const badgeClassBase = "min-w-0 max-w-full sm:max-w-[56%] truncate text-left sm:text-right font-mono text-[11px] leading-4 min-h-[1rem]";
 
-function fieldError(field: Field, message: string) {
-  const index = fields.indexOf(field);
+function fieldError(field: FormField, message: string) {
+  const index = allFields.indexOf(field);
   const error = document.querySelector<HTMLElement>(`#${field}-error`)!;
   error.textContent = message;
   error.hidden = !message;
-  inputs[index].setAttribute("aria-invalid", String(Boolean(message)));
+  allInputs[index].setAttribute("aria-invalid", String(Boolean(message)));
   if (message) {
-    const badge = badges[index];
-    badge.textContent = field === "backup" && message === messages.duplicate_backup ? "Same as Primary" : "Invalid link";
+    const badge = field === "poster" ? posterBadge : badges[index];
+    badge.textContent = field === "backup" && message === messages.duplicate_backup
+      ? "Same as Primary"
+      : field === "poster" ? "Invalid template" : "Invalid link";
     badge.title = badge.textContent;
     badge.className = `${badgeClassBase} font-semibold text-danger`;
   }
+}
+
+function canonicalPosterTemplate(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\\]/.test(trimmed)) return undefined;
+  const url = URL.parse(trimmed);
+  if (!url || url.protocol !== "https:" || url.port || url.username || url.password || url.hash) return undefined;
+  let decoded = trimmed;
+  try {
+    decoded = decodeURIComponent(url.href);
+  } catch {
+    decoded = url.href;
+  }
+  const hasToken = ["{id}", "{stremio_id}", "{imdb_id}", "{imdb_id?}", "{tmdb_id}", "{tmdb_id?}"]
+    .some((token) => decoded.includes(token));
+  return hasToken ? url.href : undefined;
 }
 
 function canonicalLink(value: string) {
@@ -112,6 +137,24 @@ function updateFieldBadges() {
     badge.title = badge.textContent;
     badge.className = `${baseBadge} font-semibold text-ok-ink`;
   }
+  const rawPoster = posterInput.value.trim();
+  if (!rawPoster) {
+    posterBadge.textContent = "Optional · Default";
+    posterBadge.title = posterBadge.textContent;
+    posterBadge.className = `${baseBadge} font-medium text-muted`;
+  } else {
+    const parsedPoster = canonicalPosterTemplate(rawPoster);
+    if (!parsedPoster) {
+      posterBadge.textContent = "Needs https://… with {id}";
+      posterBadge.title = posterBadge.textContent;
+      posterBadge.className = `${baseBadge} font-semibold text-danger`;
+    } else {
+      const host = new URL(parsedPoster).hostname;
+      posterBadge.textContent = `✓ Custom · ${host}`;
+      posterBadge.title = posterBadge.textContent;
+      posterBadge.className = `${baseBadge} font-semibold text-ok-ink`;
+    }
+  }
 }
 
 void (async () => {
@@ -139,6 +182,9 @@ function validateInputs() {
   for (const [index, field] of fields.entries()) {
     fieldError(field, values[index] ? "" : "Paste a configured HTTPS or stremio:// link ending in /manifest.json.");
   }
+  const rawPoster = posterInput.value.trim();
+  const poster = rawPoster ? canonicalPosterTemplate(rawPoster) : undefined;
+  fieldError("poster", rawPoster && !poster ? messages.invalid_poster_template : "");
   const invalid = values.findIndex((value) => !value);
   if (invalid >= 0) {
     inputs[invalid].focus();
@@ -150,7 +196,11 @@ function validateInputs() {
     inputs[1].focus();
     return undefined;
   }
-  return { primary, backup, anime };
+  if (rawPoster && !poster) {
+    posterInput.focus();
+    return undefined;
+  }
+  return { primary, backup, anime, ...(poster ? { poster } : {}) };
 }
 
 function setBusy(busy: boolean) {
@@ -164,7 +214,7 @@ function setBusy(busy: boolean) {
     submitBtn.removeAttribute("aria-busy");
     form.removeAttribute("aria-busy");
   }
-  for (const input of inputs) input.readOnly = busy;
+  for (const input of allInputs) input.readOnly = busy;
   optWatchlists.disabled = busy;
 }
 
@@ -210,16 +260,16 @@ function handleApiError(data: { error?: string; field?: string } | undefined) {
   const message = Object.hasOwn(messages, key)
     ? messages[key]
     : "Setup could not be completed. Check your links and try again.";
-  const field = fields.find((candidate) => candidate === data?.field);
+  const field = allFields.find((candidate) => candidate === data?.field);
   if (field) {
     fieldError(field, message);
-    inputs[fields.indexOf(field)].focus();
+    allInputs[allFields.indexOf(field)].focus();
   } else {
     statusEl.textContent = message;
   }
 }
 
-async function runSetup(links: { primary: string; backup: string; anime: string }) {
+async function runSetup(links: { primary: string; backup: string; anime: string; poster?: string }) {
   resetResult();
   setBusy(true);
   try {
@@ -249,9 +299,10 @@ async function runSetup(links: { primary: string; backup: string; anime: string 
     const pVer = setupData.summary?.primaryVersion ? `Primary v${setupData.summary.primaryVersion}` : "Primary ready";
     const bVer = setupData.summary?.backupVersion ? `Backup v${setupData.summary.backupVersion}` : "Backup ready";
     const aVer = setupData.summary?.animeVersion ? `AniSync v${setupData.summary.animeVersion}` : "AniSync ready";
+    const posterLabel = setupData.summary?.posterService ? "Custom poster URL + backup" : "Default provider posters";
     resultSummaryEl.textContent = total !== undefined
-      ? `${total} catalogs (AIOMetadata first · AniSync second) · ${pVer} · ${bVer} · ${aVer} · Outage & 429 failover ready`
-      : `${pVer} · ${bVer} · ${aVer} · Outage & 429 failover ready`;
+      ? `${total} catalogs (AIOMetadata first · AniSync second) · ${pVer} · ${bVer} · ${aVer} · ${posterLabel} · Outage & 429 failover ready`
+      : `${pVer} · ${bVer} · ${aVer} · ${posterLabel} · Outage & 429 failover ready`;
     const parity = setupData.summary?.aioParity;
     if (parity) {
       if (parity.exactMatch) {
@@ -282,7 +333,7 @@ async function runSetup(links: { primary: string; backup: string; anime: string 
 
 showBtn.addEventListener("click", () => {
   const visible = showBtn.getAttribute("aria-pressed") === "true";
-  for (const input of inputs) input.type = visible ? "password" : "text";
+  for (const input of allInputs) input.type = visible ? "password" : "text";
   showBtn.setAttribute("aria-pressed", String(!visible));
   showBtnText.textContent = visible ? "Show links" : "Hide links";
   setSvgPaths(
@@ -293,9 +344,9 @@ showBtn.addEventListener("click", () => {
   );
 });
 
-for (const [index, input] of inputs.entries()) {
+for (const [index, input] of allInputs.entries()) {
   input.addEventListener("input", () => {
-    fieldError(fields[index], "");
+    fieldError(allFields[index], "");
     if (index === 0) fieldError("backup", "");
     const p = canonicalLink(inputs[0].value);
     const b = canonicalLink(inputs[1].value);

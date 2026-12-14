@@ -125,7 +125,7 @@
                 "name": "What happens when Primary AIOMetadata goes down or hits 429 rate limits, and why do TV series stay locked?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "When Primary AIOMetadata returns 429, times out, or fails with 5xx errors, UnifiedMeta starts a per-scope cooldown (15-120s matching Retry-After on 429, or 20s on outages) and fast-fails verified IMDb/TMDB movie metadata and matching movie or series discovery and search catalogs to Backup using short 30s/90s emergency cache TTLs. Regular TV series episode metadata stays locked to Primary so two differently ordered AIOMetadata configs never corrupt watched episode tracking."
+                  "text": "When Primary AIOMetadata returns 429, times out, or fails with 5xx errors, UnifiedMeta starts a per-scope cooldown (15-120s matching Retry-After on 429, or 20s on outages) and fast-fails verified IMDb/TMDB movie metadata and matching movie or series discovery and search catalogs to Backup using short 30s/90s emergency cache TTLs. Regular TV series episode metadata retains Primary ownership. The verified Tomodachi Game exception requires matching episode IDs and numbering."
                 }
               },
               {
@@ -138,10 +138,10 @@
               },
               {
                 "@type": "Question",
-                "name": "How does UnifiedMeta prevent slow 366-episode metadata stalls and stale midnight caches?",
+                "name": "How does UnifiedMeta handle slow connections?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "UnifiedMeta aligns foreground deadlines (4.2s–8s) inside client cutoffs with 15s–18s waitUntil background completion, coalesces concurrent requests across L1 RAM and L2 Cloudflare PoP Edge Cache (up to 4 MB meta and ann:v1 annotations), normalizes oversized artwork to w500/w1280, never caches empty misses (private, no-store), and invalidates live schedules and ongoing shows across UTC midnight and upcoming episode air times."
+                  "text": "UnifiedMeta limits upstream waits, shares eligible cached responses, and can finish eligible requests in the background. A slow connection can still take longer to download a large episode list or render artwork. On the tested slow profile, anime search took about 0.8 seconds at the median and One Piece metadata took 6.3 to 6.6 seconds."
                 }
               },
               {
@@ -157,7 +157,7 @@
                 "name": "Why was manual catalog customization removed, and in what order do catalogs appear?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "Catalog customization was removed so every install loads reliably without brittle manual overrides: AIOMetadata movie and series catalogs always load first (same-type duplicates suppressed), AniSync search/discovery load second (Search - Anime Series, Search - Anime Movies, Weekly Release Calendar, Seasonal Showcase), and opted-in watchlists load last."
+                  "text": "Manage catalog selection on the upstream setup pages. UnifiedMeta lists AIOMetadata movie and series catalogs first, then configured AniSync discovery and split search, and then enabled AniSync watchlists."
                 }
               },
               {
@@ -165,7 +165,7 @@
                 "name": "Does UnifiedMeta store my addon URLs, API keys, or watch history?",
                 "acceptedAnswer": {
                   "@type": "Answer",
-                  "text": "No. UnifiedMeta uses zero database storage and disabled Cloudflare telemetry. Your three manifest links and watchlist opt-in preference are sealed client-invisible inside your private u2. URL using HKDF-SHA-256 and AES-256-GCM (valid for 1 year or until PUBLIC_SETUP_KEY or upstream link rotation), and SSRF/redirect guards block private IPs and cross-origin leaks."
+                  "text": "No. UnifiedMeta uses zero database storage and disabled Cloudflare telemetry. Your three manifest links and watchlist opt-in preference are sealed inside your private u2. URL using HKDF-SHA-256 and AES-256-GCM (valid for 1 year or until PUBLIC_SETUP_KEY or upstream link rotation), and SSRF/redirect guards block private IPs and cross-origin leaks."
                 }
               },
               {
@@ -224,15 +224,37 @@
                 <div>
                   <p class="font-semibold">Pre-configured manifests required</p>
                   <p class="mt-1">
-                    UnifiedMeta <strong>does not configure</strong> AIOMetadata or AniSync for you. Configure your catalogs, API keys, and ID preferences on each addon's own website first, make sure <strong>Primary and Backup AIOMetadata use identical settings</strong> (export/import the same setup across two distinct links so there is no ID mismatch), then paste the installation links they generate here.
+                    UnifiedMeta <strong>does not configure</strong> AIOMetadata, AniSync, or external poster services for you. Configure your catalogs, API keys, and ID preferences on each addon's own website first, make sure <strong>Primary and Backup AIOMetadata use identical settings</strong> (export/import the same setup across two distinct links so there is no ID mismatch), then paste the installation links they generate here.
                   </p>
+                  <div class="mt-3 flex flex-wrap gap-2" aria-label="Upstream addon setup pages">
+                    <a class="btn btn--secondary btn--sm btn--pill btn--icon-end" href="https://aiometadata.elfhosted.com/configure/" target="_blank" rel="noopener noreferrer">
+                      <span class="btn-label-group">
+                        <span>AIOMetadata setup</span>
+                        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"></path></svg>
+                      </span>
+                    </a>
+                    <a class="btn btn--secondary btn--sm btn--pill btn--icon-end" href="https://anisync.qzz.io/" target="_blank" rel="noopener noreferrer">
+                      <span class="btn-label-group">
+                        <span>AniSync setup</span>
+                        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"></path></svg>
+                      </span>
+                    </a>
+                    <a class="btn btn--secondary btn--sm btn--pill btn--icon-end" href="https://postersplus.slokker.cc/" target="_blank" rel="noopener noreferrer">
+                      <span class="btn-label-group">
+                        <span>Posters+ setup</span>
+                        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"></path></svg>
+                      </span>
+                    </a>
+                    <a class="btn btn--secondary btn--sm btn--pill btn--icon-end" href="https://ratingposterdb.com/" target="_blank" rel="noopener noreferrer">
+                      <span class="btn-label-group">
+                        <span>RPDB setup</span>
+                        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"></path></svg>
+                      </span>
+                    </a>
+                  </div>
                   <p class="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
                     <a class="inline-flex min-h-[44px] items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://docs.elfhosted.com/app/aiometadata/" target="_blank" rel="noopener noreferrer">
                       <span>AIOMetadata guide</span>
-                      <span aria-hidden="true">&#8599;</span>
-                    </a>
-                    <a class="inline-flex min-h-[44px] items-center gap-1 underline underline-offset-4 hover:opacity-80" href="https://anisync.qzz.io/" target="_blank" rel="noopener noreferrer">
-                      <span>AniSync setup</span>
                       <span aria-hidden="true">&#8599;</span>
                     </a>
                   </p>
@@ -319,6 +341,29 @@
               >
               <p class="text-xs text-muted" id="anime-hint">Configured AniSync link for Kitsu anime, Search - Anime Series / Movies rows, and schedules.</p>
               <p class="text-xs font-medium text-danger" id="anime-error" role="alert" hidden></p>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                <label for="poster" class="min-w-0 text-sm font-semibold text-ink">External poster URL template <span class="font-normal text-muted">(optional)</span></label>
+                <span id="poster-badge" class="min-w-0 max-w-full sm:max-w-[56%] truncate text-left sm:text-right font-mono text-[11px] leading-4 min-h-[1rem] font-medium text-muted">Optional · Default</span>
+              </div>
+              <input
+                id="poster"
+                name="poster"
+                type="password"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="2048"
+                placeholder="https://postersplus.slokker.cc/poster?... (leave blank for default posters)"
+                aria-describedby="poster-hint poster-error"
+                class="block h-12 w-full min-w-0 rounded-lg border border-input-border bg-surface px-3.5 text-base sm:text-sm text-ink placeholder:text-muted/75 focus:border-accent aria-[invalid=true]:border-danger transition-colors"
+              >
+              <p class="text-xs leading-relaxed text-muted" id="poster-hint">
+                Optional. Paste a custom poster URL template (such as Posters+ or RPDB) using <code class="font-mono">{id}</code>, <code class="font-mono">{imdb_id?}</code>, <code class="font-mono">{tmdb_id?}</code>, <code class="font-mono">{type}</code>, or <code class="font-mono">{shape}</code>. Leave blank to keep default AIOMetadata and AniSync posters. When set, UnifiedMeta seals your template and keys inside your encrypted <code class="font-mono">u2.</code> link, edge-caches posters, and falls back to default provider posters if the external service fails or lacks a title.
+              </p>
+              <p class="text-xs font-medium text-danger" id="poster-error" role="alert" hidden></p>
             </div>
 
             <div class="rounded-xl border border-rule bg-surface px-3.5 py-2.5">
@@ -429,6 +474,10 @@
               <dt class="font-semibold text-ink">AniSync</dt>
               <dd class="text-muted">Native Kitsu anime, Search - Anime Series &amp; Search - Anime Movies split, filler labels, and opt-in watchlists.</dd>
             </div>
+            <div class="grid grid-cols-1 gap-1 border-b border-rule py-3 sm:grid-cols-[10.5rem_1fr] sm:gap-3">
+              <dt class="font-semibold text-ink">Poster URL (optional)</dt>
+              <dd class="text-muted">Bring your own Posters+ or RPDB URL template to edge-cache custom posters first, with automatic fallback to AIOMetadata and AniSync posters.</dd>
+            </div>
           </dl>
 
           <div class="rounded-xl border border-rule bg-paper/75 p-4 text-xs">
@@ -463,7 +512,7 @@
           <article class="rounded-xl border border-rule bg-paper p-5">
             <h3 class="text-base font-bold text-ink">Movie Failover Without Episode Drift</h3>
             <p class="mt-1.5 text-sm leading-relaxed text-muted">
-              When Primary AIOMetadata goes down or hits rate limits, Backup recovers exact IMDb/TMDB movies and movie discovery catalogs automatically—while locking regular TV series to Primary so mismatched episode rosters never break playback tracking.
+              Backup can recover verified movies and matching catalogs when Primary AIOMetadata is unavailable. Regular series retain Primary episode ownership, with one verified Tomodachi Game exception that checks the exact episode list.
             </p>
           </article>
           <article class="rounded-xl border border-rule bg-paper p-5">
@@ -520,7 +569,7 @@
             </div>
 
             <div class="rounded-xl border border-rule bg-paper p-4 text-xs space-y-2.5">
-              <p class="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">Key Guarantees at a Glance</p>
+              <p class="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">Gateway behavior</p>
               <dl class="space-y-2 text-muted">
                 <div class="flex items-baseline justify-between gap-3 border-b border-rule/70 pb-1.5">
                   <dt class="font-medium text-ink">Primary 429 cooldown</dt>
@@ -569,7 +618,7 @@
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, an identically configured Backup AIOMetadata link (same catalogs, metadata providers, ID prefixes like TMDB/IMDb/TVDB, and settings on a separate URL), and AniSync keeps your API keys private while ensuring Backup failover never hits an ID or catalog mismatch. UnifiedMeta automatically checks Primary vs. Backup parity during setup.
+                UnifiedMeta does not configure AIOMetadata or AniSync dashboards or supply third-party metadata API keys. Pre-configuring Primary AIOMetadata, an identically configured Backup AIOMetadata link (same catalogs, metadata providers, ID prefixes like TMDB/IMDb/TVDB, and settings on a separate URL), and AniSync keeps your API keys private and reduces mismatches during failover. UnifiedMeta compares the capabilities advertised by Primary and Backup during setup.
               </div>
             </details>
 
@@ -579,7 +628,7 @@
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                When Primary AIOMetadata returns <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">429</code>, times out, or fails with <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">5xx</code> errors, UnifiedMeta enters a scoped cooldown (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">15–120s</code> honoring <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">Retry-After</code> on 429, or <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">20s</code> on outages) and fast-fails verified IMDb/TMDB <strong class="font-semibold text-ink">movie</strong> metadata plus matching <strong class="font-semibold text-ink">movie</strong> and <strong class="font-semibold text-ink">series</strong> discovery/search catalogs to Backup using short <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">30s/90s</code> emergency cache TTLs so clients recover automatically. TV series episode lists (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">/meta/series/...</code>) stay locked to Primary so differing episode orders never corrupt playback tracking.
+                When Primary AIOMetadata returns <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">429</code>, times out, or fails with <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">5xx</code> errors, UnifiedMeta enters a scoped cooldown (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">15–120s</code> honoring <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">Retry-After</code> on 429, or <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">20s</code> on outages) and fast-fails verified IMDb/TMDB <strong class="font-semibold text-ink">movie</strong> metadata plus matching <strong class="font-semibold text-ink">movie</strong> and <strong class="font-semibold text-ink">series</strong> discovery/search catalogs to Backup using short <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">30s/90s</code> emergency cache TTLs so clients recover automatically. Regular TV series episode lists retain Primary ownership. The verified Tomodachi Game exception requires matching episode IDs and numbering.
               </div>
             </details>
 
@@ -595,11 +644,11 @@
 
             <details class="faq-item">
               <summary class="faq-summary">
-                <h3 class="text-sm sm:text-base font-semibold text-ink">How does UnifiedMeta fix slow 366-episode stalls and stale midnight search caches?</h3>
+                <h3 class="text-sm sm:text-base font-semibold text-ink">How does UnifiedMeta handle slow connections?</h3>
                 <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
               </summary>
               <div class="faq-answer">
-                Multi-hundred episode lookups like cold Bleach IMDb (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">366</code> episodes) previously timed out on cellular networks, so UnifiedMeta fits bounded foreground windows (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">5s</code> detail / <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">8s</code> discovery) inside client cutoffs while completing cold fetches via <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">ctx.waitUntil</code> (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">15–18s</code>), caches up to <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">4 MB</code> responses and <code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">ann:v1</code> filler tags in L1 + L2 PoP Edge Cache, never caches empty misses (<code class="font-mono text-xs bg-surface px-1 py-0.5 rounded border border-rule">private, no-store</code>), and invalidates live schedules or ongoing shows across UTC midnight and upcoming episode air times.
+                UnifiedMeta limits upstream waits and can finish eligible requests in the background. A slow connection can still take longer to download a large episode list or render artwork. In the tested slow profile, anime search took about 0.8 seconds and One Piece metadata took 6.3–6.6 seconds at the median. <a class="font-semibold text-accent underline" href="https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/docs/COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026" target="_blank" rel="noopener noreferrer">Read the phone benchmark</a>.
               </div>
             </details>
 

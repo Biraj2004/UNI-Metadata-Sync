@@ -20,3 +20,6 @@ PUBLIC_ANI_ORIGINS=*
 # Optional enrichment API keys (recommended for full Nuvio Mobile/TV/Desktop Kitsu metadata)
 # TMDB_API_KEY=
 # MDBLIST_API_KEY=
+
+# Optional custom poster service URL template (secrets are never embedded; server keys attach upstream only)
+# POSTER_URL_TEMPLATE=

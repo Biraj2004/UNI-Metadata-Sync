@@ -1,5 +1,30 @@
 # Compatibility report
 
+[Current handoff](HANDOFF.md) · [Test procedure](LOCAL-TESTING.md) · [Architecture](ARCHITECTURE.md)
+
+Start with the custom poster URL benchmark and phone benchmark below for the current 0.6.x runtime. Later sections preserve earlier observations with their test conditions and revisions. Historical counts and timings describe those runs.
+
+## Custom poster URL benchmark and fallback — 14 December 2026
+
+Evaluated `https://postersplus.slokker.cc/poster` against existing AIOMetadata (`image.tmdb.org/t/p/w500` after gateway optimization, `artworks.thetvdb.com`) and AniSync (`media.kitsu.app`, `s4.anilist.co`) posters in Node probes and headless Chrome CDP (`Network.setCacheDisabled(true)`, browser cache cleared between passes) across unthrottled broadband and the `700 ms` latency / `256 kbit/s` download / `96 kbit/s` upload slow mobile profile.
+
+- **Format and byte size:** PostersPlus serves `image/webp` (`500×750` portrait, `16:9` landscape). Sampled sizes were `23–94 KB` (avg `51.5 KB`) for Trending Movies vs `43–114 KB` (avg `74.3 KB`, `-30.7%`) for TMDB `w500` JPEG and `59–182 KB` (avg `128 KB`, `-60%`) for raw AIOMetadata `w600_and_h900_bestv2`; `56–120 KB` (avg `80.5 KB`) for Indian/Bollywood movies vs `92–139 KB` (`-26.7%`) for `w500`; and `64–127 KB` for Kitsu anime vs `195 KB–5.10 MB` (`-85%` to `-98%`) for AniSync `original` PNG/JPG assets.
+- **Direct origin drawback & edge-cache gain:** Direct `postersplus.slokker.cc` responses return `CF-Cache-Status: DYNAMIC` (no Cloudflare edge cache, ~315–480 ms warm TTFB, up to ~2.46 s cold), making direct requests slower than TMDB/Kitsu CDNs on unthrottled broadband (`1,172–1,362 ms` vs `246–856 ms` median) and on slow-mobile movies (`9,476 ms` vs `6,863 ms`). Serving PostersPlus through UnifiedMeta's HMAC-signed `/poster` route with `caches.default` reduced warm unthrottled medians to **`72 ms` (movies), `52 ms` (series), and `39 ms` (anime)** (`6/6` each), and matched or beat slow-mobile series (`12,257 ms` vs `12,400 ms`) while rescuing slow-mobile Kitsu anime (`6/6` in `15,754 ms` median vs `1/6` loaded / `5/6` timed out at `25 s` on raw Kitsu `original` images).
+
+| Sample set (6 posters) | Upstream median (Unthrottled / 256k) | Direct PostersPlus (Unthrottled / 256k) | Gateway Edge `/poster` (Unthrottled / 256k) |
+| --- | ---: | ---: | ---: |
+| Trending Movies | `856 ms` / `6,863 ms` (`6/6`) | `1,172 ms` / `9,476 ms` (`6/6`) | `72 ms` / `7,774 ms` (`6/6`) |
+| Trending Series | `246 ms` / `12,400 ms` (`6/6`) | `1,283 ms` / `13,590 ms` (`6/6`) | `52 ms` / `12,257 ms` (`6/6`) |
+| Kitsu Anime Meta | `414 ms` / `21,460 ms` (`1/6` ok) | `1,362 ms` / `15,782 ms` (`6/6`) | `39 ms` / `15,754 ms` (`6/6`) |
+
+- **Edge cases & safety handled in `src/poster.ts`:**
+  - `type=anime` returns HTTP 400 (`Invalid type`) on PostersPlus -> mapped to `series` (`movie` stays `movie`).
+  - `shape=square` returns HTTP 400 -> skipped so square posters keep upstream artwork; `landscape` catalogs emit `shape=landscape`.
+  - `tvdbc:` / `tvmaze:` without `tmdb_id`/`imdb_id` return HTTP 400 -> skipped cleanly, and path placeholders like RPDB `{imdb_id}` skip items missing that ID.
+  - Non-existent titles (`tt99999999`) return HTTP 200 `"Unknown Title"` WebP (`35,246 B` portrait `SHA-256 c0306e06...`, `5,596 B` landscape `775e725d...`) -> detected by SHA-256 and redirected (`302`, `1h` edge cache) to the sanitized AIOMetadata/AniSync backup URL (`404` if no backup). Transient `5xx`/`429`/timeouts (`4.5 s` budget) redirect `302` with `private, no-store` without poisoning edge cache.
+  - Optional setup field (`#poster` in `index.html` & `src/setup-page.ts`): users leaving it blank retain default AIOMetadata/AniSync posters; users pasting a custom template (with or without keys) seal it inside AES-256-GCM `u2.` tokens without exposing secrets in JSON responses or logs, and `/<install-key>/poster` bypasses `PUBLIC_INSTALL_LIMIT` (`240/60s`).
+- **Localhost & Nuvio Web verification (`127.0.0.1:8787` + `localhost:3000`):** Setup page passed `320×568`, `375×812`, `768×1024`, and `1440×900` (`0` horizontal overflow, all buttons/setup shortcuts `>= 44 px`, `0` console/network errors). Installed a custom-poster `u2.` link into `NuvioWebEnhanced` guest Addons UI and searched `One Piece`: rendered `49` gateway `/poster` cards across all 4 search rows (`500×750` WebP, `0` broken images). `npm run test:live`, `npm test` (`92/92`), `typecheck`, `lint`, `cf build`, and `cf deploy --dry-run` all passed.
+
 ## Phone network benchmark — 14 December 2026
 
 Measured production revision `9300eff` (UnifiedMeta 0.6.0) on one physical Android phone in Brave, with the same configured AIOMetadata and AniSync links throughout. The unthrottled mobile run used Airtel 5G standalone with Wi-Fi disabled. The Wi-Fi run used the phone's validated Wi-Fi connection. For the slow run, Brave stayed on Airtel and imposed 700 ms of configured latency, 256 kbit/s download, and 96 kbit/s upload. This reproduces high latency and limited bandwidth in the browser. Signal loss, packet loss, physical 4G, and native Android app behavior under throttle are outside this measurement. [Chromium DevTools Network protocol](https://chromedevtools.github.io/devtools-protocol/tot/Network/#method-emulateNetworkConditions)
@@ -21,6 +46,8 @@ Four requests per route ran serially in each condition with the browser HTTP cac
 | Catalog posters | 752 ms | 575 ms | 7,598 ms |
 
 The median across all 40 JSON requests in each condition was **337 ms on Airtel 5G, 88 ms on Wi-Fi, and 891 ms on simulated slow mobile**. This overall median reflects the route mix in the table and excludes posters.
+
+![Gateway wait and recovery budgets with measured JSON and poster medians](../assets/diagrams/mobile-resilience-timeline.svg)
 
 All **40 JSON requests per condition** returned HTTP 200, and all **nine posters per condition** loaded. Every sampled episode list kept the same ordered IDs, titles, and numbering across conditions. IMDb and Kitsu matched on the 12 Tomodachi Game and 1,181 One Piece video IDs. Bloodhounds returned 15 episodes and Black Clover returned 170. Sampled cast counts and thumbnail availability also matched across runs.
 
@@ -130,7 +157,7 @@ Tested `http://127.0.0.1:8787/` in Chromium across `320x568` (Small Mobile), `37
   - **17 Niche & Modern Movies & TV Shows (`17/17` `HTTP 200` on live production):** *12 Angry Men* (1957 `tt0050083` vs 1997 `tt0118528`), *Stalker* (1979 `tt0079944`), *In the Mood for Love* (2000 `tt0118694`), *Primer* (2004 `tt0390384`), *Dune* (1984 `tt0087182`) vs *Dune: Part Two* (2024 `tt15239678` + `tmdb:693134` cross-ID), *Oppenheimer* (2023 `tt15398776`), *Everything Everywhere All at Once* (2022 `tt6710474`), *The Prisoner* (1967 `tt0061287`), *Twin Peaks* (1990 `tt0098936`), *Halt and Catch Fire* (2014 `tt2543312`), *Shogun* (1980 `tt0080274`), *Severance* (2022 `tt11280740`), *The Bear* (2022 `tt14452776`), and *Fallout* (2024 `tt12637874`).
 - Stock Stremio Desktop, physical Nuvio Mobile/Android TV device tests (moving/disabling Cinemeta or standalone AniSync/AIOMetadata below UnifiedMeta), and deployed Cloudflare Workers Free CPU p50/p95 telemetry remain pending user device verification.
 
-## Automated checks
+## Earlier automated checks — 36-test baseline
 
 - `npm run typecheck` (`cf workers types && tsc --noEmit && tsc --project tsconfig.browser.json`) — passed (`0` errors).
 - `npm run lint` (`vp lint src tests`) — passed (`0` warnings, `0` errors).

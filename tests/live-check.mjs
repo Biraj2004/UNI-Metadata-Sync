@@ -378,11 +378,19 @@ for (const [cid, expectedId] of [
   const catalogRes = await read(gateway + `catalog/series/${encodeURIComponent(cid)}.json`);
   const warmRes = await read(gateway + `catalog/series/${encodeURIComponent(cid)}.json`);
   const item = (catalogRes.payload?.metas ?? []).find((entry) => entry.id === expectedId);
+  const posterFallback = typeof item?.poster === "string" && item.poster.includes("/poster?")
+    ? URL.parse(item.poster)?.searchParams.get("fb")
+    : item?.poster;
   const healedOk = catalogRes.status === 200 && warmRes.status === 200 && Boolean(item) &&
     item.name === "Black Clover" &&
     String(item.releaseInfo ?? "").startsWith("2017") &&
-    typeof item.poster === "string" && item.poster.startsWith("https://image.tmdb.org/t/p/w500/");
+    typeof posterFallback === "string" && posterFallback.startsWith("https://image.tmdb.org/t/p/w500/");
   if (!healedOk) failures++;
+  if (typeof item?.poster === "string" && item.poster.startsWith(local)) {
+    const imgRes = await fetch(item.poster, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
+    if (imgRes.status !== 200 && imgRes.status !== 302) failures++;
+    await imgRes.body?.cancel().catch(() => undefined);
+  }
   console.log(JSON.stringify({
     catalogCardHeal: cid,
     id: expectedId,
