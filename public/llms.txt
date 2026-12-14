@@ -1,27 +1,26 @@
 # UnifiedMeta
 
-> Stateless Stremio and Nuvio metadata gateway running on Cloudflare Workers Free. Combines pre-configured Primary AIOMetadata, a distinct Backup AIOMetadata instance, and AniSync into one private HKDF-SHA-256 + AES-256-GCM encrypted installation URL (`u2.`) without a database or stored user credentials.
+> UnifiedMeta combines three already configured provider manifests into one Stremio-compatible install URL. It runs on a Cloudflare Free Worker and serves metadata and catalogs for clients such as Nuvio.
 
-## Direct Summary (Why UnifiedMeta Exists)
+## Installation
 
-Installing AIOMetadata and AniSync separately often creates duplicate discovery catalogs, broken anime episode numbering across conflicting IMDb seasons, lost `[Filler]` / `[Mixed]` episode labels, hundreds of unannounced future placeholder episodes on ongoing series, mixed anime movie/series search results, slow cold metadata loads, and silent series episode drift during failovers. UnifiedMeta fixes those protocol gaps at a single stateless gateway:
+Configure Primary AIOMetadata, a distinct Backup AIOMetadata URL with matching settings, and AniSync on their own setup pages. Bring all three generated manifest URLs to the hosted setup page. The install URL is an encrypted bearer credential and should be kept private. AniSync watchlist forwarding is optional and enabled by default in the setup form.
 
-- **Pre-configured BYO manifests & identical AIOMetadata parity:** UnifiedMeta does not configure upstream addons or supply third-party metadata API keys. Users configure Primary AIOMetadata, an identically configured Backup AIOMetadata link (same catalogs, metadata providers, ID prefixes, and settings on a separate URL to prevent ID mismatches during failover), and AniSync on their own dashboards first, then seal the generated `manifest.json` links at `https://uni-metadata-sync.newkid.workers.dev/`.
-- **Strict catalog filtering & ordering:** Only catalogs emitted inside your generated manifests are exposed. AIOMetadata catalogs load first (same-type duplicates suppressed), AniSync search/discovery second, and opted-in AniSync watchlists last (`Forward AniSync watchlists` enabled by default so AniList/MAL/Simkl lists configured in AniSync display automatically).
-- **Segregated Anime search:** AniSync's single `anisync_search` catalog is split automatically into **Search - Anime Series** (first) and **Search - Anime Movies** (second) using one coalesced upstream request (`~16ms` on the companion row) with page-1 exact-title ranking.
-- **Zero missing catalogs (`2 MB` cap) & clean search ranking:** Supports up to `2 MB` catalog payloads (`Trending Global`, `Netflix`), `tvdbc:` collection prefixes, `calendar-videos` (`metasDetailed`), and undated search-stub protection (`Waktu Maghrib`).
-- **Native Kitsu identity, OVA-hijack recovery, cross-route parity & stub pruning:** Continuous Kitsu episode numbering (e.g., Bleach `366`, Detective Conan, One Piece `1,181`, I'm Dating a Dark Summoner `11`, Black Clover Season 2 `12`), sequel cours/arcs, film vs. TV recuts, bidirectional `[Filler]` / `[Mixed]` / `[Recap]` badge reconciliation persisted in L2 `ann:v1` Edge Cache, fail-closed recovery when upstream AIOMetadata collides on a 1–2 episode Kitsu OVA instead of the verified TVDB/TMDB anime TV series + Season 2 (`Black Clover tt7441658 / tvdb:331753 / tmdb:73223` -> `170` S1 + `12` S2 eps matching `kitsu:13209` + `kitsu:50024`), and pruning unannounced trailing stubs (`One Piece` `1,410 -> 1,181`; `Detective Conan` `1,585 -> 1,224..1,226`; `Black Clover Season 2` `26 -> 12`).
-- **Backup hedging, rate-limit cooldown & series safety:** When Primary AIOMetadata is slow, down, or returns `429`, UnifiedMeta starts non-aborting Backup hedging (`2.5s` search / `3.2s` discovery & movie), cools down Primary (`Retry-After` `15–120s`, default `45s` on `429`; `20s` on `5xx`/timeout), recovers missing movie fields via Backup or `/3/find/{imdb_id}`, and keeps `/meta/series/...` strictly locked to Primary + LKG so differing episode rosters never mix silently.
-- **L1 + L2 PoP Edge Cache, cellular deadlines & LKG outage survival:** Coalesces concurrent bursts cleanly within Cloudflare Workers Free (`4.2–4.5s` search / `5s` detail / `8s` discovery aligned inside client 5–6s cutoffs, plus `15–18s` `ctx.waitUntil` background completion), persists non-watchlist responses across L1 RAM (`96` entries / `2.2 MB` cap) and L2 PoP `caches.default` (up to `4 MB` meta and `ann:v1` annotations under SHA-256 keys), prevents transient enrichment timeouts/503s from poisoning `negativeTTL`, normalizes oversized non-SVG TMDB card posters to `w500` (`w1280` backdrops), serves expired Last-Known-Good (LKG, `24h` cap) responses on outages, keeps misses (`private, no-store`), and exempts completed static titles/catalogs from UTC midnight resets while invalidating live/ongoing items across midnight and air times.
+## Gateway behavior
 
-## Key Links
+- AIOMetadata movie and TV catalogs appear before AniSync discovery and separate Anime Series and Anime Movies search.
+- AniSync owns native Kitsu metadata. Verified corrections retain episode identity, filler annotations, and release scope.
+- Matching Backup catalogs and eligible movies can recover from Primary failures. Regular series retain Primary episode ownership, with a verified exact-roster exception for Tomodachi Game.
+- Caches and upstream recovery are bounded. On slow links, large episode lists and independently requested posters can take longer than catalog JSON.
+- Playback, streams, watch progress, and tracker synchronization belong to clients and other addons.
 
-- [Setup Portal & Documentation](https://uni-metadata-sync.newkid.workers.dev/): Main interactive BYO manifest verifier, encrypted `u2.` generator, architecture overview, and FAQs.
-- [Source Repository](https://github.com/Biraj2004/UNI-Metadata-Sync): TypeScript Cloudflare Worker source code, test suite, and deployment guide (`AGPL-3.0-or-later`).
-- [Upstream Credits](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/CREDITS.md): Attribution for AIOMetadata (`cedya77`, `FromDerik`, `ElfHosted`), AniSync (`atharvkharbade`), Stremio SDK, NuvioMedia, Fribb/anime-lists, and manami-project.
-- [Privacy Policy](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/PRIVACY.md): Zero database storage, encrypted URL design, profile artwork redaction, and disabled Worker telemetry.
-- [Security Policy](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/SECURITY.md): SSRF guards, private IP/loopback blocking, fail-closed redirect policy, and reporting guidelines.
+## Documentation
 
-## Out of Scope
-
-UnifiedMeta does not provide streams, video playback, watch progress tracking, continue watching state, Trakt/AniList OAuth write-back, or an external metadata database. Your Stremio or Nuvio app and installed stream/tracker addons keep those roles.
+- [Hosted setup](https://uni-metadata-sync.newkid.workers.dev/)
+- [Source, install, and deployment guide](https://github.com/Biraj2004/UNI-Metadata-Sync)
+- [Architecture](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/docs/ARCHITECTURE.md)
+- [Phone network benchmark](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/docs/COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026)
+- [Privacy](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/PRIVACY.md)
+- [Security](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/SECURITY.md)
+- [Terms](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/TERMS.md)
+- [Credits](https://github.com/Biraj2004/UNI-Metadata-Sync/blob/main/CREDITS.md)
