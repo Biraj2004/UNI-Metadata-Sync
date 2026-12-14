@@ -39,6 +39,10 @@ const imdbPattern = /^tt[0-9]{1,12}$/;
 const positiveNumericPattern = /^[1-9][0-9]{0,11}$/;
 const safeImageContentType = /^image\/(?!svg\+xml\b)[a-z0-9.+-]+(?:\s*;|$)/i;
 
+export function isPosterCredentialParameter(name: string): boolean {
+  return credentialParamNames.has(name.toLowerCase());
+}
+
 // Exact SHA-256 digests of PostersPlus's "Unknown Title" fallback renders (portrait & landscape).
 export const unknownPosterPlaceholderDigests = new Set([
   "c0306e06c9ea97c575c4a46ad9428221cb3479fb6337a412c22d5ccfab5f94c5",
@@ -69,32 +73,24 @@ export async function sha256Hex(data: BufferSource | string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function fnv1aHex(value: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(16).padStart(8, "0");
-}
-
-export function parsePosterTemplate(
+export async function parsePosterTemplate(
   raw: string | undefined,
   selfOrigin: string,
   isAllowedHost: (url: URL) => boolean,
-  options: { preserveCredentials?: boolean } = {},
-): PosterTemplateConfig | undefined {
+  options: { preserveCredentials?: boolean; scope?: string } = {},
+): Promise<PosterTemplateConfig | undefined> {
   const trimmed = raw?.trim();
   if (!trimmed || trimmed.length > 2048 || /[\s\\]/.test(trimmed)) return undefined;
   const parsed = URL.parse(trimmed);
-  if (!parsed || parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password || parsed.hash) {
+  if (!parsed || parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password || parsed.hash ||
+      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}$/i.test(parsed.hostname)) {
     return undefined;
   }
   if (parsed.origin === selfOrigin || !isAllowedHost(parsed)) return undefined;
   const preserveCredentials = Boolean(options.preserveCredentials);
   const sanitized = new URL(parsed.origin + parsed.pathname);
   for (const [k, v] of parsed.searchParams) {
-    if (!preserveCredentials && credentialParamNames.has(k.toLowerCase())) continue;
+    if (!preserveCredentials && isPosterCredentialParameter(k)) continue;
     sanitized.searchParams.append(k, v);
   }
   const decodedHref = decode(sanitized.href) ?? sanitized.href;
@@ -110,8 +106,8 @@ export function parsePosterTemplate(
   }
   return {
     templateUrl: sanitized,
-    rawTemplate: decodedHref,
-    digest: fnv1aHex(decodedHref),
+    rawTemplate: sanitized.href,
+    digest: await sha256Hex(JSON.stringify([selfOrigin, options.scope ?? "", sanitized.href])),
     preserveCredentials,
     requiresImdb,
     requiresTmdb,
@@ -316,11 +312,10 @@ export function buildUpstreamPosterUrl(
     "{imdb_id}": fields.imdbId,
     "{imdb_id?}": fields.imdbId,
   };
-  let pathname = decode(config.templateUrl.pathname) ?? config.templateUrl.pathname;
+  let pathname = config.templateUrl.pathname;
   for (const [token, value] of Object.entries(replacements)) {
-    if (pathname.includes(token)) {
-      pathname = pathname.replaceAll(token, encodeURIComponent(value ?? ""));
-    }
+    const encoded = encodeURIComponent(token);
+    pathname = pathname.replaceAll(token, encodeURIComponent(value ?? "")).replaceAll(encoded, encodeURIComponent(value ?? ""));
   }
   const upstream = new URL(config.templateUrl.origin + pathname);
   for (const [key, rawVal] of config.templateUrl.searchParams) {
@@ -335,7 +330,7 @@ export function buildUpstreamPosterUrl(
     }
     upstream.searchParams.set(key, rendered);
   }
-  if (!config.preserveCredentials && (config.templateUrl.hostname === "postersplus.slokker.cc" || config.templateUrl.hostname.startsWith("postersplus."))) {
+  if (!config.preserveCredentials && config.templateUrl.origin === "https://postersplus.slokker.cc") {
     if (keys.tmdbApiKey && !upstream.searchParams.has("tmdb_key")) {
       upstream.searchParams.set("tmdb_key", keys.tmdbApiKey);
     }
@@ -390,6 +385,20 @@ function posterHeaders(extra: Record<string, string>): Record<string, string> {
   };
 }
 
+function matchesImageHeader(bytes: Uint8Array, contentType: string): boolean {
+  const signature = (offset: number, value: string) =>
+    Array.from(value).every((char, index) => bytes[offset + index] === char.charCodeAt(0));
+  switch (contentType) {
+    case "image/webp": return signature(0, "RIFF") && signature(8, "WEBP");
+    case "image/jpeg":
+    case "image/jpg": return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    case "image/png": return signature(0, "\x89PNG\r\n\x1a\n");
+    case "image/gif": return signature(0, "GIF87a") || signature(0, "GIF89a");
+    case "image/avif": return signature(4, "ftyp");
+    default: return false;
+  }
+}
+
 function redirectBackupResponse(fb: string, cacheControl: string): Response {
   return new Response(null, {
     status: 302,
@@ -424,6 +433,7 @@ export async function handlePosterRequest(
     fetchUpstream: UpstreamFetch;
     isAllowedHost: (candidate: URL) => boolean;
     selfOrigin: string;
+    allowUpstream?: () => Promise<boolean>;
     ctx?: ExecutionContext;
     unknownDigests?: Set<string>;
   },
@@ -457,12 +467,12 @@ export async function handlePosterRequest(
   const fbUrl = fb ? URL.parse(fb) : null;
   const safeFb = fbUrl && deps.isAllowedHost(fbUrl) ? fbUrl.href : undefined;
 
-  if (!deps.config) {
-    if (safeFb) return redirectBackupResponse(safeFb, "private, no-store");
+  if (!deps.config || verified.v !== deps.config.digest) {
+    // Cached pre-upgrade URLs can still display their signed provider fallback.
+    if (safeFb && /^[a-f0-9]{8}$/.test(verified.v)) return redirectBackupResponse(safeFb, "private, no-store");
     return finishPosterHead(new Response(null, { status: 404, headers: posterHeaders({ "cache-control": "private, no-store" }) }), request.method);
   }
 
-  const upstreamUrl = buildUpstreamPosterUrl(deps.config, verified, deps.keys);
   const cacheIdentity = await sha256Hex(JSON.stringify([
     deps.config.digest,
     verified.id,
@@ -472,7 +482,7 @@ export async function handlePosterRequest(
     verified.imdbId ?? "",
     safeFb ?? "",
   ]));
-  const cacheReq = new Request(`https://cache.unifiedmeta.internal/poster/v1/${cacheIdentity}`);
+  const cacheReq = new Request(`https://cache.unifiedmeta.internal/poster/v2/${cacheIdentity}`);
   const edge = edgeCache();
   if (edge) {
     try {
@@ -480,18 +490,18 @@ export async function handlePosterRequest(
       if (cached) {
         if (cached.status === 302 && safeFb) {
           await cached.body?.cancel();
-          return redirectBackupResponse(safeFb, cached.headers.get("cache-control") ?? "public, max-age=3600");
+          return redirectBackupResponse(safeFb, "private, max-age=3600");
         }
         if (cached.status === 404) {
           await cached.body?.cancel();
           return finishPosterHead(new Response(null, {
             status: 404,
-            headers: posterHeaders({ "cache-control": cached.headers.get("cache-control") ?? "public, max-age=300" }),
+            headers: posterHeaders({ "cache-control": "private, max-age=300" }),
           }), request.method);
         }
         const headers = posterHeaders({
           "content-type": cached.headers.get("content-type") ?? "image/webp",
-          "cache-control": cached.headers.get("cache-control") ?? "public, max-age=86400, stale-while-revalidate=604800",
+          "cache-control": "private, max-age=86400, stale-while-revalidate=604800",
         });
         if (request.method === "HEAD") {
           await cached.body?.cancel();
@@ -506,6 +516,13 @@ export async function handlePosterRequest(
 
   let upstreamRes: Response;
   try {
+    if (deps.allowUpstream && !(await deps.allowUpstream())) {
+      if (safeFb) return redirectBackupResponse(safeFb, "private, no-store");
+      return finishPosterHead(new Response(null, {
+        status: 429, headers: posterHeaders({ "cache-control": "private, no-store", "retry-after": "60" }),
+      }), request.method);
+    }
+    const upstreamUrl = buildUpstreamPosterUrl(deps.config, verified, deps.keys);
     upstreamRes = await deps.fetchUpstream(upstreamUrl, {
       method: "GET",
       redirect: "manual",
@@ -519,16 +536,15 @@ export async function handlePosterRequest(
 
   const permanentFallback = () => {
     if (safeFb) {
-      const res = redirectBackupResponse(safeFb, "public, max-age=3600");
-      if (edge && deps.ctx) deps.ctx.waitUntil(edge.put(cacheReq, res.clone()).catch(() => undefined));
-      return res;
+      if (edge && deps.ctx) deps.ctx.waitUntil(edge.put(cacheReq, redirectBackupResponse(safeFb, "public, max-age=3600")).catch(() => undefined));
+      return redirectBackupResponse(safeFb, "private, max-age=3600");
     }
     const notFound = finishPosterHead(
       new Response(null, { status: 404, headers: posterHeaders({ "cache-control": "public, max-age=300" }) }),
       request.method,
     );
-    if (edge && deps.ctx) deps.ctx.waitUntil(edge.put(cacheReq, notFound.clone()).catch(() => undefined));
-    return notFound;
+    if (edge && deps.ctx) deps.ctx.waitUntil(edge.put(cacheReq, notFound).catch(() => undefined));
+    return new Response(null, { status: 404, headers: posterHeaders({ "cache-control": "private, max-age=300" }) });
   };
 
   if (!upstreamRes.ok) {
@@ -551,11 +567,12 @@ export async function handlePosterRequest(
     return finishPosterHead(new Response(null, { status: 503, headers: posterHeaders({ "cache-control": "private, no-store" }) }), request.method);
   }
 
+  const normalizedType = contentType.split(";")[0].trim().toLowerCase();
+  if (!matchesImageHeader(bytes, normalizedType)) return permanentFallback();
   const digest = await sha256Hex(bytes);
   const placeholders = deps.unknownDigests ?? unknownPosterPlaceholderDigests;
   if (placeholders.has(digest)) return permanentFallback();
 
-  const normalizedType = contentType.split(";")[0].trim().toLowerCase();
   const cacheCopy = new Response(bytes, {
     status: 200,
     headers: posterHeaders({
@@ -566,5 +583,11 @@ export async function handlePosterRequest(
   if (edge && deps.ctx) {
     deps.ctx.waitUntil(edge.put(cacheReq, cacheCopy.clone()).catch(() => undefined));
   }
-  return finishPosterHead(cacheCopy, request.method);
+  return new Response(request.method === "HEAD" ? null : bytes, {
+    status: 200,
+    headers: posterHeaders({
+      "content-type": normalizedType,
+      "cache-control": "private, max-age=86400, stale-while-revalidate=604800",
+    }),
+  });
 }

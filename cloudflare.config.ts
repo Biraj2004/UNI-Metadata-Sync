@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => ({
       GATEWAY_TIMING: bindings.text(""),
       PUBLIC_SETUP_LIMIT: bindings.rateLimit({ namespace: "24087", simple: { period: 60, limit: 12 } }),
       PUBLIC_INSTALL_LIMIT: bindings.rateLimit({ namespace: "24088", simple: { period: 60, limit: 240 } }),
+      PUBLIC_POSTER_LIMIT: bindings.rateLimit({ namespace: "24089", simple: { period: 60, limit: 240 } }),
       // Manage production PUBLIC_SETUP_KEY, TMDB_API_KEY, and MDBLIST_API_KEY in Cloudflare Dashboard
       // Variables & Secrets or via `cf workers secrets update` (`keepSecrets: true` preserves them without
       // blocking initial Git deploys; GatewayEnv fails closed until configured).

@@ -3682,13 +3682,14 @@ test("heals hijacked anime OVA catalog cards (Black Clover Jump Festa) with zero
 });
 
 const testPosterTemplate = "https://postersplus.gateway.cc/poster?tmdb_id={tmdb_id?}&imdb_id={imdb_id?}&stremio_id={id}&type={type}&shape={shape}&pc=stremio_tv_nuvio&fbs=photoreal";
+const rasterPosterFixture = Uint8Array.from(Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64"));
 
 test("custom poster template prefers signed /poster URL, strips secrets, maps anime->series, and skips unsupported IDs/square shape", async () => {
   const seenPosterUrls = [];
   const h = harness((url) => {
-    if (url.hostname === "postersplus.gateway.cc") {
+    if (url.hostname === "postersplus.slokker.cc") {
       seenPosterUrls.push(url.href);
-      return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02, 0x03, 0x04]), {
+      return new Response(rasterPosterFixture, {
         status: 200,
         headers: { "content-type": "image/webp" },
       });
@@ -3714,7 +3715,7 @@ test("custom poster template prefers signed /poster URL, strips secrets, maps an
       return { meta: { ...native, imdb_id: "tt0434665", tmdbId: 30984 } };
     }
   }, {
-    POSTER_URL_TEMPLATE: testPosterTemplate,
+    POSTER_URL_TEMPLATE: testPosterTemplate.replace("postersplus.gateway.cc", "postersplus.slokker.cc"),
     TMDB_API_KEY: "secret-tmdb-val",
     MDBLIST_API_KEY: "secret-mdb-val",
   });
@@ -3764,7 +3765,7 @@ test("custom poster template prefers signed /poster URL, strips secrets, maps an
   assert.equal(imgRes.status, 200);
   assert.equal(imgRes.headers.get("content-type"), "image/webp");
   assert.equal(imgRes.headers.get("access-control-allow-origin"), "*");
-  assert.match(imgRes.headers.get("cache-control") ?? "", /^public, max-age=86400/);
+  assert.match(imgRes.headers.get("cache-control") ?? "", /^private, max-age=86400/);
   assert.equal(seenPosterUrls.length, 1);
   const upstreamCall = new URL(seenPosterUrls[0]);
   assert.equal(upstreamCall.searchParams.get("stremio_id"), "kitsu:244");
@@ -3784,9 +3785,6 @@ test("/poster falls back cleanly to backup AIO/AniSync poster on Unknown Title p
   assert.equal(forged.status, 403);
   assert.equal(upstreamCount, 0);
 
-  // Unknown Title exact SHA-256 placeholder (portrait) falls back via 302 to backup poster
-  // Craft exact Unknown Title bytes? Wait: we test via real SHA-256 or simulated 404/503/timeout, plus unknown-title hash!
-  // Let's test 503 outage, 400 error, and missing backup -> 404
   let mode = "error503";
   const hFallback = harness((url) => {
     if (url.hostname === "postersplus.gateway.cc") {
@@ -3835,7 +3833,8 @@ test("/poster falls back cleanly to backup AIO/AniSync poster on Unknown Title p
       if (u.hostname === "postersplus.gateway.cc") {
         if (mode === "error503") return new Response("down", { status: 503 });
         if (mode === "error400") return Response.json({ detail: "Invalid" }, { status: 400 });
-        if (mode === "ok") return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0xaa]), { status: 200, headers: { "content-type": "image/webp" } });
+        const body = mode === "invalidImage" ? "invalid raster" : rasterPosterFixture;
+        return new Response(body, { status: 200, headers: { "content-type": "image/webp" } });
       }
       return Response.json({}, { status: 404 });
     });
@@ -3847,7 +3846,7 @@ test("/poster falls back cleanly to backup AIO/AniSync poster on Unknown Title p
     const withBackup = new URL(catBody.metas[0].poster);
     const noBackup = new URL(catBody.metas[1].poster);
 
-    const posterCacheCount = () => [...edgeStore.keys()].filter((k) => k.includes("/poster/v1/")).length;
+    const posterCacheCount = () => [...edgeStore.keys()].filter((k) => k.includes("/poster/v2/")).length;
 
     // 503 transient failure -> 302 to backup, NOT cached in L2 so recovery works on retry
     mode = "error503";
@@ -3872,6 +3871,9 @@ test("/poster falls back cleanly to backup AIO/AniSync poster on Unknown Title p
     assert.equal(rCached.status, 200);
     assert.equal(rCached.headers.get("content-type"), "image/webp");
 
+    mode = "invalidImage";
+    assert.equal((await gw.fetch(new Request(noBackup), testEnv)).status, 404);
+
     // 400 permanent error with no backup -> 404 (not 500 or placeholder)
     mode = "error400";
     const rNoBackup = await gw.fetch(new Request(noBackup), testEnv, ctx);
@@ -3892,16 +3894,12 @@ test("/poster supports OPTIONS/HEAD, landscape shape, u2 public installs without
     poster: testPosterTemplate,
   }, keys, { watchlists: true });
 
-  // Craft bytes whose SHA-256 matches PostersPlus Unknown Title portrait? Better: export/test via matching helper or real hash?
-  // Wait: SHA-256 is preimage-resistant! In unit test we can override POSTER_UNKNOWN_HASHES or test via a known fixture?
-  // No — let's keep real SHA-256 in prod AND allow testing exact placeholder detection via a subtle helper OR test HTTP 200 small-placeholder?
-  // Wait: We ALREADY know the exact SHA-256 hash, and we can export `isUnknownPosterPlaceholder` or test `POSTER_URL_TEMPLATE` SSRF + HEAD + OPTIONS + landscape + u2 + limit bypass here, AND test `isUnknownPosterPlaceholder` directly!
   let limitCalls = 0;
   let upstreamPosterCalls = 0;
   const h = harness((url) => {
     if (url.hostname === "postersplus.gateway.cc") {
       upstreamPosterCalls++;
-      return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x01, 0x02]), {
+      return new Response(rasterPosterFixture, {
         status: 200,
         headers: { "content-type": "image/webp" },
       });
@@ -3966,10 +3964,10 @@ test("handlePosterRequest rejects Unknown Title placeholder HTTP 200 images and 
   assert.ok(unknownPosterPlaceholderDigests.has("c0306e06c9ea97c575c4a46ad9428221cb3479fb6337a412c22d5ccfab5f94c5"));
   assert.ok(unknownPosterPlaceholderDigests.has("775e725d28bb519740beb87649cf9e605aec46e2017e9f927dde55ccf82fa8cf"));
 
-  const placeholderBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0xde, 0xad, 0xbe, 0xef]);
+  const placeholderBytes = rasterPosterFixture;
   const placeholderDigest = await sha256Hex(placeholderBytes);
   const signingKey = await derivePosterSigningKey("b".repeat(64));
-  const config = parsePosterTemplate(testPosterTemplate, "https://gw.test", () => true);
+  const config = await parsePosterTemplate(testPosterTemplate, "https://gw.test", () => true);
   assert.ok(signingKey && config);
 
   const signed = await signPosterFields(signingKey, {
@@ -4009,7 +4007,7 @@ test("handlePosterRequest rejects Unknown Title placeholder HTTP 200 images and 
     await Promise.all(waited.splice(0));
     assert.equal(res1.status, 302);
     assert.equal(res1.headers.get("location"), "https://cdn.example/real-backup.jpg");
-    assert.equal(res1.headers.get("cache-control"), "public, max-age=3600");
+    assert.equal(res1.headers.get("cache-control"), "private, max-age=3600");
     assert.equal(upstreamCalls, 1);
 
     // Second call uses cached 302 decision without hitting upstream again
@@ -4045,7 +4043,7 @@ test("setup seals optional custom poster URL in u2 token, validates templates, a
     PUBLIC_SETUP_LIMIT: { async limit() { return { success: true }; } },
   };
   let installLimitCalls = 0;
-  const userPosterTemplate = "https://postersplus.gateway.cc/poster?tmdb_id={tmdb_id?}&imdb_id={imdb_id?}&stremio_id={id}&type={type}&shape={shape}&tmdb_key=user-tmdb-secret&mdblist_key=user-mdb-secret";
+  const userPosterTemplate = "https://postersplus.gateway.cc/poster?tmdb_id={tmdb_id?}&imdb_id={imdb_id?}&stremio_id={id}&type={type}&shape={shape}&tmdb_key=user-tmdb-secret&mdblist_key=user-mdb-secret&label=one%26two%2Bthree%23four&theme=Inception";
   const rpdbTemplate = "https://rpdb.gateway.cc/user-rpdb-secret/imdb/poster-default/{imdb_id}.jpg";
   const seenUpstream = [];
   const gw = createGateway(async (url) => {
@@ -4075,7 +4073,7 @@ test("setup seals optional custom poster URL in u2 token, validates templates, a
       });
     }
     if (u.hostname === "postersplus.gateway.cc") {
-      return new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x11]), { status: 200, headers: { "content-type": "image/webp" } });
+      return new Response(rasterPosterFixture, { status: 200, headers: { "content-type": "image/webp" } });
     }
     if (u.hostname === "rpdb.gateway.cc") {
       return new Response(new Uint8Array([0xff, 0xd8, 0xff, 0xd9]), { status: 200, headers: { "content-type": "image/jpeg" } });
@@ -4131,7 +4129,9 @@ test("setup seals optional custom poster URL in u2 token, validates templates, a
   };
   const customCat = await gw.fetch(new Request(`https://gw.test/${customToken}/catalog/movie/aio.movie.tmdb.trending.json`), runtimeEnv);
   assert.equal(customCat.status, 200);
-  const customPoster = (await customCat.json()).metas[0].poster;
+  const customCard = (await customCat.json()).metas[0];
+  assert.equal(customCard.name, "Inception");
+  const customPoster = customCard.poster;
   assert.ok(customPoster.startsWith(`https://gw.test/${customToken}/poster?`));
   assert.equal(customPoster.includes("user-tmdb-secret"), false);
   assert.equal(customPoster.includes("user-mdb-secret"), false);
@@ -4142,7 +4142,25 @@ test("setup seals optional custom poster URL in u2 token, validates templates, a
   assert.equal(imgRes.headers.get("content-type"), "image/webp");
   assert.equal(installLimitCalls, 1);
   const hit = seenUpstream.find((u) => u.startsWith("https://postersplus.gateway.cc/"));
-  assert.ok(hit && hit.includes("tmdb_key=user-tmdb-secret") && hit.includes("mdblist_key=user-mdb-secret"));
+  assert.ok(hit);
+  assert.equal(new URL(hit).searchParams.get("label"), "one&two+three#four");
+  assert.ok(hit.includes("tmdb_key=user-tmdb-secret") && hit.includes("mdblist_key=user-mdb-secret"));
+
+  const otherSetup = await postSetup({ poster: userPosterTemplate });
+  const otherToken = (await otherSetup.json()).manifestPath.split("/")[1];
+  const otherCat = await gw.fetch(new Request(`https://gw.test/${otherToken}/catalog/movie/aio.movie.tmdb.trending.json`), setupEnv);
+  const otherPoster = new URL((await otherCat.json()).metas[0].poster);
+  assert.notEqual(otherPoster.searchParams.get("v"), new URL(customPoster).searchParams.get("v"));
+
+  const upstreamCount = seenUpstream.length;
+  const limited = await gw.fetch(new Request(customPoster), {
+    ...runtimeEnv,
+    PUBLIC_POSTER_LIMIT: { limit: async () => ({ success: false }) },
+  });
+  assert.equal(limited.status, 302);
+  assert.equal(limited.headers.get("location"), "https://image.tmdb.org/t/p/w500/inception.jpg");
+  assert.equal(limited.headers.get("cache-control"), "private, no-store");
+  assert.equal(seenUpstream.length, upstreamCount);
 
   // 4. Path-placeholder template (RPDB /{imdb_id}.jpg) works when imdb_id exists and keeps default poster when missing
   const rpdbSetup = await postSetup({ poster: rpdbTemplate });

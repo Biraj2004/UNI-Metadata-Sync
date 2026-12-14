@@ -24,6 +24,7 @@ import type { HealedSeriesCard } from "./anime-recovery.ts";
 import {
   derivePosterSigningKey,
   handlePosterRequest,
+  isPosterCredentialParameter,
   parsePosterTemplate,
   projectCatalogPosters,
   projectMetaPoster,
@@ -48,6 +49,7 @@ export interface GatewayEnv {
   POSTER_URL_TEMPLATE?: string;
   PUBLIC_SETUP_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   PUBLIC_INSTALL_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
+  PUBLIC_POSTER_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
 }
 
 type ProviderName = "aio" | "ani";
@@ -302,8 +304,8 @@ function protectedValues(token: string, sources: (Provider | undefined)[], env?:
           posterSecrets.push(seg);
         }
       }
-      for (const [, val] of parsed.searchParams) {
-        if (val.length >= 6 && !val.includes("{")) posterSecrets.push(val);
+      for (const [name, value] of parsed.searchParams) {
+        if (isPosterCredentialParameter(name) && value) posterSecrets.push(value);
       }
     }
   }
@@ -1181,7 +1183,7 @@ export function createGateway(
     }
     const rawPoster = typeof payload.poster === "string" ? payload.poster.trim() : "";
     const parsedPoster = rawPoster
-      ? parsePosterTemplate(rawPoster, url.origin, (candidate) => isAllowedOrigin(candidate, undefined, false, url.origin), { preserveCredentials: true })
+      ? await parsePosterTemplate(rawPoster, url.origin, (candidate) => isAllowedOrigin(candidate, undefined, false, url.origin), { preserveCredentials: true })
       : undefined;
     if (rawPoster && !parsedPoster) {
       return { ok: false as const, error: json({ error: "invalid_poster_template", field: "poster" }, 400, {}, true) };
@@ -1683,17 +1685,21 @@ export function createGateway(
       if (url.pathname === "/api/inspect") return inspect(request, url, env);
       if (url.pathname === "/api/setup") return setup(request, url, env);
       const isAllowedPosterHost = (candidate: URL) => isAllowedOrigin(candidate, undefined, false, url.origin);
-      const posterConfig = parsePosterTemplate(env.POSTER_URL_TEMPLATE, url.origin, isAllowedPosterHost);
       const posterSigningSecret = env.PUBLIC_SETUP_KEY?.trim() || env.INSTALL_TOKEN?.trim();
+      const posterKeys = {
+        tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
+        mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
+      };
+      const operatorPoster = () => parsePosterTemplate(env.POSTER_URL_TEMPLATE, url.origin, isAllowedPosterHost, {
+        scope: JSON.stringify([posterKeys.tmdbApiKey, posterKeys.mdblistApiKey]),
+      });
       if (url.pathname === "/poster") {
+        const posterConfig = await operatorPoster();
         const posterSigningKey = await derivePosterSigningKey(posterSigningSecret);
         return handlePosterRequest(request, url, {
           config: posterConfig,
           signingKey: posterSigningKey,
-          keys: {
-            tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
-            mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
-          },
+          keys: posterKeys,
           fetchUpstream,
           isAllowedHost: isAllowedPosterHost,
           selfOrigin: url.origin,
@@ -1707,22 +1713,19 @@ export function createGateway(
       const install = keys ? await openInstall(key, keys) : undefined;
       if (!install && !(await authenticated(key, env.INSTALL_TOKEN))) return json({}, 404);
 
+      const activePosterConfig = install?.poster
+        ? await parsePosterTemplate(install.poster, url.origin, isAllowedPosterHost, { preserveCredentials: true, scope: install.tenant })
+        : !install && env.POSTER_URL_TEMPLATE ? await operatorPoster() : undefined;
       if (segments.length === 1 && segments[0] === "poster") {
-        const tenantPosterConfig = install
-          ? (install.poster
-              ? parsePosterTemplate(install.poster, url.origin, isAllowedPosterHost, { preserveCredentials: true })
-              : undefined)
-          : posterConfig;
         const posterSigningKey = await derivePosterSigningKey(posterSigningSecret);
+        const posterLimiter = env.PUBLIC_POSTER_LIMIT;
         return handlePosterRequest(request, url, {
-          config: tenantPosterConfig,
+          config: activePosterConfig,
           signingKey: posterSigningKey,
-          keys: install
-            ? {}
-            : {
-                tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
-                mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
-              },
+          keys: install ? {} : posterKeys,
+          allowUpstream: install && posterLimiter
+            ? async () => (await posterLimiter.limit({ key: install.tenant })).success
+            : undefined,
           fetchUpstream,
           isAllowedHost: isAllowedPosterHost,
           selfOrigin: url.origin,
@@ -1762,11 +1765,6 @@ export function createGateway(
             backup: configuredBackupProvider(env),
             anime: configuredProvider("ani", env),
           };
-      const activePosterConfig = install
-        ? (install.poster
-            ? parsePosterTemplate(install.poster, url.origin, isAllowedPosterHost, { preserveCredentials: true })
-            : undefined)
-        : posterConfig;
       const baseScope = install
         ? installScope(install.tenant, install.prefs)
         : JSON.stringify([key, primary?.manifest.href, backup?.manifest.href, anime?.manifest.href, anime?.watchlists]);
