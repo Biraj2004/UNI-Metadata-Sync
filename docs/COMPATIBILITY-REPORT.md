@@ -2,7 +2,44 @@
 
 [Current handoff](HANDOFF.md) · [Test procedure](LOCAL-TESTING.md) · [Architecture](ARCHITECTURE.md)
 
-Start with the custom poster URL benchmark and phone benchmark below for the current 0.6.x runtime. Later sections preserve earlier observations with their test conditions and revisions. Historical counts and timings describe those runs.
+Start with the Airtel 5G phone & artwork audit and custom poster URL benchmark below for the current 0.6.x runtime. Later sections preserve earlier observations with their test conditions and revisions. Historical counts and timings describe those runs.
+
+## Airtel 5G phone and Posters+ artwork audit — 14 December 2026
+
+Verified Posters+ template behavior, localhost `NuvioWebEnhanced`, and physical-phone Airtel 5G (`Wi-Fi off`) performance across Brave `1.101.63` (`Chromium 159`) Mobile Web and Nuvio Android `1.0.1` (`com.nuvio.app`). Keep custom posters opt-in (`poster` blank by default): the gateway preserves custom query settings intact, while Default provider CDNs load noticeably faster on uncached mobile requests and Posters+ carries anime-cover trade-offs.
+
+### Artwork regression matrix
+
+| Title / ID | Original Provider | Initial Custom (`uoa=1`, `psa=fanart`, `lp=...,text`) | `+ apa=fanart & lp=art` (`Original Art` only) | `+ apa=fanart & lp=native,english,original,neutral` |
+| --- | --- | --- | --- | --- |
+| **Bleach (2004)** (`kitsu:244`, `tt0434665`) | Soul Society Kitsu (`80.5 KB`) | Wrong white TYBW logo over 2004 art (`88.3 KB`) | Swaps back to red/black TYBW art (`64.8 KB`) | **Fixed:** Fanart 2004 art + colored `BLEACH` logo (`64.7 KB`) |
+| **Bleach TYBW P1 / P2** (`kitsu:43078`, `kitsu:46903`) | Clean TYBW art (`53.9–54.0 KB`) | TYBW art + white TYBW logo (`62.6 / 60.8 KB`) | Strips TYBW logos cleanly (`59.4 / 57.1 KB`) | TYBW covers + white TYBW logos intact (`62.6 / 60.8 KB`) |
+| **One Piece** (`kitsu:12`, `tt0388629`) | Clean Kitsu (`79.5 KB`) | Kitsu + `ONE PIECE` logo (`124.3 KB`) | Swaps to small-Luffy snow art (`25.1 KB`) | Clean Fanart + `ONE PIECE` logo (`115.9 KB`) |
+| **One Piece 3D2Y** (`kitsu:8718`, no `imdb_id`) | Baked-in `3D2Y` cover (`51.0 KB`) | **Double-text overlap** over logo (`68.4 KB`) | Clean baked-in `3D2Y` cover (`63.8 KB`) | **Fixed:** clean baked-in `3D2Y` cover (`63.8 KB`) |
+| **Episode of East Blue** (`kitsu:13623`, no `imdb_id`) | Textless Kitsu (`69.5 KB`) | Adds white title text (`85.0 KB`) | Textless art (`80.1 KB`) | Textless art (`80.1 KB`; title shown below card in UI) |
+| **Strong World** (`kitsu:3492`, `tt1485763`) | Baked-in title (`96.4 KB`) | **Doubled logos** (`128.5 KB`) | Clean TMDB poster (`123.3 KB`) | **Fixed:** Fanart + single `STRONG WORLD` logo (`116.5 KB`) |
+| **Black Clover** (`kitsu:13209` / `tt7441658`) | Kitsu `71.1 KB` / TVDB `461.9 KB` | Kitsu vs Fanart mismatch (`115.2 / 116.8 KB`) | Dark Asta poster (`82.2 KB`) | Unified Fanart + `Black Clover` logo (`116.8 KB`) |
+| **Inception** (`tt1375666`) & **Breaking Bad** (`tt0903747`) | TMDB `112.6 KB` / TVDB `441.5 KB` | Crisp WebP (`69.5 / 81.1 KB`) | Crisp WebP (`69.5 / 81.1 KB`) | Crisp WebP (`69.5 / 81.1 KB`) |
+
+Notes: Keeping `uoa=1` (`ART = Original`) alongside `apa=fanart` is required; setting `uoa=0` restores the white TYBW logo onto `Bleach (2004)`. Because Posters+ skips burned-in-text scanning on Kitsu covers, disabling `Text` (`lp`) removes double-text overlap on baked-in Kitsu entries (`3D2Y`, `Episode of Nami`, `Episode of Merry`) at the cost of omitting overlaid text on textless Kitsu-only entries without TMDB/IMDb logos (`Episode of East Blue`); `Baron Omatsuri` (`kitsu:426`) has no Fanart entry and keeps a bottom logo overlap. Badge/sash overlays remain intact whenever enabled (`sm`/`rdm`/`bdm`).
+
+### Physical phone benchmarks (Airtel 5G NR SA, Wi-Fi off)
+
+1. **Brave Mobile Web (`1.101.63`, isolated incognito `BrowserContext` per run, `Network.setCacheDisabled(true)`):**
+   - **Direct 8-poster comparison (1 cold pass + 5 paired alternating runs, `N = 40` per arm):**
+     - **Cold Custom (Airtel 5G, initial uncached pass):** `8/8 OK`, median decode `1,792 ms` (`763–6,582 ms`); subsequent edge-cached pass `8/8 OK`, median decode `399 ms` (`326–606 ms`).
+     - **Warm Paired Default (5 × 8 = 40):** `40/40 OK` (`0` failures), TTFB median **`122 ms`** (`79–1,560 ms`), body median **`139 ms`** (`99–1,879 ms`), decode median **`158 ms`** (`108–1,892 ms`), size median `77,815 B` (`52,982–473,899 B`).
+     - **Warm Paired Custom (5 × 8 = 40):** `40/40 OK` (`0` failures), TTFB median **`361 ms`** (`253–463 ms`), body median **`443 ms`** (`317–1,732 ms`), decode median **`461 ms`** (`330–1,747 ms`), size median `87,248 B` (`64,601–127,798 B`).
+   - **Simulated Slow Mobile (`700 ms` latency / `256 kbit/s` down / `96 kbit/s` up, 25 s deadline, `N = 8` each):** Default `8/8 OK`, median decode **`3,109 ms`** (`2,372–15,547 ms`); Custom `8/8 OK`, median decode **`3,399 ms`** (`2,733–4,715 ms`, shrinking heavy TVDB covers from `14.6–15.5 s` down to `3.3–4.4 s`).
+   - **End-to-end `Nuvio Mobile Web` search (`5 paired alternating runs` per query):**
+     - **One Piece:** Default catalog `1,798 ms`, first card `1,579 ms`, first poster **`1,830 ms`** (`1,821–2,379 ms`), first visible row **`2,089 ms`** (`1,821–3,129 ms`); Custom catalog `1,586 ms`, first card `1,585 ms`, first poster **`3,644 ms`** (`2,614–4,193 ms`), first visible row **`3,907 ms`** (`3,132–4,450 ms`).
+     - **Black Clover:** Default catalog `867 ms`, first poster **`1,059 ms`**, first row **`1,319 ms`**; Custom catalog `735 ms`, first poster **`1,324 ms`**, first row **`1,324 ms`**.
+     - **Simulated Slow Mobile Web (25 s observation):** Concurrent requests saturated the `256 kbit/s` link on both (`0/49` Default posters vs `1/51` Custom at `20,958 ms` for One Piece; `0/11` on both for Black Clover).
+2. **Nuvio Android (`1.0.1`, Airtel 5G `5G+`, Wi-Fi off, on-device `screencap` frame diffing across `am force-stop` launches with Android Coil disk cache preserved):**
+   - **Cold disk-cache run:** `One Piece` first card `664–745 ms`, first poster **`901 ms`** (Default) vs **`3,766 ms`** (Custom), first row **`1,305 ms`** (Default) vs **`4,541 ms`** (Custom); `Black Clover` first poster **`1,302 ms`** (Default) vs **`5,267 ms`** (Custom), first row **`3,090 ms`** (Default) vs **`6,047 ms`** (Custom).
+   - **Warm Coil disk-cache repeats (after `force-stop` RAM clear):** `One Piece` Default (`r2–r5`) first poster median **`834 ms`** / first row **`1,217 ms`** vs Custom (`r1–r5` warm) **`941 ms`** / **`1,152 ms`**; `Black Clover` tied once cached on disk (`720–1,258 ms` vs `681–1,207 ms`).
+3. **Controlled Fallback & Identity Parity (localhost Worker `127.0.0.1:8787` + localhost `NuvioWebEnhanced`):**
+   - Opted-out installs emitted `0` `/poster` URLs; failing custom poster endpoints returned HTTP `302` straight to original provider artwork (`31` first-load `/poster -> 302 -> media.kitsu.app / artworks.thetvdb.com / image.tmdb.org` loads rendered cleanly in `NuvioWebEnhanced`); and catalog membership plus all ordered episode/video IDs (`Bleach` `kitsu:244` `366`, `tt0434665` `366`, `Black Clover` `kitsu:13209` `170`, `tt7441658` `182`, `One Piece` `kitsu:12` `1,181`, `Inception`, `Breaking Bad` `80`) matched identically across Default, Custom, and Failing-Custom installs.
 
 ## Custom poster URL benchmark and fallback — 14 December 2026
 
