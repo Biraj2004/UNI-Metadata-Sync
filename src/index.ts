@@ -1146,8 +1146,12 @@ export function createGateway(
       }
       return current.model;
     }
+    const pending = refresh(fetchSignal);
+    if (ctx && fetchSignal !== signal) {
+      ctx.waitUntil(pending.catch(() => undefined));
+    }
     try {
-      return await awaitWithin(refresh(fetchSignal), signal);
+      return await awaitWithin(pending, signal);
     } catch (error) {
       if (provider.slot === "aio") notePrimaryFailure(scope, error);
       diagnostic({ provider: provider.name, resource: "manifest", reason: error instanceof UpstreamError ? error.reason : "unavailable" });
@@ -1785,10 +1789,14 @@ export function createGateway(
       if (segments.length === 1 && segments[0] === "manifest.json") {
         const deadline = AbortSignal.timeout(foregroundTimeoutMs);
         const primaryDeadline = backup ? AbortSignal.any([deadline, AbortSignal.timeout(primaryAttemptMs)]) : deadline;
+        const animeRefreshDeadline = ctx ? AbortSignal.timeout(animeUpstreamRefreshMs) : deadline;
         const models = await Promise.all([
           primary && getCapabilities(primary, safe, scope, primaryDeadline, ctx, 0, deadline),
-          anime && getCapabilities(anime, safe, scope, deadline, ctx),
+          anime && getCapabilities(anime, safe, scope, deadline, ctx, animeCapabilityGraceMs, animeRefreshDeadline),
         ]);
+        if (anime && !models[1]) {
+          return finishHead(json({}, 503, ctx ? { "retry-after": "1" } : {}), request.method);
+        }
         let catalogs = models.flatMap((model) => model?.catalogs ?? []);
         const meta = models.flatMap((model) => model?.meta ?? []);
         if (models[1] && supportsMeta(models[1], "anime", "kitsu:1")) {

@@ -4176,3 +4176,51 @@ test("setup seals optional custom poster URL in u2 token, validates templates, a
   const kitsuNoImdb = await gw.fetch(new Request(`https://gw.test/${rpdbToken}/meta/series/${encodeURIComponent("kitsu:43078")}.json`), setupEnv);
   assert.equal((await kitsuNoImdb.json()).meta.poster, "https://media.kitsu.app/tybw.jpg");
 });
+
+test("cold slow AniSync manifest fails closed with 503 retry-after while warming in background and uses grace cache", { timeout: 7500 }, async () => {
+  let clock = Date.parse("2026-12-14T10:00:00Z");
+  const release = Promise.withResolvers();
+  const background = [];
+  let aniCalls = 0;
+  let aniSignal;
+  const ctx = { waitUntil: (promise) => background.push(promise) };
+  const gateway = createGateway(async (url, { signal }) => {
+    if (url.hostname === "aio.example") return Response.json(aio);
+    aniCalls++;
+    aniSignal = signal;
+    await Promise.race([release.promise, new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    })]);
+    return Response.json(ani);
+  }, () => {}, () => clock);
+
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const first = await gateway.fetch(new Request(`http://localhost:8787/${key}/manifest.json`), env, ctx);
+    assert.equal(first.status, 503);
+    assert.equal(first.headers.get("retry-after"), "1");
+    assert.equal(aniSignal.aborted, false);
+    assert.ok(background.length >= 1);
+
+    release.resolve();
+    await Promise.all(background.splice(0));
+
+    const second = await gateway.fetch(new Request(`http://localhost:8787/${key}/manifest.json`), env, ctx);
+    assert.equal(second.status, 200);
+    const secondBody = await second.json();
+    assert.ok(secondBody.catalogs.some((c) => c.id === "ani.anime.anisync_search_series"));
+    assert.equal(aniCalls, 1);
+
+    // Within 15-minute anime grace window (> 5 min capabilityTTL), manifest reuses cached AniSync immediately
+    clock += 301_000;
+    const graced = await gateway.fetch(new Request(`http://localhost:8787/${key}/manifest.json`), env, ctx);
+    assert.equal(graced.status, 200);
+    const gracedBody = await graced.json();
+    assert.ok(gracedBody.catalogs.some((c) => c.id === "ani.anime.anisync_search_series"));
+    await Promise.all(background.splice(0));
+    assert.equal(aniCalls, 2);
+  } finally {
+    release.resolve();
+    clearInterval(keepAlive);
+  }
+});
