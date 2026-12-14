@@ -47,3 +47,9 @@ Check `/api/health` on the target. An `ok` and `setupReady` response confirms se
 5. Publish the median, sample count, network profile, revision, and failure counts. Use the [14 December benchmark](COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026) as the comparison reference.
 
 `GATEWAY_TIMING=1` adds a `Server-Timing` header for authenticated operator-token metadata and catalog requests. It reports route category, elapsed duration, and cache state. Leave it off by default. Compare Worker CPU separately in Cloudflare metrics.
+
+### Compare custom posters
+
+Create one private install with the optional poster field blank and another with your configured template. Use the same titles and the same viewport. Verify the provider poster is unchanged with the field blank, then compare the direct custom image, first signed Worker fetch, and a signed fetch with a warm Worker cache. Use a fresh browser profile for each pass so an already decoded image cannot be counted as a network response.
+
+On the slow profile, count image timeouts separately from successful medians. For a failed custom request, inspect the fallback redirect and check that the original provider image loads. Keep template URLs, keys, and signed URLs out of published results. [Example comparison](COMPATIBILITY-REPORT.md#follow-up-browser-comparison)

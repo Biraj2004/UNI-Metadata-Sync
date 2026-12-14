@@ -21,6 +21,8 @@ UnifiedMeta treats upstream configured manifest links as sensitive bearer creden
 - **Response, L2 Cache & Artwork Hygiene:** `/api/*`, `/manifest.json`, watchlists, empty misses, and errors return `Cache-Control: private, no-store`. Discovery catalogs and non-empty metadata use `Cache-Control: private, max-age=..., stale-while-revalidate=...` strictly scoped per client plus a bounded tenant-isolated L1 LRU (`96` entries / `8 MB` max, evicted cleanly across UTC midnight) and PoP L2 `caches.default` using **SHA-256 hashed internal keys** containing zero tokens, watchlists, or upstream URLs, while stripping embedded `streams`, internal artwork fields, and credential-bearing poster URLs.
 - **Strict Content Security Policy:** [`public/_headers`](public/_headers) locks down scripts, styles, images, manifests, connects (`'self'`), framing (`frame-ancestors 'none'`), and referrer leakage (`Referrer-Policy: no-referrer`).
 
+The optional poster route checks the signed installation and template binding before contacting the custom provider. It bounds image size, checks raster headers, and applies a separate rate limit to uncached fetches. The Worker uses private client cache headers and keeps upstream credentials out of emitted poster URLs. [Poster architecture](docs/ARCHITECTURE.md#optional-custom-posters)
+
 ## Reporting a Vulnerability
 
 Please report security issues responsibly—**do not open a public GitHub issue with live exploit details, secret tokens, or real private manifest URLs.**

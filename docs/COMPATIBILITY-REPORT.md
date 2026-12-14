@@ -6,6 +6,25 @@ Start with the custom poster URL benchmark and phone benchmark below for the cur
 
 ## Custom poster URL benchmark and fallback — 14 December 2026
 
+### Follow-up browser comparison
+
+Re-tested the poster path in localhost Chromium at a 375 px viewport with a fresh browser profile for each pass. The same six titles covered movies, regular TV, and Kitsu anime. Each pass loaded two images at a time. The slow profile used 700 ms latency, 256 kbit/s download, and 96 kbit/s upload with a 30-second image deadline. The custom pattern used the selected Posters+ profile with private local keys. Medians include images that decoded within the deadline.
+
+| Poster source | Unthrottled median | Slow-profile median |
+| --- | ---: | ---: |
+| Provider artwork | 326 ms (6/6) | 4,689 ms (5/6) |
+| Direct Posters+ | 1,135 ms (6/6) | 5,414 ms (6/6) |
+| First localhost gateway fetch | 1,067 ms (6/6) | — |
+| Warm localhost gateway cache | 32 ms (6/6) | 5,253 ms (6/6) |
+
+The slow One Piece provider image timed out at 30 seconds. The signed, cached custom poster decoded in 7,089 ms. Default posters were faster on the four sampled movies and regular TV titles under the same slow profile. The 32 ms cache-hit result measures localhost and does not represent a handset's Cloudflare round trip. Keep provider artwork as the default. Opting in can help when original artwork is large, and cold renders can cost extra time.
+
+Both default and optional setup passed in the real localhost form at 375 px. The six sampled titles kept the same native identity, episode IDs and numbering. All six signed URLs retained the provider fallback. A live custom-service rejection returned HTTP 302 to the exact provider artwork, which responded with HTTP 200 JPEG. Regression checks cover encoded template values, distinct installation bindings, private client cache headers, rejected raster responses, and fallback when the independent poster limiter blocks a fetch. POST setup credentials are never included in the emitted image URL. [Poster contract](ARCHITECTURE.md#optional-custom-posters) · [Posters+ URL reference](https://github.com/UmbraProjects/PostersPlus/blob/dev/URL_REFERENCE.md)
+
+Two configured-provider runs returned intermittent cross-route annotation discrepancies for Detective Conan and Attack on Titan. In a controlled comparison where the previous and candidate gateways consumed the same live upstream responses, both returned the same ordered episode data and annotations on all six tested routes, including those two titles. The final clean-cache Worker run passed all 42 metadata routes, 12 catalogs, 12 cross-route annotation pairs, three Black Clover Season 2 checks, and public setup. All 92 automated tests passed.
+
+### Earlier implementation benchmark
+
 Evaluated `https://postersplus.slokker.cc/poster` against existing AIOMetadata (`image.tmdb.org/t/p/w500` after gateway optimization, `artworks.thetvdb.com`) and AniSync (`media.kitsu.app`, `s4.anilist.co`) posters in Node probes and headless Chrome CDP (`Network.setCacheDisabled(true)`, browser cache cleared between passes) across unthrottled broadband and the `700 ms` latency / `256 kbit/s` download / `96 kbit/s` upload slow mobile profile.
 
 - **Format and byte size:** PostersPlus serves `image/webp` (`500×750` portrait, `16:9` landscape). Sampled sizes were `23–94 KB` (avg `51.5 KB`) for Trending Movies vs `43–114 KB` (avg `74.3 KB`, `-30.7%`) for TMDB `w500` JPEG and `59–182 KB` (avg `128 KB`, `-60%`) for raw AIOMetadata `w600_and_h900_bestv2`; `56–120 KB` (avg `80.5 KB`) for Indian/Bollywood movies vs `92–139 KB` (`-26.7%`) for `w500`; and `64–127 KB` for Kitsu anime vs `195 KB–5.10 MB` (`-85%` to `-98%`) for AniSync `original` PNG/JPG assets.

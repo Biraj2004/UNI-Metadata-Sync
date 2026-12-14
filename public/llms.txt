@@ -12,6 +12,7 @@ Configure Primary AIOMetadata, a distinct Backup AIOMetadata URL with matching s
 - AniSync owns native Kitsu metadata. Verified corrections retain episode identity, filler annotations, and release scope.
 - Matching Backup catalogs and eligible movies can recover from Primary failures. Regular series retain Primary episode ownership, with a verified exact-roster exception for Tomodachi Game.
 - Caches and upstream recovery are bounded. On slow links, large episode lists and independently requested posters can take longer than catalog JSON.
+- Custom poster URL patterns are optional. The Worker uses the configured image service first for eligible requests and can fall back to safe provider artwork. Default installations keep provider images and badges.
 - Playback, streams, watch progress, and tracker synchronization belong to clients and other addons.
 
 ## Documentation

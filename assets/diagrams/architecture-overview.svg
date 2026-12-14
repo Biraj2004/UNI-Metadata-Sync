@@ -38,9 +38,9 @@
   <text x="613" y="181" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">kitsu:* · Watchlists (Opt-in)</text>
 
   <rect x="738" y="118" width="174" height="84" rx="10" fill="#f6f9f8" stroke="#9eb5ad" stroke-width="1.5" stroke-dasharray="5 3"/>
-  <text x="825" y="143" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">Optional Enrichment</text>
+  <text x="825" y="143" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="13" font-weight="700" fill="#17373a">Optional services</text>
   <text x="825" y="163" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#4b6461">Kitsu API · MDBList · TMDB</text>
-  <text x="825" y="181" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">src/enrichment.ts (Scoped)</text>
+  <text x="825" y="181" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">Custom poster host</text>
 
   <!-- Arrows into Gateway -->
   <line x1="153" y1="202" x2="153" y2="236" stroke="#176357" stroke-width="1.8" marker-end="url(#arrow-teal)"/>

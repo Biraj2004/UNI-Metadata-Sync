@@ -2,7 +2,7 @@
 
 [Setup and deployment](../README.md) · [Local testing](LOCAL-TESTING.md) · [Compatibility evidence](COMPATIBILITY-REPORT.md) · [Maintainer handoff](HANDOFF.md)
 
-UnifiedMeta runs on one Cloudflare Worker with Static Assets. Primary AIOMetadata, Backup AIOMetadata, and AniSync continue to supply the configured catalogs and metadata. UnifiedMeta validates and routes their responses. Artwork is loaded by the client from the image hosts in the response. Playback and tracking stay with clients and their other addons.
+UnifiedMeta runs on one Cloudflare Worker with Static Assets. Primary AIOMetadata, Backup AIOMetadata, and AniSync continue to supply the configured catalogs and metadata. UnifiedMeta validates and routes their responses. Provider artwork loads from its image hosts. Opted-in custom posters use the signed gateway route below. Playback and tracking stay with clients and their other addons.
 
 ![Primary, Backup, AniSync, and optional enrichment through one Worker](../assets/diagrams/architecture-overview.svg)
 
@@ -17,7 +17,7 @@ UnifiedMeta runs on one Cloudflare Worker with Static Assets. Primary AIOMetadat
 | `GET /<install-key>/manifest.json` | Advertises `catalog` and `meta`. The Worker accepts `u2.`, legacy `u1.`, and the private development token when configured. |
 | `GET /<install-key>/catalog/:type/:id(/:extra)?.json` | Returns `{ "metas": [...] }` or the catalog's supported detailed envelope. Forwards supported `search`, `skip`, `genre`, `similar`, and `calendarVideosIds` extras. |
 | `GET /<install-key>/meta/:type/:id.json` | Returns `{ "meta": {...} }` for a validated title. Retains native title and video identities. |
-| `GET /<install-key>/poster` | Optional HMAC-signed, edge-cached (`caches.default`) poster resolver when the setup includes a custom poster template; falls back (`302`) to sanitized AIOMetadata/AniSync artwork on `"Unknown Title"` placeholders, `4xx`/`5xx`, or timeouts. |
+| `GET /<install-key>/poster` | Optional signed raster artwork route. It verifies the installation and template binding before fetching. It redirects to the safe provider poster on supported failure paths. |
 
 Addon routes support HEAD and OPTIONS. A valid empty result can return HTTP 200, while an unavailable upstream can produce HTTP 503 with retry guidance. The Worker bounds upstream response bodies to 256 KiB for manifests, 2 MiB for catalogs, and 4 MiB for metadata. [Gateway implementation](../src/index.ts)
 
@@ -54,6 +54,12 @@ A catalog hedge allows a slow Primary request to keep running. A speculative Bac
 ### Setup and privacy
 
 Configured links are bearer URLs. The public setup UI seals them with HKDF-SHA-256 and AES-256-GCM under the operator's secret. The Worker opens the token in memory for routing. Provider URL validation, redirect rejection, readiness and rate limits, response sanitization, and disabled Worker observability are described in the [security policy](../SECURITY.md). See the [privacy policy](../PRIVACY.md) for caching, artwork, and revocation.
+
+### Optional custom posters
+
+Setup seals the user's template and any URL keys in the install token. The gateway emits a signed image URL for an eligible title and leaves the title ID, episode list, thumbnails, and other artwork fields intact. The signed request binds the installation, origin, and encoded template. Query punctuation stays encoded through setup. The image fetch goes to the configured HTTPS origin with redirects disabled.
+
+Successful raster images are bounded to 4 MiB. The gateway checks their format, recognizes known placeholder hashes, and caches accepted images under an installation-scoped digest in the serving data center. The response to the client uses private caching. A separate uncached-fetch limiter leaves catalog and metadata budgets independent. A rejected response, known placeholder, timeout, or limited request can redirect to the safe provider poster. Unknown valid placeholder images remain a limitation. [Implementation](../src/poster.ts) · [Measured conditions](COMPATIBILITY-REPORT.md#custom-poster-url-benchmark-and-fallback--14-december-2026)
 
 ## Source map
 

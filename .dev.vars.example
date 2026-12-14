@@ -21,5 +21,6 @@ PUBLIC_ANI_ORIGINS=*
 # TMDB_API_KEY=
 # MDBLIST_API_KEY=
 
-# Optional custom poster service URL template (secrets are never embedded; server keys attach upstream only)
+# Optional local poster pattern. Use the setup form for per-installation templates.
+# Operator enrichment keys are attached only to the trusted Posters+ origin.
 # POSTER_URL_TEMPLATE=

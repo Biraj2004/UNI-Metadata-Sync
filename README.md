@@ -21,6 +21,12 @@ UnifiedMeta combines your configured AIOMetadata and AniSync catalogs and metada
 
 Keep your existing installation available while you check search, catalogs, and details. If multiple installed addons answer the same title ID, the client can select a different provider for details. [Nuvio Android example](docs/COMPATIBILITY-REPORT.md#tomodachi-game-android-provider-selection--14-december-2026)
 
+### Optional external posters
+
+Use the Posters+ setup shortcut to generate your own poster pattern. The setup form accepts an HTTPS template with a title placeholder such as `{id}`, `{imdb_id?}`, or `{tmdb_id?}`. Leave the field blank to use AIOMetadata and AniSync artwork directly.
+
+When you enable this option, eligible cards request the custom poster first. UnifiedMeta uses the original provider poster when the custom request fails and a safe fallback exists. Existing badges can look different because the selected service draws its own artwork. Warm cached custom posters can load faster on some routes. Cold requests and some movies can take longer. [Poster measurements](docs/COMPATIBILITY-REPORT.md#custom-poster-url-benchmark-and-fallback--14-december-2026)
+
 ## What UnifiedMeta does
 
 - Forwards AIOMetadata movie and TV catalogs first, then AniSync discovery, separate Anime Series and Anime Movies search, and any enabled watchlists. It preserves supported extras and pagination.
@@ -81,6 +87,8 @@ The deployment uses one Worker, Static Assets, the Cache API, and built-in rate-
 | `PUBLIC_AIO_ORIGINS`, `PUBLIC_ANI_ORIGINS` | Optional comma-separated HTTPS origin allowlists. Empty or `*` permits public hosts that meet the provider URL rules. |
 | `TMDB_API_KEY`, `MDBLIST_API_KEY` | Optional enrichment secrets for verified mappings and display fields. |
 | `PUBLIC_SETUP_LIMIT`, `PUBLIC_INSTALL_LIMIT` | Configured rate limits for public setup and install requests. |
+| `PUBLIC_POSTER_LIMIT` | Separate limit for uncached public custom-poster fetches. A rate-limited fetch uses the safe provider fallback when one exists. |
+| `POSTER_URL_TEMPLATE` | Optional private development template for operator-token testing. Public installs opt in individually. |
 | `INSTALL_TOKEN`, provider manifest URLs and origins | Private development bindings for the configured-provider checks. |
 | `GATEWAY_TIMING` | Optional operator diagnostics for authenticated development requests. |
 

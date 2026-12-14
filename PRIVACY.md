@@ -29,6 +29,7 @@ UnifiedMeta forwards catalog and metadata queries to the **upstream AIOMetadata 
 - Your upstream manifest hosts receive the discovery, search, and metadata route requests needed to answer your client.
 - If you explicitly opt in to forwarding upstream AniSync watchlists during setup, those catalogs are requested from the AniSync instance you configured.
 - Where configured, enrichment can send title identifiers to Kitsu, TMDB, and MDBList to verify identity and fill metadata fields. Client artwork requests go to the image hosts named in the response.
+- If you enable a custom poster template, the Worker sends the selected title IDs and the credentials supplied in that template to the configured poster provider. The client sees a signed UnifiedMeta image URL. Accepted images can be cached in the serving data center under a digest scoped to the installation.
 - The privacy policies, retention practices, and logging behaviors of those upstream providers are governed strictly by their respective operators.
 
 ## 5. Revocation & Key Control
