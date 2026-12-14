@@ -1364,13 +1364,17 @@ export function createGateway(
       tmdbApiKey: env.TMDB_API_KEY?.trim() || undefined,
       mdblistApiKey: env.MDBLIST_API_KEY?.trim() || undefined,
     };
-    const prewarm = id.startsWith("kitsu:") ? enrichMeta.prewarm(id, type, enrichmentKeys, signal).catch(() => undefined) : undefined;
+    let verifiedMeta: ObjectValue | undefined;
+    const prewarm = id.startsWith("kitsu:")
+      ? enrichMeta.prewarm(id, type, enrichmentKeys, signal, () => verifiedMeta).catch(() => undefined)
+      : undefined;
     const payload = await readUpstream(fetchUpstream, resourceUrl(provider, "meta", upstreamType, id), "meta", true, signal);
     const candidate = object(payload.meta);
     if (candidate && !Object.keys(candidate).length) return emptyMeta;
     const rawCompatible = candidate &&
       (candidate.type === type || (type === "anime" && (candidate.type === "series" || candidate.type === "movie")));
     if (!candidate || !rawCompatible || !matchesRequestedId(candidate, id)) throw new UpstreamError("invalid_payload");
+    verifiedMeta = candidate;
     let prepared = candidate;
     if (type === "series" && !id.startsWith("kitsu:") && options.animeProvider && !signal.aborted) {
       try {

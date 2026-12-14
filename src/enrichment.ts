@@ -1010,7 +1010,13 @@ export function createMetaEnricher(
     return resolved ? mergeResolvedIntoMeta(meta, resolved) : meta;
   };
 
-  enrichMetaPayload.prewarm = async (id: string, type: string, keys: EnrichmentKeys, deadline?: AbortSignal): Promise<void> => {
+  enrichMetaPayload.prewarm = async (
+    id: string,
+    type: string,
+    keys: EnrichmentKeys,
+    deadline?: AbortSignal,
+    readVerifiedMeta?: () => ObjectValue | undefined,
+  ): Promise<void> => {
     const kitsuNum = id.startsWith("kitsu:") ? positiveInt(id.slice(6)) : undefined;
     if (!kitsuNum || (!keys.tmdbApiKey && !keys.mdblistApiKey)) return;
     const mediaType: "movie" | "tv" = type === "movie" ? "movie" : "tv";
@@ -1019,6 +1025,9 @@ export function createMetaEnricher(
     const budget = AbortSignal.timeout(enrichmentBudgetMs);
     const signal = deadline ? AbortSignal.any([deadline, budget]) : budget;
     const info = await fetchKitsuAnime(kitsuNum, signal);
+    const verifiedMeta = readVerifiedMeta?.();
+    // The verified enrichment path already uses this ID and checks the title's release scope.
+    if (verifiedMeta?.id === id && tmdbIdentity(verifiedMeta)) return;
     const mapped = await lookupTmdbFromMappings(info, mediaType, keys, signal);
     if (mapped.tmdbId && keys.tmdbApiKey) {
       await fetchTmdbDetails(mapped.tmdbId, mediaType, keys.tmdbApiKey, signal);

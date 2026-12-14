@@ -2,6 +2,12 @@
 
 Updated 14 December 2026.
 
+## Mobile first-response investigation
+
+- Production `b66afea` completed 20 of 20 gateway checks on the connected Airtel 5G phone. First Black Clover and One Piece Kitsu responses took 1.95 s and 2.65 s. Almost all of that time passed before the response body arrived.
+- The local candidate skips speculative mapping discovery when the validated native Kitsu response already carries a TMDB ID. The normal enrichment path still verifies release scope. A regression test proves the lookup is skipped, and selected live A/B comparisons preserved the returned metadata fields and episode IDs.
+- The full configured-provider suite passed with Worker disk persistence disabled. The original local cache had returned incomplete cast data at cache-hit speeds. The empty-cache run verified cast, episode parity, catalogs, and setup. A separate before-and-after check on the same Airtel phone measures production timings and verifies catalog artwork and episode IDs. See the [compatibility report](COMPATIBILITY-REPORT.md#mobile-first-response-investigation--14-december-2026).
+
 ## Cloudflare edge-cache continuity
 
 - The local candidate keeps the deployed `v4/0.6.0` Cloudflare cache namespace independent of the public addon version. A compatible version bump can reuse existing snapshots until their original freshness deadlines. Bump the affected cache key format when a schema or validation change makes older entries incompatible.

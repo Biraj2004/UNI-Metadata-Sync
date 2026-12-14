@@ -1549,6 +1549,50 @@ test("reports AIOMetadata setup parity cleanly without leaking URLs and hardens 
   assert.deepEqual(mismatchBody.summary.aioParity.missingMoviePrefixes, ["tt", "tvdb:"]);
 });
 
+test("skips speculative anime mapping after the validated metadata supplies the TMDB ID", async () => {
+  const calls = [];
+  const meta = { ...native, releaseInfo: "2004-2012", tmdbId: 30984 };
+  const gateway = createGateway(async (input) => {
+    const url = new URL(input);
+    calls.push(url.pathname);
+    if (url.pathname.endsWith("/manifest.json")) return Response.json(url.hostname === "ani.example" ? ani : aio);
+    if (url.hostname === "ani.example" && url.pathname.endsWith("/kitsu%3A244.json")) {
+      return Response.json({ meta });
+    }
+    if (url.hostname === "kitsu.app" && url.pathname === "/api/edge/anime/244") {
+      // AniSync's native response can arrive while Kitsu's mapping request is still running.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return Response.json({
+        data: { attributes: { subtype: "tv", startDate: "2004-10-05", episodeLength: 24 } },
+        included: [{ type: "mappings", attributes: { externalSite: "thetvdb/series", externalId: "74796" } }],
+      });
+    }
+    if (url.pathname === "/3/find/74796") return Response.json({ tv_results: [{ id: 30984 }] });
+    if (url.pathname === "/3/tv/30984") {
+      return Response.json({
+        id: 30984,
+        first_air_date: "2004-10-05",
+        episode_run_time: [24],
+        origin_country: ["JP"],
+        original_language: "ja",
+        external_ids: { imdb_id: "tt0434665", tvdb_id: 74796 },
+      });
+    }
+    return Response.json({}, { status: 404 });
+  });
+  const request = new Request(`https://gw.test/${key}/meta/series/kitsu%3A244.json`);
+  const response = await gateway.fetch(request, { ...env, TMDB_API_KEY: "tmdb-test-key" });
+  assert.equal(response.status, 200);
+  const result = (await response.json()).meta;
+  assert.deepEqual(result.videos.map((video) => video.id), meta.videos.map((video) => video.id));
+  assert.equal(result.imdb_id, "tt0434665");
+  assert.equal(result.runtime, "24min");
+  assert.equal(result.poster, meta.poster);
+  assert.equal(calls.filter((path) => path === "/api/edge/anime/244").length, 1);
+  assert.equal(calls.filter((path) => path === "/3/tv/30984").length, 1);
+  assert.ok(!calls.includes("/3/find/74796"));
+});
+
 test("enriches verified Kitsu titles for Nuvio Mobile/TV/Desktop/Web while blocking split-cour mismatches and key leaks", async () => {
   const sampleTmdbKey = "tmdb-secret-value-xyz";
   const sampleMdbKey = "mdblist-secret-value-xyz";

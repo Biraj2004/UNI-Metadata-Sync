@@ -1,5 +1,18 @@
 # Compatibility report
 
+## Mobile first-response investigation — 14 December 2026
+
+The connected Android phone used Airtel 5G with Wi-Fi disabled. Brave issued four requests each for Tomodachi Game IMDb and Kitsu, Black Clover Kitsu, and One Piece IMDb and Kitsu against production `b66afea`. All 20 returned HTTP 200, with 12, 170, and 1,181 episodes for the respective titles.
+
+| Kitsu route | First response | Time before headers | Body transfer | Later responses |
+| --- | ---: | ---: | ---: | ---: |
+| Black Clover | 1,953 ms | 1,948 ms | 4 ms | 240–363 ms |
+| One Piece | 2,649 ms | 2,609 ms | 39 ms | 330–339 ms |
+
+These timings include carrier transit, gateway processing, and any upstream work. They exclude poster decoding. The candidate removes one speculative mapping request in the controlled fixture and retains native video IDs and artwork. The sampled direct-provider A/B requests used the same mapping path under both revisions. Typecheck, lint, all 87 unit tests, build, and Cloudflare packaging dry run passed.
+
+The original local Worker run returned some cached Kitsu responses without the expected cast. The release retest used the same Worker and configured providers with disk persistence disabled. The full suite exited successfully, including 12 catalog cases, 12 cross-route annotation parity checks, three Black Clover Season 2 parity checks, and live backup and public setup checks.
+
 ## Cloudflare Free and cache continuity — 14 December 2026
 
 Account usage for December 7–13 UTC averaged 2,282 requests/day and peaked at 4,495, or 2.28% and 4.50% of the published Free daily request allowance. The deployed Worker recorded 321 successful invocations with a 5.70 ms median and 24.85 ms p95 CPU in the sampled post-rollback window, with no reported CPU-limit failures. Request allowance and per-invocation CPU are separate. [Cloudflare Worker limits](https://developers.cloudflare.com/workers/platform/limits/)
