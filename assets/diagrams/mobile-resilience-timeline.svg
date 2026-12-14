@@ -88,5 +88,5 @@
   <text x="777" y="452" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="700" fill="#17373a">Simulated slow mobile</text>
   <text x="777" y="472" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-size="11.5" fill="#176357">JSON median: 891 ms</text>
   <text x="777" y="489" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" fill="#4b6461">Posters: 7.6 s median</text>
-  <text x="480" y="514" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" fill="#4b6461">14 Dec 2026 · 40 JSON requests and 9 poster loads per condition · slow profile 256/96 kbit/s, 700 ms latency</text>
+  <text x="480" y="514" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="11" fill="#4b6461">14 Dec 2026 · 40 JSON + 9 poster loads/condition · slow: 256/96 kbit/s, 700 ms · optional /poster: 4.5s timeout, 4 MiB cap &amp; 302 fallback</text>
 </svg>

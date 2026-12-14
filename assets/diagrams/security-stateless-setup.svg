@@ -18,8 +18,8 @@
   <text x="167" y="126" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">1. Setup Web UI (GET /)</text>
   <text x="60" y="152" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• User pastes 3 configured links:</text>
   <text x="68" y="170" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#17373a">Primary, Backup AIO, AniSync</text>
-  <text x="60" y="192" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Checks format and distinct AIO links</text>
-  <text x="60" y="212" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Watchlists checkbox (opt-in)</text>
+  <text x="60" y="192" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Optional poster URL &amp; watchlists</text>
+  <text x="60" y="212" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Checks format and distinct AIO links</text>
   <text x="60" y="232" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#4b6461">• Strict CSP + X-Frame-Options:</text>
   <text x="68" y="250" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#176357">DENY · COOP same-origin</text>
   <text x="60" y="274" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">POST /api/setup (12 req/60s)</text>
@@ -31,11 +31,11 @@
   <text x="478" y="126" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#17373a">2. Validation &amp; Encryption</text>
   <text x="350" y="152" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#8b2319">• Blocks HTTP, custom ports, private IPs,</text>
   <text x="358" y="170" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#8b2319">loopback, cross-origin (403) &amp; 3xx redirects</text>
-  <text x="350" y="192" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Verifies all 3 upstream manifests live</text>
-  <text x="350" y="212" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Compares advertised capabilities</text>
+  <text x="350" y="192" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Verifies 3 manifests &amp; poster template</text>
+  <text x="350" y="212" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#17373a">• Strips poster API keys from emitted URLs</text>
   <text x="350" y="236" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" font-weight="700" fill="#114f45">• Seals into URL with PUBLIC_SETUP_KEY:</text>
   <text x="358" y="256" font-family="ui-monospace, Consolas, monospace" font-size="11.5" fill="#176357">HKDF-SHA-256 + AES-256-GCM (u2.)</text>
-  <text x="358" y="276" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">240 req/60s install rate limit</text>
+  <text x="358" y="276" font-family="ui-monospace, Consolas, monospace" font-size="11" fill="#4b6461">240/60s install &amp; poster rate limits</text>
 
   <line x1="622" y1="198" x2="660" y2="198" stroke="#17373a" stroke-width="1.8" marker-end="url(#a1)"/>
 
@@ -43,11 +43,11 @@
   <rect x="666" y="100" width="250" height="196" rx="10" fill="#152c2e"/>
   <text x="791" y="126" text-anchor="middle" font-family="'Segoe UI', system-ui, sans-serif" font-size="14" font-weight="700" fill="#ffffff">3. Private Install Runtime</text>
   <text x="682" y="154" font-family="ui-monospace, Consolas, monospace" font-size="11.5" fill="#8bc9b7">/u2.&lt;sealed&gt;/manifest.json</text>
-  <text x="682" y="178" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Invalid/tampered tokens -&gt; 404 early</text>
-  <text x="682" y="198" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Cache-Control: private on all JSON</text>
+  <text x="682" y="178" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Tampered token or poster sig -&gt; 403/404</text>
+  <text x="682" y="198" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Cache-Control: private on all JSON/img</text>
   <text x="682" y="218" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Embedded playback streams stripped</text>
-  <text x="682" y="238" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Profile artwork URLs redacted safely</text>
-  <text x="682" y="258" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Internal cache keys are digests</text>
+  <text x="682" y="238" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Safe artwork &amp; 302 backup fallback</text>
+  <text x="682" y="258" font-family="'Segoe UI', system-ui, sans-serif" font-size="12" fill="#cfe4dd">• Internal cache keys are SHA-256</text>
   <text x="682" y="278" font-family="'Segoe UI', system-ui, sans-serif" font-size="11.5" fill="#8bc9b7">• Worker observability disabled</text>
 
   <!-- Bottom Guarantee Strip -->

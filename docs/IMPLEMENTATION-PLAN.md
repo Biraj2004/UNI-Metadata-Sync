@@ -16,7 +16,7 @@
 
 ## Current maintenance
 
-Version **0.6.0** is deployed. The latest runtime work preserves compatible edge snapshots, keeps numbered videos visible after filename cleanup, and skips redundant mapping discovery on eligible Kitsu requests. Historical bundle sizes, timeouts, and test counts belong to the release that recorded them. [Current verification](HANDOFF.md) · [Runtime contracts](ARCHITECTURE.md)
+Version **0.6.0** is deployed and verified across `typecheck`, `lint`, `92/92` tests, `cf build`, live health, and custom-poster isolation. The completed runtime work retains compatible edge snapshots (`b66afea`), keeps numbered videos visible after filename cleanup (`f557a32`), skips redundant Kitsu mapping discovery (`9300eff`), and delivers opt-in signed `/poster` templates with per-install credential isolation, placeholder rejection, rate limiting (`PUBLIC_POSTER_LIMIT`), and `302` backup fallback (`f66c87e`, `d96bc84`). Final cross-client checks verified identical episodes/streams between `tt*` and `kitsu:*` routes while confirming client Library/Watched matching boundaries remain owned by `NuvioMobile` and `NuvioWebEnhanced`. Historical bundle sizes, timeouts, and test counts belong to the release that recorded them. [Current verification](HANDOFF.md) · [Runtime contracts](ARCHITECTURE.md)
 
 The phone benchmark points to long response bodies and concurrent artwork transfers on slow links. Collect a paired measurement before changing metadata deadlines, image handling, or cache freshness. Measure the affected payload or image host and preserve the first response's existing metadata and artwork quality. [Benchmark and limits](COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026)
 
