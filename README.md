@@ -7,6 +7,7 @@
 
   <p>
     <a href="https://uni-metadata-sync.newkid.workers.dev/">Open hosted setup</a> ·
+    <a href="https://github.com/Biraj2004/Unified-Poster--Addon">Pair UnifiedPoster</a> ·
     <a href="docs/ARCHITECTURE.md">Architecture</a> ·
     <a href="docs/COMPATIBILITY-REPORT.md#phone-network-benchmark--14-december-2026">Phone benchmarks</a> ·
     <a href="#deploying-to-cloudflare-workers-free">Deploy your own instance</a>
@@ -15,7 +16,7 @@
   <p>
     <a href="docs/HANDOFF.md"><img src="https://img.shields.io/badge/version-0.6.0-176357?style=flat-square" alt="Version 0.6.0"></a>
     <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Biraj2004/UNI-Metadata-Sync/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status"></a>
-    <a href="tests/gateway.test.mjs"><img src="https://img.shields.io/badge/tests-93%20passing-176357?style=flat-square" alt="93 passing tests"></a>
+    <a href="tests/gateway.test.mjs"><img src="https://img.shields.io/badge/tests-94%20passing-176357?style=flat-square" alt="94 passing tests"></a>
     <a href="https://uni-metadata-sync.newkid.workers.dev/"><img src="https://img.shields.io/badge/Cloudflare-Workers%20Free-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers Free"></a>
     <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Strict TypeScript"></a>
     <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22%20%7C%2024%20%7C%2026-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22, 24, or 26"></a>
@@ -35,24 +36,56 @@
 
 Keep your existing installation available while you check search, catalogs, and details. If multiple installed addons answer the same title ID, the client can select a different provider for details. [Nuvio Android example](docs/COMPATIBILITY-REPORT.md#tomodachi-game-android-provider-selection--14-december-2026)
 
-### Optional external posters
+### Optional custom posters (Pair with UnifiedPoster)
 
-Use the Posters+ setup shortcut to generate your own poster pattern. The setup form accepts an HTTPS template with a title placeholder such as `{id}`, `{imdb_id?}`, or `{tmdb_id?}`. Leave the field blank to use AIOMetadata and AniSync artwork directly.
+Install **only UnifiedMeta** on your devices and optionally connect **[UnifiedPoster](https://github.com/Biraj2004/Unified-Poster--Addon)** (`$0` Cloudflare Workers Free artwork engine) in **Custom Poster URL** during setup:
 
-When you enable this option, eligible cards request the signed `/poster` route first (`PUBLIC_POSTER_LIMIT`). Embedded poster API keys are sealed in the install token and stripped from emitted image URLs, and UnifiedMeta redirects via HTTP `302` to the original AIOMetadata or AniSync poster if the custom request fails, times out (`4.5 s`), or returns a known `"Unknown Title"` placeholder. Keep **`ANIME SOURCE`** and **`ANIME PROVIDER SOURCE`** aligned (for example both `TVDB`, `psa=tvdb&apa=tvdb`) if using Posters+, and omit `Text` from `Logo Priority` if you prefer untitled textless covers over fallback text overlays. Keep custom artwork opt-in when fastest cold 5G loading is the priority. [Poster measurements](docs/COMPATIBILITY-REPORT.md#custom-poster-url-benchmark-and-fallback--14-december-2026) · [Final Posters+ & client audit](docs/COMPATIBILITY-REPORT.md#final-posters-tvdb-vs-fanart-client-library-parity--code-audit--14-december-2026)
+```text
+https://<your-unifiedposter-worker>.workers.dev/up1.<token>/poster?id={id}&tmdb_id={tmdb_id?}&imdb_id={imdb_id?}&type={type}&shape={shape}
+```
 
-## What UnifiedMeta does
+- Leave `&fb=` omitted so `404` / `503` misses or the `4.5 s` timeout immediately fall back to native AIOMetadata/AniSync posters without stalling catalogs.
+- **Why UnifiedPoster pairs cleanly:** Eliminates blank unlabelled covers (such as *Detective Conan*), filters mis-tagged `<3`-vote TMDB `"No Language"` IMAX/promo banners (*Infinity Castle*), keeps anime split cours on exact seasonal art (*Bleach: TYBW*), and serves compact `12–33 KB` edge-cached WebP art while reserving `90%` (`90,000 req/day`) of Cloudflare's Free quota for UnifiedMeta.
+- If you prefer **Posters+** instead, use its setup shortcut and keep **`ANIME SOURCE`** and **`ANIME PROVIDER SOURCE`** aligned (for example both `TVDB`, `psa=tvdb&apa=tvdb`), omitting `Text` from `Logo Priority` for untitled covers. Leave the poster field blank for fastest cold 5G browsing with native artwork. [Poster measurements](docs/COMPATIBILITY-REPORT.md#custom-poster-url-benchmark-and-fallback--14-december-2026) · [Final Posters+ & client audit](docs/COMPATIBILITY-REPORT.md#final-posters-tvdb-vs-fanart-client-library-parity--code-audit--14-december-2026)
 
-- Forwards AIOMetadata movie and TV catalogs first, then AniSync discovery, separate Anime Series and Anime Movies search, and any enabled watchlists. It preserves supported extras and pagination.
-- Validates title identities, keeps native episode IDs, and reconciles filler, mixed, and recap labels across verified episode matches. Fixes apply to verified cases such as the Black Clover OVA collision.
-- Uses Backup for matching catalogs and eligible movies. Regular TV episode lists keep Primary ownership, with an exact-roster exception for Tomodachi Game.
-- Uses tenant-scoped caching and bounded recovery for slow providers. Safe provider artwork and existing badges are retained where available. Clients fetch images from their artwork hosts.
+## What UnifiedMeta does (In plain English)
+
+- **One clean addon instead of three:** Forwards AIOMetadata movie and TV catalogs first, then AniSync discovery, separate **Search - Anime Series** and **Search - Anime Movies** rows, and your opted-in watchlists while preserving extras and pagination.
+- **Exact identities & anime parity:** Validates title IDs across IMDb/TMDB/TVDB/Kitsu, heals catalog OVA collisions (such as the *Black Clover* OVA hijack), reconciles `[Filler]`, `[Mixed]`, and `[Recap]` badges, and keeps native playback video IDs untouched.
+- **No leaked upcoming TBA spam or fake episode thumbnails:** Trims un-aired generic `"Episode N"` / `"TBA"` placeholders uniformly across **both TV series and anime** (fixing UTC-shifted schedules such as `18:30:00.000Z` for IST midnight) down to aired episodes + **+1 upcoming/TBA slot**, never invents TBA rows on completed shows, and strips fake `/missing_thumbnail.png` URLs with zero extra network calls.
+- **Reliable on primary outages & mobile links:** Fails over matching catalogs and movies cleanly to Backup, serves cold/slow AniSync manifests from grace cache (`503` retry-after when truly uncached), and caches responses per tenant at Cloudflare's edge (`caches.default`).
 
 Existing clients and addons handle playback, streams, watch progress, and tracker synchronization. [Routing and cache behavior](docs/ARCHITECTURE.md)
 
 <p align="center">
   <img src="assets/diagrams/architecture-overview.svg" alt="Provider ownership, request routing, caching, and video ID preservation" width="900">
 </p>
+
+<details>
+<summary><strong>More Visual Diagrams (Anime Cross-Route Parity, Mobile Resilience & Stateless Security)</strong></summary>
+
+<p align="center">
+  <img src="assets/diagrams/anime-cross-route-parity.svg" alt="Anime Cross-Route Parity across IMDb, TVDB, TMDB, and Kitsu" width="880">
+</p>
+
+<p align="center">
+  <img src="assets/diagrams/mobile-resilience-timeline.svg" alt="Mobile Resilience and Grace Cache Timeline" width="880">
+</p>
+
+<p align="center">
+  <img src="assets/diagrams/security-stateless-setup.svg" alt="Stateless AES-256-GCM Setup Security Model" width="880">
+</p>
+
+</details>
+
+## Companion Nuvio Ecosystem
+
+| Project | Role | Cloudflare Usage | Link |
+| --- | --- | --- | --- |
+| **UnifiedMeta (`this repository`)** | Unified AIOMetadata + AniSync gateway, native IDs, filler tags & `+1 TBA` guard | Primary Worker (`~90k` req/day headroom) | [Hosted setup](https://uni-metadata-sync.newkid.workers.dev/) |
+| **[UnifiedPoster](https://github.com/Biraj2004/Unified-Poster--Addon)** | Logo-composited textless posters, transparent logos & cleaned `/thumbnail` stills | Optional Worker (`10k/d` cap, `$0` card-free) | [UnifiedPoster repo](https://github.com/Biraj2004/Unified-Poster--Addon) |
+| **[Nuvio Web Enhanced](https://github.com/Biraj2004/nuvio-web-enhanced)** | Next.js web streaming client with SWR manifests, status badges & TMDB still backfill | `0%` (Vercel / browser) | [Live Web Client](https://nuvio-web-enhanced-rho.vercel.app/) |
+| **[Nuvio for Google Search](https://github.com/Biraj2004/nuvio-google-search)** | One-click **Watch on Nuvio** shortcut across Google, DuckDuckGo & Brave Search | `0%` (MV3 Extension) | [Extension releases](https://github.com/Biraj2004/nuvio-google-search/releases) |
 
 ## What to expect on mobile
 
