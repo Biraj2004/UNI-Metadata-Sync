@@ -1249,7 +1249,7 @@ test("trims short-cour (<25 ep) ongoing anime placeholders to total released + 1
   assert.equal(meta.videos.at(-1).id, "kitsu:50990:11");
 });
 
-test("keeps detailed announced anime episodes and leaves ordinary TV rosters intact", () => {
+test("keeps detailed announced episodes and prunes generic future placeholders uniformly for anime and series", () => {
   const date = Date.parse("2026-12-12T10:00:00Z");
   const fixture = (id) => ({
     id, type: "series", name: "Fixture series",
@@ -1263,7 +1263,82 @@ test("keeps detailed announced anime episodes and leaves ordinary TV rosters int
   });
   const project = (id) => titleEntry(fixture(id), () => true, true, date).videos.map((v) => v.id);
   assert.deepEqual(project("kitsu:42"), ["kitsu:42:1", "kitsu:42:2", "kitsu:42:3"]);
-  assert.deepEqual(project("tt1234567"), fixture("tt1234567").videos.map((v) => v.id));
+  assert.deepEqual(project("tt1234567"), ["tt1234567:1", "tt1234567:2", "tt1234567:3"]);
+});
+
+test("trims UTC-shifted future TV series placeholders to aired + 1 TBA, strips placeholder thumbnails, and preserves completed series", () => {
+  const nowMs = Date.parse("2026-12-16T08:50:00.000Z");
+  // Ongoing TV series whose IST-midnight releases shift into 18:30:00.000Z on the prior UTC date
+  // plus AIOMetadata placeholder episode thumbnails.
+  const ongoingSeries = {
+    id: "tt41496092",
+    type: "series",
+    name: "Ongoing UTC-Shifted Series",
+    videos: [
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `tt41496092:1:${i + 1}`,
+        season: 1,
+        episode: i + 1,
+        title: `Real Ep ${i + 1}`,
+        released: `2026-12-${String(4 + i).padStart(2, "0")}T18:30:00.000Z`,
+        thumbnail: "https://aiometadata.stremio.ru/missing_thumbnail.png",
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        id: `tt41496092:1:${13 + i}`,
+        season: 1,
+        episode: 13 + i,
+        title: `Episode ${13 + i}`,
+        released: "2026-12-16T18:30:00.000Z",
+        thumbnail: "https://image.tmdb.org/t/p/original/missing_thumbnail.png",
+      })),
+    ],
+  };
+  const projectedOngoing = titleEntry(ongoingSeries, () => true, true, nowMs);
+  assert.equal(projectedOngoing.videos.length, 13);
+  assert.equal(projectedOngoing.videos.at(-1).id, "tt41496092:1:13");
+  assert.equal(projectedOngoing.videos.every((v) => v.thumbnail === undefined), true);
+
+  // Completed series (no upcoming or trailing placeholders) never invents a TBA slot and keeps real thumbnails
+  const completedSeries = {
+    id: "tt7654321",
+    type: "series",
+    name: "Completed Series",
+    videos: Array.from({ length: 8 }, (_, i) => ({
+      id: `tt7654321:1:${i + 1}`,
+      season: 1,
+      episode: i + 1,
+      title: `Episode ${i + 1}`,
+      released: `2025-11-${String(1 + i).padStart(2, "0")}T18:30:00.000Z`,
+      thumbnail: `https://image.tmdb.org/t/p/original/still-${i + 1}.jpg`,
+    })),
+  };
+  const projectedCompleted = titleEntry(completedSeries, () => true, true, nowMs);
+  assert.equal(projectedCompleted.videos.length, 8);
+  assert.equal(projectedCompleted.videos[0].thumbnail, "https://image.tmdb.org/t/p/w500/still-1.jpg");
+
+  // Old (>365 days) completed series with undated trailing episodes is preserved without false pruning
+  const oldSeries = {
+    id: "tt1112223",
+    type: "series",
+    name: "Old Completed Series",
+    videos: [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `tt1112223:1:${i + 1}`,
+        season: 1,
+        episode: i + 1,
+        title: `Chapter ${i + 1}`,
+        released: `2020-05-0${i + 1}`,
+      })),
+      ...Array.from({ length: 5 }, (_, i) => ({
+        id: `tt1112223:1:${7 + i}`,
+        season: 1,
+        episode: 7 + i,
+        title: `Episode ${7 + i}`,
+        released: null,
+      })),
+    ],
+  };
+  assert.equal(titleEntry(oldSeries, () => true, true, nowMs).videos.length, 11);
 });
 
 test("only positively matched episodes can override annotations and native anime aliases agree", () => {

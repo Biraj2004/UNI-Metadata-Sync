@@ -80,15 +80,18 @@ function isSafeHttpsUrl(value: string, safe: Safe): boolean {
 
 const tmdbOriginalRasterPattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 const tmdbOversizePosterPattern = /^\/t\/p\/(?:original|w780|w600_and_h900_bestv2)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
+const placeholderThumbnailPattern = /(?:^|\/)(?:missing[-_]?thumbnail|no[-_]?thumbnail|default[-_]?thumbnail|empty[-_]?thumbnail|placeholder[-_]?thumbnail|episode[-_]?placeholder)\.(?:png|jpe?g|webp|svg)$/i;
 
 function tmdbTargetSize(field?: string): "w500" | "w1280" {
   if (field === "background" || field === "landscapePoster" || field === "landscape_poster") return "w1280";
   return "w500";
 }
 
-function optimizeArtworkUrl(value: string, field?: string): string {
+function optimizeArtworkUrl(value: string, field?: string): string | undefined {
   const parsed = URL.parse(value);
-  if (!parsed || parsed.hostname !== "image.tmdb.org" || parsed.search) return value;
+  if (!parsed) return value;
+  if (field === "thumbnail" && placeholderThumbnailPattern.test(parsed.pathname)) return undefined;
+  if (parsed.hostname !== "image.tmdb.org" || parsed.search) return value;
   const target = tmdbTargetSize(field);
   const match = target === "w500"
     ? tmdbOversizePosterPattern.exec(parsed.pathname)
@@ -103,7 +106,10 @@ function safeArtworkUrl(value: unknown, safe: Safe, field?: string): string | un
   if (parsed?.protocol !== "https:") return undefined;
   for (const param of ["url", "fallback"]) {
     const candidate = parsed.searchParams.get(param);
-    if (candidate && isSafeHttpsUrl(candidate, safe)) return optimizeArtworkUrl(candidate, field);
+    if (candidate && isSafeHttpsUrl(candidate, safe)) {
+      const optimized = optimizeArtworkUrl(candidate, field);
+      if (optimized) return optimized;
+    }
   }
   return undefined;
 }
@@ -183,7 +189,7 @@ export function episodeReleaseMs(video: ObjectValue): number | undefined {
   return Number.isFinite(ms) ? ms : undefined;
 }
 
-// Trim ongoing anime trailing unreleased entries down to total released episodes + 1 upcoming/TBA slot
+// Trim ongoing episodic trailing unreleased entries down to released episodes + 1 upcoming/TBA slot
 // (preserving completed seasons/shows that lack trailing unannounced placeholders).
 export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.now()): ObjectValue[] {
   if (videos.length < 3) return videos;
@@ -199,36 +205,48 @@ export function pruneUnreleasedPlaceholders(videos: ObjectValue[], nowMs = Date.
     const ms = episodeReleaseMs(video);
     const hasOverview = (typeof video.overview === "string" && video.overview.trim().length > 0) ||
       (typeof video.description === "string" && video.description.trim().length > 0);
-    if (ms !== undefined && ms <= airedCutoff) lastAiredIndex = i;
-    if (ms !== undefined && ms > airedCutoff && !isPlaceholderTitle(title) && hasOverview) lastDetailedAnnouncement = i;
-    if ((ms !== undefined && ms <= airedCutoff) || !isPlaceholderTitle(title) || hasOverview) {
+    const generic = isPlaceholderTitle(title);
+    // Do not grant +24h future grace to overview-less generic slots (fixes UTC-shifted dates like 18:30Z).
+    const cutoff = generic && !hasOverview ? nowMs : airedCutoff;
+    if (ms !== undefined && ms <= cutoff) lastAiredIndex = i;
+    if (ms !== undefined && ms > cutoff && !generic && hasOverview) lastDetailedAnnouncement = i;
+    if ((ms !== undefined && ms <= cutoff) || !generic || hasOverview) {
       realPrefixCount++;
     }
   }
-  if (realPrefixCount < 1) return videos;
 
   let lastAnchor = videos.length - 1;
   let tailHasFutureDate = false;
   while (lastAnchor >= 0) {
     const v = videos[lastAnchor];
+    const season = typeof v.season === "number" ? v.season : Number(v.season);
+    if (Number.isFinite(season) && season === 0) break;
     const title = typeof v.title === "string" ? v.title : v.name;
     const ms = episodeReleaseMs(v);
     const hasOverview = (typeof v.overview === "string" && v.overview.trim().length > 0) ||
       (typeof v.description === "string" && v.description.trim().length > 0);
     const generic = isPlaceholderTitle(title);
-    const tailPlaceholder = generic && !hasOverview && (ms === undefined || ms > airedCutoff);
+    const cutoff = generic && !hasOverview ? nowMs : airedCutoff;
+    const tailPlaceholder = generic && !hasOverview && (ms === undefined || ms > cutoff);
     if (!tailPlaceholder) break;
-    if (ms !== undefined && ms > airedCutoff) tailHasFutureDate = true;
+    if (ms !== undefined && ms > cutoff) tailHasFutureDate = true;
     lastAnchor--;
   }
 
   const tailCount = (videos.length - 1) - lastAnchor;
-  if (lastAnchor < 0 || tailCount < 2) return videos;
-  if (lastAiredIndex < 0 && realPrefixCount < 2) return videos;
+  if (tailCount < 2) return videos;
+  if (lastAnchor < 0) return tailHasFutureDate ? videos.slice(0, 1) : videos;
+  if (realPrefixCount < 1 && !tailHasFutureDate) return videos;
+  if (lastAiredIndex < 0 && realPrefixCount < 2 && !tailHasFutureDate) return videos;
   const anchorMs = episodeReleaseMs(videos[lastAnchor]);
   const lastAiredMs = lastAiredIndex >= 0 ? episodeReleaseMs(videos[lastAiredIndex]) : undefined;
   const effectiveMs = lastAiredMs ?? anchorMs;
-  const isOngoingTail = tailHasFutureDate || tailCount >= 5 || (effectiveMs !== undefined && effectiveMs >= recentAnchorMs);
+  const oldCompletedShow = effectiveMs !== undefined && effectiveMs < recentAnchorMs && !tailHasFutureDate;
+  const isOngoingTail = !oldCompletedShow && (
+    tailHasFutureDate ||
+    (effectiveMs !== undefined && effectiveMs >= recentAnchorMs) ||
+    (effectiveMs === undefined && tailCount >= 5)
+  );
   if (!isOngoingTail) return videos;
 
   const anchor = lastAiredIndex >= 0 ? lastAiredIndex : lastAnchor;
@@ -659,10 +677,7 @@ export function titleEntry(value: unknown, safe: Safe, details: boolean, nowMs =
     }
     if (entry.videos.length && !videos.size) return;
     const roster = [...videos.values()];
-    const genres = Array.isArray(result.genres) ? result.genres : [result.genres];
-    const anime = entry.type === "anime" || entry.id.startsWith("kitsu:") || genres.some((genre) => genre === "Anime") ||
-      roster.some((video) => String(video.id).startsWith("kitsu:"));
-    const kept = anime ? pruneUnreleasedPlaceholders(roster, nowMs) : roster;
+    const kept = episodic ? pruneUnreleasedPlaceholders(roster, nowMs) : roster;
     if (flags.size || needsEpisodeLabel) for (const video of kept) {
       // An explicit episode number gives clients a display label after unsafe titles are discarded.
       // Label only retained videos so this cannot influence placeholder pruning.

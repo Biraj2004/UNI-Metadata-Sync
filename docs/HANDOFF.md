@@ -22,4 +22,16 @@ Updated 14 December 2026.
 3. Run the relevant [local and live checks](LOCAL-TESTING.md) before any future runtime edit; physical 4G, Jio/Vi SIMs, packet loss, and stock Stremio / Android TV checks remain open if broader hardware testing is desired later. [Release checks](IMPLEMENTATION-PLAN.md#release-checks)
 4. Record new evidence in the [compatibility report](COMPATIBILITY-REPORT.md) and keep credentials out of docs and commits.
 
+### Milestone — Uniform episodic `+1 TBA` pruning, UTC offset fix & placeholder thumbnail stripping
+
+- `src/protocol.ts`:
+  - Extended `pruneUnreleasedPlaceholders` to all episodic metadata (`series` and `anime`, not only anime), keeping `videos` intact for completed shows without trailing unannounced/future slots and guarding Season 0 specials plus old (`>365d`) completed shows against false pruning.
+  - Stopped granting `+24h` future grace (`airedCutoff`) to overview-less generic placeholders (`Episode N`, `TBA`, `Untitled`), eliminating UTC-shifted leakages (e.g., `18:30:00.000Z` midnight-IST releases) while collapsing future/synthetic tails strictly to aired episodes + `1` upcoming/TBA slot (or `1` premiere slot when an un-aired Season 1 lists multiple generic future entries).
+  - Stripped known upstream placeholder episode thumbnail paths (`/missing_thumbnail.*`, `/no_thumbnail.*`, `/default_thumbnail.*`, `/placeholder_thumbnail.*`, `/episode_placeholder.*`) inside `optimizeArtworkUrl` / `safeArtworkUrl` with `0` extra network requests.
+- Verification & performance (local Node v24.22.1 + `cf dev` at `0.6.0`):
+  - `npm run typecheck`, `npm run lint` (`0` warnings/errors), `npm test` (`94/94` pass), `npm run build` (`196.41 kB` bundle / `47.41 kB` gzip), and `npx cf deploy --dry-run` (`191.81 KiB` upload / `46.10 KiB` gzip) all pass.
+  - Microbenchmarks: `0.0756 ms` avg CPU (`50.1%` JSON reduction) on a 16-episode UTC-shifted ongoing series, `0.3641 ms` (`38.4%` JSON reduction + placeholder PNG avoidance) on a 100-episode series, and `5.5276 ms` on a 1,410-episode anime roster (within the 10 ms Free Worker CPU budget).
+  - Live sanitized check via local Worker: `Dhai Chaal` (`tt41496092`) trimmed to `13` videos (`12` aired + `Ep 13` next slot, `0` placeholder thumbs, `17 ms` warm), `Campus Beats` (`75` videos, `17 ms` warm) and `Mirzapur` (`30` videos, `17 ms` warm) preserved cleanly. In `npm run test:live`, `78/79` checks passed (`tmdb:73223` rotated off live `tmdb.trending` page 1).
+- Pending explicit user approval: `npx cf deploy` to publish the updated Worker to production.
+
 Earlier rollout and rollback details are in the [compatibility report](COMPATIBILITY-REPORT.md) and Git history. [Phase 0 research](RESEARCH.md) preserves the original upstream evidence.
