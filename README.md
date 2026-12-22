@@ -16,7 +16,7 @@
   <p>
     <a href="docs/HANDOFF.md"><img src="https://img.shields.io/badge/version-0.6.0-176357?style=flat-square" alt="Version 0.6.0"></a>
     <a href="https://github.com/Biraj2004/UNI-Metadata-Sync/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Biraj2004/UNI-Metadata-Sync/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status"></a>
-    <a href="tests/gateway.test.mjs"><img src="https://img.shields.io/badge/tests-94%20passing-176357?style=flat-square" alt="94 passing tests"></a>
+    <a href="tests/gateway.test.mjs"><img src="https://img.shields.io/badge/tests-95%20passing-176357?style=flat-square" alt="95 passing tests"></a>
     <a href="https://uni-metadata-sync.newkid.workers.dev/"><img src="https://img.shields.io/badge/Cloudflare-Workers%20Free-F38020?style=flat-square&logo=cloudflareworkers&logoColor=white" alt="Cloudflare Workers Free"></a>
     <a href="docs/ARCHITECTURE.md"><img src="https://img.shields.io/badge/TypeScript-strict-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="Strict TypeScript"></a>
     <a href="package.json"><img src="https://img.shields.io/badge/Node.js-22%20%7C%2024%20%7C%2026-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js 22, 24, or 26"></a>
@@ -52,7 +52,7 @@ https://<your-unifiedposter-worker>.workers.dev/up1.<token>/poster?id={id}&tmdb_
 
 - **One clean addon instead of three:** Forwards AIOMetadata movie and TV catalogs first, then AniSync discovery, separate **Search - Anime Series** and **Search - Anime Movies** rows, and your opted-in watchlists while preserving extras and pagination.
 - **Exact identities & anime parity:** Validates title IDs across IMDb/TMDB/TVDB/Kitsu, heals catalog OVA collisions (such as the *Black Clover* OVA hijack), reconciles `[Filler]`, `[Mixed]`, and `[Recap]` badges, and keeps native playback video IDs untouched.
-- **No leaked upcoming TBA spam or fake episode thumbnails:** Trims un-aired generic `"Episode N"` / `"TBA"` placeholders uniformly across **both TV series and anime** (fixing UTC-shifted schedules such as `18:30:00.000Z` for IST midnight) down to aired episodes + **+1 upcoming/TBA slot**, never invents TBA rows on completed shows, and strips fake `/missing_thumbnail.png` URLs with zero extra network calls.
+- **No leaked upcoming TBA spam or fake episode thumbnails:** Trims un-aired generic `"Episode N"` / `"TBA"` placeholders uniformly across **both TV series and anime** (fixing UTC-shifted schedules such as `18:30:00.000Z` for IST midnight) down to aired episodes + **+1 upcoming/TBA slot**, never invents TBA rows on completed shows, strips fake `/missing_thumbnail.png` / `/missing/` URLs, and shares missing `kitsu:<id>:<ep>` episode stills from already-fetched sibling responses (`AIOMetadata` ↔ `AniSync`) with zero extra network calls.
 - **Reliable on primary outages & mobile links:** Fails over matching catalogs and movies cleanly to Backup, serves cold/slow AniSync manifests from grace cache (`503` retry-after when truly uncached), and caches responses per tenant at Cloudflare's edge (`caches.default`).
 
 Existing clients and addons handle playback, streams, watch progress, and tracker synchronization. [Routing and cache behavior](docs/ARCHITECTURE.md)

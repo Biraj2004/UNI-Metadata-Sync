@@ -4299,3 +4299,50 @@ test("cold slow AniSync manifest fails closed with 503 retry-after while warming
     clearInterval(keepAlive);
   }
 });
+
+test("backfills missing kitsu episode thumbnails from sibling provider without overwriting existing valid stills", async () => {
+  const gw = createGateway(async (url) => {
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/manifest.json")) {
+      return Response.json(aio);
+    }
+    if (url.hostname === "ani.example" && url.pathname.endsWith("/manifest.json")) {
+      return Response.json(ani);
+    }
+    if (url.hostname === "aio.example" && url.pathname.endsWith("/meta/series/tt0434665.json")) {
+      return Response.json({
+        meta: {
+          id: "tt0434665",
+          type: "series",
+          name: "Bleach",
+          videos: [
+            { id: "kitsu:244:1", season: 1, episode: 1, title: "Ep 1", thumbnail: "https://image.tmdb.org/t/p/w500/keep-existing.jpg" },
+            { id: "kitsu:244:2", season: 1, episode: 2, title: "Ep 2", thumbnail: "https://aiometadata.stremio.ru/missing_thumbnail.png" },
+            { id: "kitsu:244:3", season: 1, episode: 3, title: "Ep 3" },
+          ],
+        },
+      });
+    }
+    if (url.hostname === "ani.example" && url.pathname.endsWith("/meta/series/kitsu%3A244.json")) {
+      return Response.json({
+        meta: {
+          id: "kitsu:244",
+          type: "series",
+          name: "Bleach",
+          videos: [
+            { id: "kitsu:244:1", season: 1, episode: 1, title: "Ep 1", thumbnail: "https://media.kitsu.app/ep1-other.jpg" },
+            { id: "kitsu:244:2", season: 1, episode: 2, title: "Ep 2", thumbnail: "https://media.kitsu.app/ep2-still.jpg" },
+            { id: "kitsu:244:3", season: 1, episode: 3, title: "Ep 3", thumbnail: "https://artworks.thetvdb.com/banners/images/missing/episode.jpg" },
+          ],
+        },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  });
+
+  const res = await gw.fetch(new Request(`http://localhost:8787/${key}/meta/series/tt0434665.json`), env);
+  assert.equal(res.status, 200);
+  const { meta } = await res.json();
+  assert.equal(meta.videos[0].thumbnail, "https://image.tmdb.org/t/p/w500/keep-existing.jpg");
+  assert.equal(meta.videos[1].thumbnail, "https://media.kitsu.app/ep2-still.jpg");
+  assert.equal(meta.videos[2].thumbnail, undefined);
+});

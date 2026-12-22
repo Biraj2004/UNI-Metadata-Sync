@@ -80,7 +80,7 @@ function isSafeHttpsUrl(value: string, safe: Safe): boolean {
 
 const tmdbOriginalRasterPattern = /^\/t\/p\/original\/([^?#]+\.(?:jpe?g|png|webp))$/i;
 const tmdbOversizePosterPattern = /^\/t\/p\/(?:original|w780|w600_and_h900_bestv2)\/([^?#]+\.(?:jpe?g|png|webp))$/i;
-const placeholderThumbnailPattern = /(?:^|\/)(?:missing[-_]?thumbnail|no[-_]?thumbnail|default[-_]?thumbnail|empty[-_]?thumbnail|placeholder[-_]?thumbnail|episode[-_]?placeholder)\.(?:png|jpe?g|webp|svg)$/i;
+const placeholderThumbnailPattern = /(?:^|\/)(?:missing(?:[-_]?thumbnail|[-_]?image)?|no[-_]?(?:thumbnail|image)|default[-_]?thumbnail|empty[-_]?thumbnail|placeholder[-_]?thumbnail|episode[-_]?placeholder)\.(?:png|jpe?g|webp|svg)$|\/missing\//i;
 
 function tmdbTargetSize(field?: string): "w500" | "w1280" {
   if (field === "background" || field === "landscapePoster" || field === "landscape_poster") return "w1280";
@@ -146,6 +146,41 @@ export function extractKitsuAnnotations(videos: unknown, kitsuPrefix: string): R
     if (tag) tags[video.id] = tag;
   }
   return tags;
+}
+
+export function extractKitsuThumbnails(
+  videos: unknown,
+  kitsuPrefix: string,
+  safe: Safe,
+): Record<string, string> {
+  if (!Array.isArray(videos)) return {};
+  const thumbs: Record<string, string> = {};
+  for (const raw of videos) {
+    const video = object(raw);
+    if (!video || typeof video.id !== "string" || !video.id.startsWith(kitsuPrefix)) continue;
+    const url = safeArtworkUrl(video.thumbnail, safe, "thumbnail");
+    if (url) thumbs[video.id] = url;
+  }
+  return thumbs;
+}
+
+export function applyKitsuThumbnails(
+  videos: unknown,
+  kitsuPrefix: string,
+  thumbnails: Record<string, string>,
+): boolean {
+  if (!Array.isArray(videos) || !Object.keys(thumbnails).length) return false;
+  let changed = false;
+  for (const raw of videos) {
+    const video = object(raw);
+    if (!video || typeof video.id !== "string" || !video.id.startsWith(kitsuPrefix)) continue;
+    if (typeof video.thumbnail === "string" && video.thumbnail.trim().length > 0) continue;
+    const candidate = thumbnails[video.id];
+    if (!candidate) continue;
+    video.thumbnail = candidate;
+    changed = true;
+  }
+  return changed;
 }
 
 export function applyKitsuAnnotations(

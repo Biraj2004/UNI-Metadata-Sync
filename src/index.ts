@@ -1,8 +1,10 @@
 import {
   applyKitsuAnnotations,
+  applyKitsuThumbnails,
   decode,
   episodeReleaseMs,
   extractKitsuAnnotations,
+  extractKitsuThumbnails,
   formatMetaDescription,
   matchesRequestedId,
   object,
@@ -793,35 +795,48 @@ export function createGateway(
 ) {
   const cache = new Map<string, CapabilityCache>();
   const dataCache = new Map<string, DataCacheEntry>();
-  const annotationCache = new Map<string, { tags: Record<string, EpisodeAnnotation>; expires: number }>();
+  const annotationCache = new Map<
+    string,
+    { tags: Record<string, EpisodeAnnotation>; thumbnails: Record<string, string>; expires: number }
+  >();
   const healedSeriesCards = new Map<string, { card: HealedSeriesCard; expires: number }>();
   const inflight = new Map<string, Promise<unknown>>();
   const primaryCooldown = new Map<string, number>();
   const enrichMeta = createMetaEnricher(fetchUpstream, now);
   let cachedBytes = 0;
 
-  async function readAnnotationCache(key: string, ts: number): Promise<Record<string, EpisodeAnnotation> | undefined> {
+  async function readAnnotationCache(
+    key: string,
+    ts: number,
+  ): Promise<{ tags: Record<string, EpisodeAnnotation>; thumbnails: Record<string, string> } | undefined> {
     const entry = annotationCache.get(key);
     if (entry && entry.expires > ts) {
       annotationCache.delete(key);
       annotationCache.set(key, entry);
-      return entry.tags;
+      return { tags: entry.tags, thumbnails: entry.thumbnails };
     }
     const edge = edgeCache();
     if (!edge) return undefined;
     try {
-      const match = await edge.match(await edgeCacheRequest(`ann:v1:${key}`));
+      const match = await edge.match(await edgeCacheRequest(`ann:v2:${key}`));
       if (!match) return undefined;
       const parsed = object(await match.json());
       const tags = object(parsed?.tags) as Record<string, EpisodeAnnotation> | undefined;
+      const rawThumbs = object(parsed?.thumbnails);
+      const thumbnails: Record<string, string> = {};
+      if (rawThumbs) {
+        for (const [k, v] of Object.entries(rawThumbs)) {
+          if (typeof v === "string" && v.length > 0) thumbnails[k] = v;
+        }
+      }
       const expires = typeof parsed?.expires === "number" ? parsed.expires : 0;
       if (!tags || expires <= ts) return undefined;
       if (annotationCache.size >= 128 && !annotationCache.has(key)) {
         const oldest = annotationCache.keys().next().value;
         if (oldest !== undefined) annotationCache.delete(oldest);
       }
-      annotationCache.set(key, { tags, expires });
-      return tags;
+      annotationCache.set(key, { tags, thumbnails, expires });
+      return { tags, thumbnails };
     } catch {
       return undefined;
     }
@@ -894,19 +909,24 @@ export function createGateway(
     if (card.year && text(card.year, safe)) meta.year = card.year;
   }
 
-  function writeAnnotationCache(key: string, tags: Record<string, EpisodeAnnotation>, ctx?: ExecutionContext) {
+  function writeAnnotationCache(
+    key: string,
+    tags: Record<string, EpisodeAnnotation>,
+    thumbnails: Record<string, string>,
+    ctx?: ExecutionContext,
+  ) {
     if (annotationCache.size >= 128 && !annotationCache.has(key)) {
       const oldest = annotationCache.keys().next().value;
       if (oldest !== undefined) annotationCache.delete(oldest);
     }
-    const ttlMs = Object.keys(tags).length ? annotationTTL : 10 * 60_000;
+    const ttlMs = (Object.keys(tags).length || Object.keys(thumbnails).length) ? annotationTTL : 10 * 60_000;
     const expires = now() + ttlMs;
-    annotationCache.set(key, { tags, expires });
+    annotationCache.set(key, { tags, thumbnails, expires });
     const edge = edgeCache();
     if (edge && ctx) {
       ctx.waitUntil((async () => {
-        const req = await edgeCacheRequest(`ann:v1:${key}`);
-        await edge.put(req, new Response(JSON.stringify({ tags, expires }), {
+        const req = await edgeCacheRequest(`ann:v2:${key}`);
+        await edge.put(req, new Response(JSON.stringify({ tags, thumbnails, expires }), {
           headers: { "content-type": "application/json", "cache-control": `public, max-age=${Math.round(ttlMs / 1000)}` },
         }));
       })().catch(() => undefined));
@@ -1304,12 +1324,18 @@ export function createGateway(
   async function fetchAnimeAnnotationTags(
     meta: ObjectValue,
     id: string,
+    safe: Safe,
     scope: string,
     primaryProvider: Provider | undefined,
     animeProvider: Provider | undefined,
     signal: AbortSignal,
     ctx?: ExecutionContext,
-  ): Promise<{ kitsuPrefix: string; authoritative: boolean; tags: Record<string, EpisodeAnnotation> } | undefined> {
+  ): Promise<{
+    kitsuPrefix: string;
+    authoritative: boolean;
+    tags: Record<string, EpisodeAnnotation>;
+    thumbnails: Record<string, string>;
+  } | undefined> {
     if (meta.type === "movie" || !Array.isArray(meta.videos) || !meta.videos.length) return undefined;
     const isKitsu = id.startsWith("kitsu:");
     if (isKitsu) {
@@ -1323,22 +1349,23 @@ export function createGateway(
       if (!resolvedImdb || !primaryProvider || isPrimaryCoolingDown(scope)) return undefined;
       if (!meta.videos.some((v) => typeof object(v)?.id === "string" && String(object(v)?.id).startsWith(kitsuPrefix))) return undefined;
       const annKey = `${scope}:${resolvedImdb}:${kitsuPrefix}`;
-      const cachedTags = await readAnnotationCache(annKey, now());
-      if (cachedTags) return { kitsuPrefix, authoritative: true, tags: cachedTags };
+      const cached = await readAnnotationCache(annKey, now());
+      if (cached) return { kitsuPrefix, authoritative: true, tags: cached.tags, thumbnails: cached.thumbnails };
       const fetchTags = async (fetchSignal: AbortSignal) => {
         const payload = await readUpstream(fetchUpstream, resourceUrl(primaryProvider, "meta", "series", resolvedImdb), "meta", false, fetchSignal);
         const remote = object(payload.meta);
         if (!remote || !matchesRequestedId(remote, resolvedImdb)) return undefined;
         const tags = extractKitsuAnnotations(remote.videos, kitsuPrefix);
-        writeAnnotationCache(annKey, tags, ctx);
-        return tags;
+        const thumbnails = extractKitsuThumbnails(remote.videos, kitsuPrefix, safe);
+        writeAnnotationCache(annKey, tags, thumbnails, ctx);
+        return { tags, thumbnails };
       };
       const work = fetchTags(AbortSignal.timeout(4_500)).catch(() => undefined);
       if (ctx && meta.videos.length > 600) ctx.waitUntil(work);
       try {
         const waitBudget = AbortSignal.any([signal, AbortSignal.timeout(meta.videos.length > 600 ? 2_500 : 2_400)]);
-        const tags = await awaitWithin(work, waitBudget);
-        if (tags) return { kitsuPrefix, authoritative: true, tags };
+        const resolved = await awaitWithin(work, waitBudget);
+        if (resolved) return { kitsuPrefix, authoritative: true, tags: resolved.tags, thumbnails: resolved.thumbnails };
       } catch {
         // Optional annotation sync never degrades the native response or Primary health.
       }
@@ -1352,16 +1379,17 @@ export function createGateway(
     const kitsuId = kitsuMatch[1];
     const kitsuPrefix = `${kitsuId}:`;
     const annKey = `${scope}:ani:${kitsuPrefix}`;
-    const cachedTags = await readAnnotationCache(annKey, now());
-    if (cachedTags) return { kitsuPrefix, authoritative: false, tags: cachedTags };
+    const cached = await readAnnotationCache(annKey, now());
+    if (cached) return { kitsuPrefix, authoritative: false, tags: cached.tags, thumbnails: cached.thumbnails };
     try {
       const fetchSignal = AbortSignal.any([signal, AbortSignal.timeout(2_500)]);
       const payload = await readUpstream(fetchUpstream, resourceUrl(animeProvider, "meta", "series", kitsuId), "meta", false, fetchSignal);
       const remote = object(payload.meta);
       if (!remote || !matchesRequestedId(remote, kitsuId)) return undefined;
       const tags = extractKitsuAnnotations(remote.videos, kitsuPrefix);
-      writeAnnotationCache(annKey, tags, ctx);
-      return { kitsuPrefix, authoritative: false, tags };
+      const thumbnails = extractKitsuThumbnails(remote.videos, kitsuPrefix, safe);
+      writeAnnotationCache(annKey, tags, thumbnails, ctx);
+      return { kitsuPrefix, authoritative: false, tags, thumbnails };
     } catch {
       // Optional annotation sync never degrades the base response.
       return undefined;
@@ -1377,15 +1405,20 @@ export function createGateway(
     animeProvider: Provider | undefined,
     signal: AbortSignal,
     ctx?: ExecutionContext,
-    prefetched?: Promise<{ kitsuPrefix: string; authoritative: boolean; tags: Record<string, EpisodeAnnotation> } | undefined>,
+    prefetched?: Promise<{
+      kitsuPrefix: string;
+      authoritative: boolean;
+      tags: Record<string, EpisodeAnnotation>;
+      thumbnails: Record<string, string>;
+    } | undefined>,
   ) {
-    void safe;
     const resolved = prefetched
       ? (await prefetched.catch(() => undefined)) ??
-        await fetchAnimeAnnotationTags(meta, id, scope, primaryProvider, animeProvider, signal, ctx)
-      : await fetchAnimeAnnotationTags(meta, id, scope, primaryProvider, animeProvider, signal, ctx);
+        await fetchAnimeAnnotationTags(meta, id, safe, scope, primaryProvider, animeProvider, signal, ctx)
+      : await fetchAnimeAnnotationTags(meta, id, safe, scope, primaryProvider, animeProvider, signal, ctx);
     if (resolved && Array.isArray(meta.videos)) {
       applyKitsuAnnotations(meta.videos, resolved.kitsuPrefix, resolved.tags, resolved.authoritative);
+      applyKitsuThumbnails(meta.videos, resolved.kitsuPrefix, resolved.thumbnails);
     }
   }
 
@@ -1451,7 +1484,7 @@ export function createGateway(
     const annotationPrefetch = options.scope && !signal.aborted && prepared.type !== "movie" &&
       Array.isArray(prepared.videos) && prepared.videos.length > 0
       ? fetchAnimeAnnotationTags(
-          prepared, id, options.scope, options.primaryProvider, options.animeProvider, signal, options.ctx,
+          prepared, id, safe, options.scope, options.primaryProvider, options.animeProvider, signal, options.ctx,
         ).catch(() => undefined)
       : undefined;
     let enriched = prepared;

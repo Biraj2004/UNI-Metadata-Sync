@@ -1,6 +1,6 @@
 # Maintainer handoff
 
-Updated 14 December 2026.
+Updated 23 December 2026.
 
 ## Current release
 
@@ -33,5 +33,12 @@ Updated 14 December 2026.
   - Microbenchmarks: `0.0756 ms` avg CPU (`50.1%` JSON reduction) on a 16-episode UTC-shifted ongoing series, `0.3641 ms` (`38.4%` JSON reduction + placeholder PNG avoidance) on a 100-episode series, and `5.5276 ms` on a 1,410-episode anime roster (within the 10 ms Free Worker CPU budget).
   - Live sanitized check via local Worker: `Dhai Chaal` (`tt41496092`) trimmed to `13` videos (`12` aired + `Ep 13` next slot, `0` placeholder thumbs, `17 ms` warm), `Campus Beats` (`75` videos, `17 ms` warm) and `Mirzapur` (`30` videos, `17 ms` warm) preserved cleanly. In `npm run test:live`, `78/79` checks passed (`tmdb:73223` rotated off live `tmdb.trending` page 1).
 - Pending explicit user approval: `npx cf deploy` to publish the updated Worker to production.
+
+### Milestone — Zero-extra-request Kitsu episode thumbnail sharing & placeholder hardening
+
+- `src/protocol.ts`, `src/index.ts`, `tests/gateway.test.mjs`:
+  - Broadened `placeholderThumbnailPattern` to strip `/missing/` and `missing*.png`/`no_image.*` paths.
+  - Added `extractKitsuThumbnails` and `applyKitsuThumbnails` inside `fetchAnimeAnnotationTags` / `syncAnimeAnnotations` (`ann:v2` cache namespace) to backfill missing `video.thumbnail` fields from the already-fetched sibling provider (`AIOMetadata` ↔ `AniSync`) strictly on exact `kitsu:<id>:<ep>` IDs without overwriting existing valid stills, adding subrequests, or altering posters/catalogs/playback IDs.
+  - Verified cleanly locally (`npm run typecheck`, `npm run lint` with `0` warnings/errors across `9` files, `npm test` `95/95` passing, `npm run build` `198.24 kB` / `47.69 kB` gzip, and `npx cf deploy --dry-run` `193.59 KiB` / `46.38 KiB` gzip).
 
 Earlier rollout and rollback details are in the [compatibility report](COMPATIBILITY-REPORT.md) and Git history. [Phase 0 research](RESEARCH.md) preserves the original upstream evidence.
